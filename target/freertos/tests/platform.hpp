@@ -62,7 +62,7 @@ inline void port_systick()
  */
 inline void prepare(void (*systick)(), void (*device)())
 {
-#ifdef __ARM_ARCH_7EM__
+#ifdef __ARM_FP
 	scs(0xE000ED88) |= 0xFU << 20;   // CPACR: CP10 and CP11
 	asm volatile("dsb\n\tisb" ::: "memory");
 #endif

@@ -13,8 +13,20 @@ find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(kymo_zephyr_bench)
 
 target_sources(app PRIVATE bench.cpp)
-target_include_directories(app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../../tests/qemu)
+target_include_directories(app PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../../tests/qemu
+	${CMAKE_CURRENT_SOURCE_DIR}/../../../include)
 target_compile_options(app PRIVATE -Wall -Wextra -Werror)
+
+# On the NUCLEO-H563ZI, at 250 MHz (boards/nucleo_h563zi.*), the markers read
+# the cycle counter and the image prints cycles over semihosting, as OpSy's
+# and FreeRTOS's bench images do on the same board:
+#   west build -b nucleo_h563zi -d build/bench-h563 target/zephyr/tests/bench
+#   probe-rs run --chip STM32H563ZITx build/bench-h563/zephyr/zephyr.elf
+# That board only: another would run at another clock, or have no cycle
+# counter.
+if(BOARD STREQUAL "nucleo_h563zi")
+	target_compile_definitions(app PRIVATE KYMO_BENCH_BOARD)
+endif()
 
 # The sleep scenario begins in the kernel's SysTick handler.
 zephyr_link_libraries(-Wl,--wrap=sys_clock_isr)
