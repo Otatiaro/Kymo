@@ -2,10 +2,10 @@ name: Target
 
 on:
   push:
-    branches: [master]
+    branches: [main]
     paths: ['target/**', 'host/**', '.github/workflows/target.yml']
   pull_request:
-    branches: [master]
+    branches: [main]
     paths: ['target/**', 'host/**', '.github/workflows/target.yml']
 
 env:

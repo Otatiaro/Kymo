@@ -588,7 +588,7 @@ fn a_value_regression_compares_with_the_baseline_that_stats_wrote() {
 #[test]
 fn the_rules_fit_the_schema_and_its_checks_catch_what_they_should() {
     let example = r#"{
-      "$schema": "https://raw.githubusercontent.com/Otatiaro/Kymo/master/host/schema/check.schema.json",
+      "$schema": "https://raw.githubusercontent.com/Otatiaro/Kymo/main/host/schema/check.schema.json",
       "baseline": "reference/stats.json",
       "rules": [
         { "subject": "g_sampler", "metric": "wake_latency", "stat": "p99", "max": "50us" },
