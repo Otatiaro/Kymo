@@ -246,8 +246,11 @@ def holds_its_values(name: str, index: int, values: dict[str, str]) -> bool:
     return values == expected_fields(name, index)
 
 
-def check(output: str, lap: str | None) -> list[str]:
+def check(output: str, lap: str | None, board: bool = False) -> list[str]:
+    """The checks above. On a board (board/board.py), the timestamps are the
+    cycle counter's: they never go back, instead of all reading 0."""
     errors = []
+    cycles = 0
     types = LAP_TYPES if lap else TYPES
     lines = output.splitlines()
     if len(lines) < 2 or not lines[0].startswith("record ") or not lines[-1].startswith("end "):
@@ -283,8 +286,12 @@ def check(output: str, lap: str | None) -> list[str]:
             continue
         if (int(last) if last else index) - index + 1 != types[name]:
             errors.append(f"{line}: expected {types[name]} slots")
+        if board:
+            if int(fields[2]) < cycles:
+                errors.append(f"{line}: earlier than the event before, at {cycles} cycles")
+            cycles = int(fields[2])
         # QEMU has no cycle counter: no cycles, so 0 s at the frequency given.
-        if fields[2:4] != ["0", "0.000000000"]:
+        elif fields[2:4] != ["0", "0.000000000"]:
             errors.append(f"{line}: expected 0 cycles at 0 s")
         values = dict(field.split("=", 1) for field in fields[5:])
         if index != expected:

@@ -63,3 +63,7 @@ inline void write_unsigned(std::uint32_t value)
 
 /// Defined by the test image.
 void test_main();
+
+/// What a board sets up before test_main (board/): its caches, its cycle
+/// counter. Under QEMU, nothing.
+void board_setup();
