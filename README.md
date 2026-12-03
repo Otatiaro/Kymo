@@ -35,6 +35,33 @@ recording into a timeline, statistics and rule checks on the host.
   cost in cycles, flash and RAM; the adapters' cost per kernel path is held
   against a record in CI.
 
+## Requirements and limits
+
+What Kymo needs, and what it does not do yet; each is checked at build time
+where it can be.
+
+- **Cores**: ARMv7-M and ARMv8-M Mainline (Cortex-M3, M4, M7, M33). Not
+  ARMv6-M (Cortex-M0, M0+): an event's type id is loaded with `MOVW`.
+- **Toolchains**: GCC or Clang (armclang among them), C++17. Not IAR: the
+  type ids are GNU inline assembly in COMDAT sections. The image is built
+  with `-g`: the host reads the events' layouts from its DWARF.
+- **One core**: the adapters trace one core; FreeRTOS SMP and Zephyr SMP are
+  refused. On a dual-core part, each core is an image and a recording of its
+  own.
+- **Kernels**: FreeRTOS V11 or later (V11 brought the interrupt and
+  scheduler-start trace points; an older kernel is refused), Zephyr, OpSy.
+- **The cycle counter runs**: `kymo::enable_cycle_counter()` once, before
+  the first event; without it every timestamp reads the same. Reading it
+  needs privilege: an unprivileged thread (FreeRTOS-MPU, Zephyr's user mode)
+  cannot emit.
+- **Sleep**: on some parts (the STM32H5 measured) the probe reads the whole
+  bus as zeros while the core sleeps in WFI; the host drops those reads, and
+  the adapters keep the core awake while tracing (FreeRTOS with
+  `configUSE_TICKLESS_IDLE 0`).
+- **A probe on the debug port** while recording: SWD through probe-rs,
+  SEGGER's J-Link library or ST's ST-Link library. The probe is Kymo's while
+  it records: a debugger is not attached at the same time.
+
 ## Quick start
 
 On the target, include `target/include` (C++17) and declare a tracer that
@@ -53,6 +80,7 @@ struct trace : kymo::tracer<trace>
 
 struct sample { std::uint16_t channel; std::int32_t value; };
 
+kymo::enable_cycle_counter();   // once, at start
 trace::emit(sample{3, -42});
 ```
 

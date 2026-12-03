@@ -4,6 +4,8 @@
 config KYMO
 	bool "Kymo tracing"
 	depends on CPU_CORTEX_M_HAS_VTOR
+	# The adapter reads the current thread and the idle thread of one core.
+	depends on !SMP
 	select TRACING
 	select TRACING_ISR
 	select THREAD_NAME
@@ -20,7 +22,7 @@ config KYMO
 
 	  The idle thread does not sleep while tracing: a sleeping core makes
 	  some parts read the whole system bus, the ring included, as zeros to
-	  the probe. Needs C++17 or later.
+	  the probe. Needs C++17 or later, and one core: not with SMP.
 
 config TRACING_FORMAT_HEADER
 	default "kymo/zephyr/trace.h" if KYMO
