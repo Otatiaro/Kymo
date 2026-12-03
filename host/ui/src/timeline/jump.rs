@@ -168,7 +168,7 @@ impl Timeline {
     }
 
     /// Shows `from` to `to` cycles across the view.
-    fn frame(&mut self, from: i64, to: i64) {
+    pub(super) fn frame(&mut self, from: i64, to: i64) {
         self.span = ((to - from) as f64).clamp(super::NARROWEST, super::view::widest(self.first(), self.last()));
         self.start = (from - self.origin()) as f64 + (to - from) as f64 / 2.0 - self.span / 2.0;
         self.clamp();

@@ -173,6 +173,8 @@ kymo stats run.kcap [--json]            # latencies, durations, periods, shares,
 kymo check run.kcap rules.json          # rules on those statistics, an exit code for CI
 kymo-ui [run.kcap]                      # the timeline; open, drop or paste the URL of a capture
 kymo-ui run.kcap --value moved.load     # with that curve shown
+kymo-ui run.kcap --at '#1234' --zoom 2ms --note "woken late"   # opened on an event
+kymo-ui run.kcap --from 12ms --to 15ms  # opened on a range, selected
 kymo mcp                                # an MCP server on stdio: captures read by an agent
 ```
 
@@ -181,7 +183,10 @@ a capture's path and answers text: `summary`, `find`, `events`, `context` (what
 is open at an instant), `subject` (a task's activations, a handler's runs),
 `intervals` (from an event to the next of another), `stats`, `compare` (the
 statistics of two captures face to face), `check` and `fault` (a hardware fault
-decoded, the state after it and the lines before it).
+decoded, the state after it and the lines before it). `show` opens `kymo-ui` on
+the person's screen at an instant or a range, with a note, to show them what
+the agent found: the one beside `kymo`, else on the path, or the one the
+`KYMO_UI` variable names.
 
 > [!WARNING]
 > A capture holds the ELF given to `record`: the program's code, its symbols,

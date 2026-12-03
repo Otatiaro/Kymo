@@ -135,7 +135,8 @@ and one is unknown; 1 on an input it cannot read or a rule it cannot judge.
 mcp: serves an agent the captures it names, as a Model Context Protocol
 server on stdin and stdout: the tools summary, find, events, stats and
 check give what decode, stats --json and check print, over a range or
-around an event, a filter leaving out events.
+around an event, a filter leaving out events; show opens kymo-ui at an
+instant or a range, to show the person what was found.
 ";
 
 fn main() -> ExitCode {

@@ -23,10 +23,13 @@ use kymo::events;
 use kymo::target::Result;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use timeline::{Goto, Instant, Place};
 
 const USAGE: &str = "\
 usage: kymo-ui [<capture>] [--elf <file or URL>] [--clock <Hz>] [--svd <file>] [--theme <theme>]
                [--value <event.field|variable>]... [--measure]
+               [--at <instant> [--zoom <duration>] | --from <instant> --to <instant>]
+               [--note <text>]
 
 Shows a capture made by kymo record --out, read with the ELF it holds or
 names, or the one --elf gives; an http(s) URL is fetched. Without a
@@ -167,6 +170,14 @@ of names.
                 each one named. A name may leave out its first scopes,
                 and never writes an anonymous namespace, when only one
                 curve ends so
+  --at <instant>
+                opens the view on that instant, marked, an event's index
+                (#1234) or a time since the first event (12.5ms, 300us), as
+                kymo mcp writes them; a millisecond wide unless --zoom says
+                how wide (2ms, 50us)
+  --from <instant> --to <instant>
+                selects that range and frames it
+  --note <text> bookmarks the instant, or the range's start, so named
   --measure     prints the time to read the capture and build the timeline,
                 shows the whole capture then the narrowest view, 300 frames
                 each without vsync, prints the frame times and quits
@@ -190,9 +201,26 @@ fn run() -> Result<()> {
     let mut theme = None;
     let mut svd = None;
     let mut values = Vec::new();
+    let (mut at, mut zoom, mut from, mut to, mut note) = (None, None, None, None, None);
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
+        let mut instant = |name: &str| -> Result<Instant> {
+            let text = arguments
+                .next()
+                .ok_or(format!("{name} needs an instant: #1234 or 12.5ms"))?;
+            Ok(Instant::parse(&text)?)
+        };
         match argument.as_str() {
+            "--at" => at = Some(instant("--at")?),
+            "--from" => from = Some(instant("--from")?),
+            "--to" => to = Some(instant("--to")?),
+            "--zoom" => {
+                zoom = Some(match instant("--zoom")? {
+                    Instant::Seconds(seconds) if seconds > 0.0 => seconds,
+                    _ => return Err("--zoom takes a duration with its unit: 2ms".into()),
+                })
+            }
+            "--note" => note = Some(arguments.next().ok_or("--note needs a text")?),
             "--clock" => clock = Some(arguments.next().ok_or("--clock needs a value")?.parse()?),
             "--elf" => elf = Some(arguments.next().ok_or("--elf needs a file or an URL")?),
             "--svd" => svd = Some(PathBuf::from(arguments.next().ok_or("--svd needs a file")?)),
@@ -221,6 +249,10 @@ fn run() -> Result<()> {
     };
     if capture.is_none() && !values.is_empty() {
         return Err("--value needs a capture".into());
+    }
+    let goto = goto(at, zoom, (from, to), note)?;
+    if capture.is_none() && goto.is_some() {
+        return Err("--at and --from need a capture".into());
     }
     // Measured, the capture loads before the window and at once; else on a
     // thread of its own, the window drawn meanwhile.
@@ -280,12 +312,42 @@ fn run() -> Result<()> {
                     app.attempt(result);
                     let result = app.choose(&values);
                     app.attempt(result);
+                    // Where it opens, once read.
+                    if let Some(goto) = goto {
+                        let result = app.go(goto);
+                        app.attempt(result);
+                    }
                 }
             }
             Ok(Box::new(app))
         }),
     )?;
     Ok(())
+}
+
+/// Where the timeline opens, from `--at` and its `--zoom`, or `--from` and
+/// `--to`, and `--note`: none without any; an error for what goes not
+/// together.
+fn goto(
+    at: Option<Instant>,
+    zoom: Option<f64>,
+    range: (Option<Instant>, Option<Instant>),
+    note: Option<String>,
+) -> Result<Option<Goto>> {
+    let place = match (at, range) {
+        (Some(_), (Some(_), _) | (_, Some(_))) => return Err("--at goes without --from and --to".into()),
+        (Some(at), _) => Place::At { at, zoom },
+        (None, (Some(from), Some(to))) if zoom.is_none() => Place::Range { from, to },
+        (None, (Some(_), Some(_))) => return Err("--zoom goes with --at: a range sets its own".into()),
+        (None, (Some(_), None) | (None, Some(_))) => return Err("--from and --to go together".into()),
+        (None, (None, None)) => {
+            return match (zoom, note) {
+                (None, None) => Ok(None),
+                _ => Err("--zoom and --note go with --at, or --note with --from and --to".into()),
+            };
+        }
+    };
+    Ok(Some(Goto { place, note }))
 }
 
 /// Inter (SIL Open Font License, `fonts/Inter-LICENSE.txt`) first for the
@@ -308,6 +370,43 @@ fn fonts() -> egui::FontDefinitions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// --at takes a zoom, --from takes --to, --note either; what goes not
+    /// together is an error, nothing is nowhere to go.
+    #[test]
+    fn where_to_open_reads_from_the_options() {
+        let index = Instant::Index;
+        assert_eq!(goto(None, None, (None, None), None).unwrap(), None);
+        assert_eq!(
+            goto(Some(index(3)), Some(0.002), (None, None), Some("x".to_owned())).unwrap(),
+            Some(Goto {
+                place: Place::At {
+                    at: index(3),
+                    zoom: Some(0.002)
+                },
+                note: Some("x".to_owned())
+            })
+        );
+        assert_eq!(
+            goto(None, None, (Some(index(1)), Some(index(2))), None).unwrap(),
+            Some(Goto {
+                place: Place::Range {
+                    from: index(1),
+                    to: index(2)
+                },
+                note: None
+            })
+        );
+        for (at, zoom, range, note) in [
+            (Some(index(1)), None, (Some(index(1)), None), None),
+            (None, None, (Some(index(1)), None), None),
+            (None, Some(0.1), (Some(index(1)), Some(index(2))), None),
+            (None, Some(0.1), (None, None), None),
+            (None, None, (None, None), Some("x".to_owned())),
+        ] {
+            assert!(goto(at, zoom, range, note).is_err());
+        }
+    }
 
     #[test]
     fn inter_is_first_for_proportional_text_only() {

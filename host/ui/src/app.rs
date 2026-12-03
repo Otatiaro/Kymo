@@ -4,7 +4,7 @@
 //! one replaces the timeline. A capture whose ELF is not found waits for it,
 //! given the same ways. An error is shown above what the window shows, which stays.
 
-use crate::timeline::{self, Timeline};
+use crate::timeline::{self, Goto, Timeline};
 use eframe::egui;
 use kymo::capture::{self, Elf};
 use kymo::events::Catalogue;
@@ -44,8 +44,10 @@ pub struct App {
     shown: Shown,
     /// The capture loading on a thread of its own, while it does.
     loading: Option<Loading>,
-    /// The curves to show once the capture loading is shown.
+    /// The curves to show once the capture loading is shown, and where to
+    /// open its timeline.
     values: Vec<String>,
+    goto: Option<Goto>,
     /// The last error, until dismissed or another capture opens.
     error: Option<String>,
     /// The captures opened, paths or URLs, the latest first.
@@ -196,6 +198,7 @@ impl App {
             shown: Shown::Nothing,
             loading: None,
             values: Vec::new(),
+            goto: None,
             error: None,
             recent: Vec::new(),
             url: String::new(),
@@ -232,6 +235,23 @@ impl App {
             Shown::Timeline(timeline) => timeline.choose(names),
             _ if names.is_empty() => Ok(()),
             _ => Err("--value needs a capture read with its ELF".into()),
+        }
+    }
+
+    /// Opens the timeline shown where `goto` says, or the one loading or
+    /// waiting for its ELF once it shows; an error says why it cannot.
+    pub fn go(&mut self, goto: Goto) -> Result<()> {
+        match &mut self.shown {
+            _ if self.loading.is_some() => {
+                self.goto = Some(goto);
+                Ok(())
+            }
+            Shown::Timeline(timeline) => timeline.go(&goto),
+            Shown::Waiting(_) => {
+                self.goto = Some(goto);
+                Ok(())
+            }
+            Shown::Nothing => Err("--at and --from need a capture".into()),
         }
     }
 
@@ -293,6 +313,7 @@ impl App {
         if let Some(loading) = self.loading.take() {
             loading.cancel();
             self.values.clear();
+            self.goto = None;
         }
     }
 
@@ -317,10 +338,15 @@ impl App {
                     let values = std::mem::take(&mut self.values);
                     let result = self.choose(&values);
                     self.attempt(result);
+                    if let Some(goto) = self.goto.take() {
+                        let result = self.go(goto);
+                        self.attempt(result);
+                    }
                 }
             }
             Err(error) => {
                 self.values.clear();
+                self.goto = None;
                 self.attempt::<()>(Err(error));
             }
         }

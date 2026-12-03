@@ -42,6 +42,7 @@ use crate::panel::{Found, Panel};
 use crate::values::Values;
 use eframe::egui;
 use kymo::events::{Catalogue, Kind};
+pub use kymo::mcp::Instant;
 use kymo::model::Trace;
 use kymo::stats;
 use kymo::target::Result;
@@ -601,7 +602,86 @@ impl Timeline {
     }
 }
 
+/// Where the timeline opens, as the command line asks: on an instant, at a
+/// zoom, or framing a range; a note bookmarked there.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Goto {
+    pub place: Place,
+    pub note: Option<String>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+pub enum Place {
+    /// An instant at the middle of the view, `zoom` seconds wide.
+    At { at: Instant, zoom: Option<f64> },
+    /// A range selected and framed.
+    Range { from: Instant, to: Instant },
+}
+
+/// How wide a view an instant opens on, without a zoom: a millisecond, or
+/// as many cycles without a frequency as a millisecond at 100 MHz.
+const AT: (f64, f64) = (1e-3, 1e5);
+
 impl Timeline {
+    /// The cycles of `instant`: an event's index, the event's; a time since
+    /// the first event, with the frequency.
+    fn cycles_of(&self, instant: Instant) -> Result<i64> {
+        match instant {
+            Instant::Index(index) => self
+                .trace
+                .elements
+                .iter()
+                .find_map(|element| match element {
+                    kymo::model::Element::Event { event, cycles, .. } if event.index == index => Some(*cycles),
+                    _ => None,
+                })
+                .ok_or_else(|| format!("the capture has no event #{index}").into()),
+            Instant::Seconds(seconds) => {
+                let hz = self
+                    .frequency()
+                    .ok_or("a time needs the capture's frequency: give --clock, or an event's index (#1234)")?;
+                Ok(self.origin() + (seconds * hz).round() as i64)
+            }
+        }
+    }
+
+    /// Opens the view where `goto` says: an instant at its middle, marked,
+    /// the view as wide as its zoom; or a range selected and framed. Its
+    /// note bookmarks the instant, or the range's start.
+    pub fn go(&mut self, goto: &Goto) -> Result<()> {
+        let at = match goto.place {
+            Place::At { at, zoom } => {
+                let at = self.cycles_of(at)?;
+                let span = match (zoom, self.frequency()) {
+                    (Some(zoom), Some(hz)) => zoom * hz,
+                    (Some(_), None) => return Err("--zoom needs the capture's frequency: give --clock".into()),
+                    (None, Some(hz)) => AT.0 * hz,
+                    (None, None) => AT.1,
+                };
+                let span = span.clamp(NARROWEST, widest(self.first(), self.last()));
+                (self.start, self.span) = view::centred((at - self.origin()) as f64, span, self.first(), self.last());
+                self.picked = Some((at, at));
+                at
+            }
+            Place::Range { from, to } => {
+                let (from, to) = (self.cycles_of(from)?, self.cycles_of(to)?);
+                if to <= from {
+                    return Err("--to comes after --from".into());
+                }
+                self.selection = Some((from, to));
+                self.frame(from, to);
+                from
+            }
+        };
+        if let Some(note) = &goto.note {
+            self.bookmark(at);
+            if let Some(bookmark) = self.bookmarks.iter_mut().rev().find(|bookmark| bookmark.cycles == at) {
+                bookmark.name.clone_from(note);
+            }
+        }
+        Ok(())
+    }
+
     /// The range the statistics are of: the selection, or else the view.
     fn range(&self) -> stats::Range {
         let (from, to) = self.selection.unwrap_or_else(|| {

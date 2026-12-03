@@ -92,8 +92,16 @@ pub fn namespace(name: &str) -> String {
 }
 
 /// The scopes of a qualified `name`, the anonymous namespaces left out: a
-/// `::` inside template arguments or a parameter list separates none.
+/// `::` inside template arguments or a parameter list separates none. An
+/// exception SWO traces, named by its interrupt then its handler in
+/// parentheses, `IRQ45 (app::timer_isr)`, has its handler's scopes, the
+/// interrupt in the name in full.
 pub fn scopes(name: &str) -> Vec<&str> {
+    if let Some(handler) = handler(name)
+        && depth_zero(handler).any(|n| handler[n..].starts_with("::"))
+    {
+        return scopes(handler);
+    }
     let mut scopes = Vec::new();
     let (mut depth, mut start) = (0i32, 0);
     let bytes = name.as_bytes();
@@ -119,9 +127,60 @@ pub fn scopes(name: &str) -> Vec<&str> {
     scopes
 }
 
+/// The handler of an exception's name, `IRQ45 (app::timer_isr)`: what the
+/// parentheses that end it hold, opened outside any other; none for another
+/// name.
+fn handler(name: &str) -> Option<&str> {
+    let inner = name.strip_suffix(')')?;
+    let open = depth_zero(inner).filter(|&n| inner.as_bytes()[n] == b'(').last()?;
+    // Its brackets balanced, never closing more than they opened: the one
+    // opened at `open` is the one the name ends with.
+    let tail = &inner[open + 1..];
+    let balanced = tail.bytes().try_fold(0i32, |depth, byte| {
+        let depth = match byte {
+            b'<' | b'(' | b'[' => depth + 1,
+            b'>' | b')' | b']' => depth - 1,
+            _ => depth,
+        };
+        (depth >= 0).then_some(depth)
+    }) == Some(0);
+    (open > 0 && name.as_bytes()[open - 1] == b' ' && balanced).then_some(tail)
+}
+
+/// The places of `text` outside any bracket: `<`, `(` or `[`, each opening
+/// one counted at its own depth.
+fn depth_zero(text: &str) -> impl Iterator<Item = usize> + '_ {
+    let mut depth = 0i32;
+    text.bytes().enumerate().filter_map(move |(n, byte)| {
+        let at = depth;
+        match byte {
+            b'<' | b'(' | b'[' => depth += 1,
+            b'>' | b')' | b']' => depth -= 1,
+            _ => {}
+        }
+        (at == 0 && !matches!(byte, b'>' | b')' | b']')).then_some(n)
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// An exception SWO traces is named by its handler's scopes, the
+    /// anonymous namespaces left out; one whose handler has none keeps its
+    /// name; a handler's own name, its interrupt after it, its scopes.
+    #[test]
+    fn an_exception_is_named_by_its_handler() {
+        assert_eq!(
+            scopes("IRQ45 (app::(anonymous namespace)::timer_isr)"),
+            ["app", "timer_isr"]
+        );
+        assert_eq!(scopes("IRQ46 (app::nested_isr?)"), ["app", "nested_isr?"]);
+        assert_eq!(scopes("PendSV (PendSV_Handler?)"), ["PendSV (PendSV_Handler?)"]);
+        assert_eq!(scopes("app::timer_isr (IRQ45)"), ["app", "timer_isr (IRQ45)"]);
+        assert_eq!(namespace("IRQ45 (app::(anonymous namespace)::timer_isr)"), "app");
+        assert_eq!(scopes("f(a::b)"), ["f(a::b)"]);
+    }
 
     fn subject(name: &str, address: u64) -> Subject {
         Subject {

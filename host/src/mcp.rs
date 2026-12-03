@@ -10,6 +10,9 @@
 //! index, `#1234`, or a time since the first event, `12.5ms`; a range runs
 //! from its first instant, included, to its second, excluded. A response
 //! holds 200 lines at most unless told otherwise, and says where to go on.
+//!
+//! One tool acts besides reading: `show` starts kymo-ui on the person's
+//! screen, at an instant or a range, once the capture holds them.
 
 mod tools;
 
@@ -37,7 +40,8 @@ names, unless `elf` gives another. Start with `summary`, find events with `find`
 surrounds them with `events`, and measure with `stats` and `check`. An instant is an event's index \
 (`#1234`) or a time since the first event (`12.5ms`, `300us`); a range includes `from` and excludes \
 `to`. Each line of events starts with `event <index>`: pass that index to the next call. A response \
-cut at its limit says how many lines are left and where to go on.";
+cut at its limit says how many lines are left and where to go on. To show the person what you found, \
+`show` opens the timeline on their screen at an instant or a range.";
 
 /// Reads the catalogue of an image: its bytes, its name for errors, and an
 /// SVD file naming its interrupts.
@@ -71,8 +75,15 @@ impl Server {
             captures: Captures {
                 parse,
                 kept: VecDeque::new(),
+                launch: launch_ui,
             },
         }
+    }
+
+    /// The server, `show` starting kymo-ui with `launch`.
+    pub fn launching(mut self, launch: Launch) -> Self {
+        self.captures.launch = launch;
+        self
     }
 
     /// The response to the message `line`, none to a notification or a
@@ -197,11 +208,65 @@ pub struct Loaded {
     pub origin: Option<i64>,
 }
 
-/// The captures read, the last used last.
+/// The captures read, the last used last; and how `show` starts kymo-ui.
 struct Captures {
     parse: Parse,
     kept: VecDeque<(Key, Rc<Loaded>)>,
+    launch: Launch,
 }
+
+/// Starts kymo-ui with these arguments, apart from the server: its process
+/// id, or why it did not start.
+pub type Launch = fn(&[String]) -> std::io::Result<u32>;
+
+/// Starts kymo-ui: the program `KYMO_UI` names, else the one beside this
+/// one, else the one on the path; its standard streams away from the
+/// server's, which speak the protocol; reaped on a thread when it ends.
+pub fn launch_ui(arguments: &[String]) -> std::io::Result<u32> {
+    let name = if cfg!(windows) { "kymo-ui.exe" } else { "kymo-ui" };
+    let program = std::env::var_os("KYMO_UI").map(PathBuf::from).unwrap_or_else(|| {
+        std::env::current_exe()
+            .ok()
+            .map(|exe| exe.with_file_name(name))
+            .filter(|beside| beside.exists())
+            .unwrap_or_else(|| PathBuf::from(name))
+    });
+    keep_streams();
+    let mut child = std::process::Command::new(&program)
+        .args(arguments)
+        .stdin(std::process::Stdio::null())
+        .stdout(std::process::Stdio::null())
+        .stderr(std::process::Stdio::null())
+        .spawn()
+        .map_err(|error| std::io::Error::new(error.kind(), format!("{}: {error}", program.display())))?;
+    let id = child.id();
+    std::thread::spawn(move || child.wait());
+    Ok(id)
+}
+
+/// Keeps the server's standard streams from the processes it starts. On
+/// Windows a child inherits every inheritable handle of its parent, its own
+/// streams set apart: kymo-ui would hold the pipes the protocol runs on, and
+/// the client would not see the server's output end while its window stays.
+#[cfg(windows)]
+fn keep_streams() {
+    use windows_sys::Win32::Foundation::{HANDLE_FLAG_INHERIT, SetHandleInformation};
+    use windows_sys::Win32::System::Console::{GetStdHandle, STD_ERROR_HANDLE, STD_INPUT_HANDLE, STD_OUTPUT_HANDLE};
+    for stream in [STD_INPUT_HANDLE, STD_OUTPUT_HANDLE, STD_ERROR_HANDLE] {
+        // SAFETY: the handles are the process's own, or null; a failure
+        // leaves the stream inheritable, as it was.
+        unsafe {
+            let handle = GetStdHandle(stream);
+            if !handle.is_null() {
+                SetHandleInformation(handle, HANDLE_FLAG_INHERIT, 0);
+            }
+        }
+    }
+}
+
+/// Elsewhere a child inherits only the streams it is given.
+#[cfg(not(windows))]
+fn keep_streams() {}
 
 impl Captures {
     /// The capture `options` name, read now unless it is kept as it stands.

@@ -70,6 +70,67 @@ fn the_lines_are_laid_out_again_only_when_needed() {
     assert!(filtered.lines.len() < first.lines.len(), "{:?}", filtered.lines);
 }
 
+/// The timeline opens on an event, marked, at the middle of the view as
+/// wide as asked; or on a range, selected and framed; a note bookmarks it.
+/// A time needs the frequency, an index an event of the capture.
+#[test]
+fn the_timeline_opens_where_asked() {
+    let mut timeline = jump::tests::timeline(&[Some(0), Some(1_000_000), Some(2_000_000), Some(3_000_000)]);
+    let at = |index| Place::At {
+        at: Instant::Index(index),
+        zoom: None,
+    };
+    timeline
+        .go(&Goto {
+            place: at(2),
+            note: Some("look".to_owned()),
+        })
+        .unwrap();
+    assert_eq!(timeline.picked, Some((2_000_000, 2_000_000)));
+    assert_eq!(timeline.span, AT.1);
+    assert_eq!(timeline.start + timeline.span / 2.0, 2_000_000.0);
+    assert_eq!(timeline.bookmarks[0].name, "look");
+    assert_eq!(timeline.bookmarks[0].cycles, 2_000_000);
+    let range = Place::Range {
+        from: Instant::Index(1),
+        to: Instant::Index(3),
+    };
+    timeline
+        .go(&Goto {
+            place: range,
+            note: None,
+        })
+        .unwrap();
+    assert_eq!(timeline.selection, Some((1_000_000, 3_000_000)));
+    assert_eq!((timeline.start, timeline.span), (1_000_000.0, 2_000_000.0));
+    let error = |timeline: &mut Timeline, place| timeline.go(&Goto { place, note: None }).unwrap_err().to_string();
+    assert!(error(&mut timeline, at(9)).contains("no event #9"));
+    let seconds = Place::At {
+        at: Instant::Seconds(0.5),
+        zoom: None,
+    };
+    assert!(error(&mut timeline, seconds).contains("frequency"));
+    let backwards = Place::Range {
+        from: Instant::Index(3),
+        to: Instant::Index(1),
+    };
+    assert!(error(&mut timeline, backwards).contains("after"));
+    // With a frequency, a time and a zoom.
+    Arc::get_mut(&mut timeline.trace).unwrap().frequency = Some(1e6);
+    let zoomed = Place::At {
+        at: Instant::Seconds(1.5),
+        zoom: Some(0.2),
+    };
+    timeline
+        .go(&Goto {
+            place: zoomed,
+            note: None,
+        })
+        .unwrap();
+    assert_eq!(timeline.span, 200_000.0);
+    assert_eq!(timeline.picked, Some((1_500_000, 1_500_000)));
+}
+
 /// Esc is the timeline's while its keys are read and no text field nor
 /// menu had the keyboard as the last frame ended.
 #[test]
