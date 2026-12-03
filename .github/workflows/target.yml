@@ -23,7 +23,7 @@ env:
   ZEPHYR_COMMIT: 41d10b59730406bbab4ca9f1fbbe9e96aafb4966
   ZEPHYR_SDK_VERSION: '1.0.1'
 
-# The target tests under QEMU, on Cortex-M33 and Cortex-M4: type ids, lock-free
+# The target tests under QEMU, on Cortex-M33, M4 and M7: type ids, lock-free
 # writes and the control word under preemption, event layouts read by the host
 # against the target's, copies of the ring decoded by the host against the
 # events written, what the host records of a running image, pointer fields
@@ -119,7 +119,7 @@ jobs:
         run: |
           set -euo pipefail
           targets=""
-          for cpu in cortex-m33 cortex-m4; do
+          for cpu in cortex-m33 cortex-m4 cortex-m7; do
             for level in Os O2; do targets="$targets cost-$cpu-$level cost-baseline-$cpu-$level"; done
             for level in Og Os Os-lto; do targets="$targets durations-$cpu-$level"; done
           done
@@ -435,6 +435,18 @@ jobs:
 
       - name: Test
         run: ctest --test-dir build --output-on-failure
+
+      # The README's recipe, built as an application takes Kymo, with
+      # FreeRTOS-Kernel's own CMake: the example must build, and its event's
+      # text must read.
+      - name: The FreeRTOS example
+        run: |
+          set -euo pipefail
+          cmake -S examples/freertos-cmake -B build-example -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=${{ github.workspace }}/target/cmake/arm-none-eabi.cmake \
+            -DKYMO_FREERTOS_DIR=${{ github.workspace }}/freertos
+          cmake --build build-example
+          host/target/release/kymo events build-example/example.elf | grep -F 'text pressure {kpa} kPa'
 
       # profile.py, which counts the instructions between the bench's markers.
       - uses: actions/checkout@v5

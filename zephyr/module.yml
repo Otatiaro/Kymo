@@ -1,0 +1,7 @@
+# Kymo as a Zephyr module: a west manifest imports this repository, or an
+# application adds its root to ZEPHYR_EXTRA_MODULES, and sets CONFIG_KYMO=y
+# (target/zephyr/Kconfig).
+name: kymo
+build:
+  cmake: target/zephyr
+  kconfig: target/zephyr/Kconfig

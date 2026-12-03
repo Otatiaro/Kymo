@@ -47,6 +47,7 @@
  */
 #pragma once
 
+#include <kymo/kymo.hpp>
 #include <kymo/ring.hpp>
 
 #include <atomic>
@@ -81,9 +82,6 @@ inline std::atomic<std::uint32_t> swo_baud{0};
 namespace detail
 {
 
-constexpr std::uintptr_t demcr = 0xE000EDFC;
-constexpr std::uint32_t demcr_trcena = 1U << 24;
-
 constexpr std::uintptr_t itm_tcr = 0xE0000E80;
 constexpr std::uintptr_t itm_lar = 0xE0000FB0;
 constexpr std::uint32_t itm_unlock = 0xC5ACCE55;
@@ -100,7 +98,6 @@ constexpr std::uint32_t tpiu_nrz = 2;
 constexpr std::uint32_t tpiu_formatter_off = 0x100; ///< TrigIn kept, EnFCont cleared
 
 constexpr std::uintptr_t dwt_ctrl = 0xE0001000;
-constexpr std::uint32_t dwt_cyccntena = 1U << 0;
 constexpr std::uint32_t dwt_exctrcena = 1U << 16;
 constexpr std::uint32_t dwt_cycevtena = 1U << 22;
 constexpr std::uint32_t dwt_cyctap = 1U << 9; ///< POSTCNT counts CYCCNT's bit 10, not bit 6
@@ -269,7 +266,7 @@ inline bool watch(std::uintptr_t address, std::size_t size)
 inline void start(swo config)
 {
 	using namespace detail;
-	reg(demcr) |= demcr_trcena;
+	enable_cycle_counter();   // the DWT on and unlocked, its cycle counter running
 	reg(itm_lar) = itm_unlock;
 	reg(itm_tcr) = 0;
 	while ((reg(itm_tcr) & itm_busy) != 0)
@@ -279,7 +276,6 @@ inline void start(swo config)
 	reg(tpiu_acpr) = (config.trace_clock / config.baud) - 1;
 	reg(tpiu_sppr) = tpiu_nrz;
 	reg(tpiu_ffcr) = tpiu_formatter_off;
-	reg(dwt_ctrl) |= dwt_cyccntena;
 	// A comparator keeps its function across a system reset: the trace of the
 	// program that ran before, freed.
 	for (unsigned n = 0; n < (reg(dwt_ctrl) >> dwt_numcomp_shift); ++n)
