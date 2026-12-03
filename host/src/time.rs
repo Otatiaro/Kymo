@@ -3,8 +3,9 @@
 //! and turns them into seconds since the first.
 //!
 //! Two consecutive events are the signed 32-bit difference of their
-//! timestamps apart: an event preempted between reserving its slots and
-//! taking its timestamp may be slightly older than the one before it. Over a
+//! timestamps apart. An emit takes its timestamp before it reserves its
+//! slots: one preempted in between is older than the events the preemption
+//! wrote before it, by as long as the preemption lasted. Over a
 //! recording, the passes also tell when each event was written: it lies after
 //! the last pass whose write index was not past it, and before the first pass
 //! whose write index was, and is taken to be halfway. Once the frequency is

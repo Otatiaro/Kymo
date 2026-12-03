@@ -10,6 +10,7 @@
 //! the end of the ring goes on at its first slot.
 
 use crate::events::{Catalogue, Event, Kind, Pointee, Ring, Type};
+use crate::format::{Spec, Value};
 use crate::symbols::Symbols;
 use crate::target::Result;
 use crate::text::is_char;
@@ -252,7 +253,15 @@ fn value(out: &mut String, names: Names, ty: &Type, bytes: &[u8]) {
         ((unsigned() << shift) as i64) >> shift
     };
     match &ty.kind {
-        Kind::Base(encoding) if size <= 8 => match *encoding {
+        // Floating-point numbers as std::format writes them with no
+        // specification, as a text's are.
+        Kind::Base(gimli::DW_ATE_float) if size == 4 => {
+            Spec::default().write(out, Value::F32(f32::from_bits(unsigned() as u32)));
+        }
+        Kind::Base(gimli::DW_ATE_float) if size == 8 => {
+            Spec::default().write(out, Value::F64(f64::from_bits(unsigned())))
+        }
+        Kind::Base(encoding) if (1..=8).contains(&size) => match *encoding {
             gimli::DW_ATE_boolean if unsigned() <= 1 => out.push_str(if unsigned() == 1 { "true" } else { "false" }),
             gimli::DW_ATE_signed | gimli::DW_ATE_signed_char => {
                 let _ = write!(out, "{}", signed());
@@ -262,7 +271,7 @@ fn value(out: &mut String, names: Names, ty: &Type, bytes: &[u8]) {
             }
             _ => hex(out, bytes),
         },
-        Kind::Enum(enumerators) if size <= 8 => {
+        Kind::Enum(enumerators) if (1..=8).contains(&size) => {
             match enumerators
                 .iter()
                 .find(|(value, _)| *value == signed() || *value as u64 == unsigned())
@@ -433,5 +442,29 @@ mod tests {
         assert_eq!(shown(&signed, b"A\xff"), "[65,-1]");
         let names = array_of("char", gimli::DW_ATE_unsigned_char, &[2, 2]);
         assert_eq!(shown(&names, b"AB\0D"), "[[65,66],[0,68]]");
+    }
+
+    /// As std::format writes them with no specification, where they read as
+    /// hexadecimal bytes; and a base type of no size, which nothing shifts.
+    #[test]
+    fn floating_point_numbers_read_as_numbers() {
+        let base = |name: &str, encoding, size| Type {
+            name: name.to_owned(),
+            size: Some(size),
+            kind: Kind::Base(encoding),
+        };
+        assert_eq!(
+            shown(&base("float", gimli::DW_ATE_float, 4), &1.5f32.to_le_bytes()),
+            "1.5"
+        );
+        assert_eq!(
+            shown(&base("float", gimli::DW_ATE_float, 4), &1e10f32.to_le_bytes()),
+            "1e+10"
+        );
+        assert_eq!(
+            shown(&base("double", gimli::DW_ATE_float, 8), &(-0.25f64).to_le_bytes()),
+            "-0.25"
+        );
+        assert_eq!(shown(&base("int", gimli::DW_ATE_signed, 0), &[]), "0x");
     }
 }
