@@ -9,15 +9,10 @@
 #   arguments.
 # - misc-use-internal-linkage: a test is a program as a user writes it; the
 #   host tests find its events and objects by name in the ELF.
-# - IgnoreMacros: KYMO_LOG is a do-while macro, so that it is one statement,
-#   as an application that writes messages has it.
 InheritParentConfig: true
 Checks: >
   -readability-magic-numbers,
   -cppcoreguidelines-avoid-magic-numbers,
   -cppcoreguidelines-avoid-non-const-global-variables,
   -misc-use-internal-linkage
-CheckOptions:
-  cppcoreguidelines-avoid-do-while.IgnoreMacros: true
-  readability-function-cognitive-complexity.IgnoreMacros: true
 ...

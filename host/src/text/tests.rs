@@ -84,35 +84,6 @@ fn braces_double_and_literals_stay() {
 }
 
 #[test]
-fn numbers_a_messages_arguments_in_order_or_by_position() {
-    let (fields, payload) = event(&[
-        ("_0", base("int", gimli::DW_ATE_signed, 4), &(-3i32).to_le_bytes()),
-        ("_1", base("float", gimli::DW_ATE_float, 4), &1.5f32.to_le_bytes()),
-    ]);
-    for (template, written) in [
-        ("x={} v={:.2f}", "x=-3 v=1.50"),
-        ("v={1} x={0:+} again {0}", "v=1.5 x=-3 again -3"),
-        ("{{}} {}", "{} -3"),
-    ] {
-        let text = Text::parse(template, &fields).unwrap();
-        let mut out = String::new();
-        text.write(&mut out, &fields, &payload);
-        assert_eq!(out, written, "{template}");
-    }
-    for (template, error) in [
-        ("{} {1}", "both in order and by position"),
-        ("{2}", "no argument 2"),
-        ("{} {} {}", "no argument 2"),
-    ] {
-        let result = Text::parse(template, &fields);
-        assert!(
-            result.as_ref().is_err_and(|got| got.contains(error)),
-            "{template}: {result:?}"
-        );
-    }
-}
-
-#[test]
 fn rejects_what_does_not_suit_the_fields() {
     let pointer = Type {
         name: "void*".to_owned(),
@@ -127,8 +98,8 @@ fn rejects_what_does_not_suit_the_fields() {
     ]);
     for (template, error) in [
         ("{y}", "no field y"),
-        ("{}", "no argument 0: a field is named, a message's numbered"),
-        ("{0}", "no argument 0"),
+        ("{}", "named, not numbered"),
+        ("{0}", "no field 0"),
         ("{x", "not closed"),
         ("x}", "lone }"),
         ("{x:f}", ""),

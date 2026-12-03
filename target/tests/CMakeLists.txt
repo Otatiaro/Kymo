@@ -166,12 +166,8 @@ foreach(test layout decode record symbols text text-bad durations values)
 	string(REGEX REPLACE "-bad$" "" source ${test})
 	set(definitions "")
 	set(option "")
-	if(test MATCHES "^text")
-		# Its events and messages take 20 slots, all read from one copy.
-		set(definitions KYMO_TEST_RING_SLOTS=32)
-	endif()
 	if(test STREQUAL text-bad)
-		list(APPEND definitions KYMO_TEST_BAD_TEXT)
+		set(definitions KYMO_TEST_BAD_TEXT)
 		set(option --bad)
 	endif()
 	foreach(cpu cortex-m33 cortex-m4)
@@ -193,24 +189,16 @@ endforeach()
 # - no-text: the texts of the durations image, an application that only emits
 #   its events, are in its DWARF, never in what the target loads
 #   (objcopy -O binary). The text image prints its texts, so holds them.
-#   no-text-messages: the same of the messages of an image that only emits
-#   them (text/messages.cpp).
 foreach(cpu cortex-m33 cortex-m4)
 	foreach(level Og Os Os-lto)
-		kymo_qemu_image(messages-${cpu}-${level} ${cpu} ${level} SOURCES text/messages.cpp)
-		foreach(image durations messages)
-			set(name no-text-${cpu}-${level})
-			if(image STREQUAL messages)
-				set(name no-text-messages-${cpu}-${level})
-			endif()
-			if(KYMO_HOST AND Python3_EXECUTABLE)
-				add_test(NAME ${name} COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/no_text.py
-					--host ${KYMO_HOST} --objcopy ${CMAKE_OBJCOPY} --image $<TARGET_FILE:${image}-${cpu}-${level}>)
-			else()
-				add_test(NAME ${name} COMMAND ${CMAKE_COMMAND} -E echo "missing: KYMO_HOST or Python")
-				set_tests_properties(${name} PROPERTIES WILL_FAIL ON)
-			endif()
-		endforeach()
+		set(name no-text-${cpu}-${level})
+		if(KYMO_HOST AND Python3_EXECUTABLE)
+			add_test(NAME ${name} COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/no_text.py
+				--host ${KYMO_HOST} --objcopy ${CMAKE_OBJCOPY} --image $<TARGET_FILE:durations-${cpu}-${level}>)
+		else()
+			add_test(NAME ${name} COMMAND ${CMAKE_COMMAND} -E echo "missing: KYMO_HOST or Python")
+			set_tests_properties(${name} PROPERTIES WILL_FAIL ON)
+		endif()
 	endforeach()
 endforeach()
 

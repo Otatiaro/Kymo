@@ -9,13 +9,8 @@
 
 #include <cstdint>
 
-/// Slots of the tests' ring; an image that writes more before the host
-/// reads it sets KYMO_TEST_RING_SLOTS.
-#ifdef KYMO_TEST_RING_SLOTS
-constexpr std::uint32_t ring_slots = KYMO_TEST_RING_SLOTS;
-#else
+/// Slots of the tests' ring.
 constexpr std::uint32_t ring_slots = 16;
-#endif
 
 /// The ring the host drains.
 inline kymo::ring<ring_slots> trace_ring;

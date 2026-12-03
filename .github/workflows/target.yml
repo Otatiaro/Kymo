@@ -121,7 +121,7 @@ jobs:
           targets=""
           for cpu in cortex-m33 cortex-m4; do
             for level in Os O2; do targets="$targets cost-$cpu-$level cost-baseline-$cpu-$level"; done
-            for level in Og Os Os-lto; do targets="$targets durations-$cpu-$level messages-$cpu-$level"; done
+            for level in Og Os Os-lto; do targets="$targets durations-$cpu-$level"; done
           done
           cmake --build build --parallel --target $targets -- -k 0
 

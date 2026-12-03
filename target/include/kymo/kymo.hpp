@@ -50,13 +50,11 @@
 #pragma once
 
 #include <kymo/control.hpp>   // IWYU pragma: export
-#include <kymo/message.hpp>   // IWYU pragma: export
 #include <kymo/ring.hpp>      // IWYU pragma: export
 #include <kymo/type_id.hpp>   // IWYU pragma: export
 
 #include <atomic>
 #include <cstdint>
-#include <type_traits>
 
 namespace kymo
 {
@@ -163,17 +161,6 @@ struct tracer
 	[[gnu::always_inline]] static void begin(Event const& event, std::uint32_t key)
 	{
 		emit(keyed_begin_of<Event>{key, event});
-	}
-
-	/**
-	 * @brief Emits the message of @p Text, a structure that declares its text
-	 *        as `kymo_text`, with @p arguments (message.hpp).
-	 */
-	template<typename Text, typename... Args>
-	[[gnu::always_inline]] static void log(Args const&... arguments)
-	{
-		detail::check_message<Text, Args...>();
-		emit(message<Text, std::remove_cv_t<Args>...>{arguments...});
 	}
 
 	/** @brief Closes the last duration of @p Event still open. */

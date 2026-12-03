@@ -105,28 +105,8 @@ field the event lacks, or gives a field a specification its type does not take.
 Nothing in the program reads the text: in an unnamed namespace, Clang warns
 that it is unused, which `[[maybe_unused]]` silences.
 
-A message is a text whose fields are its arguments, as `defmt` has them in
-Rust: its structure declares only the text, and `trace::log` gives the
-arguments where they happen (`kymo/message.hpp`):
-
-```cpp
-struct pressure
-{
-    static constexpr char kymo_text[] = "pressure {} kPa, valve at {:.1f}%";
-};
-
-trace::log<pressure>(kpa, opening);
-```
-
-Its fields are numbered, in order (`{}`) or by position (`{1:#x}`), with the
-specifications of an event's text, and take up to eight integers, `bool`,
-`char`, floating-point numbers or enumerations. The compiler checks that the
-text and the arguments agree in number. The text is in the DWARF only: a log
-costs what the emit of a structure of its arguments costs, in
-`family::application` unless the structure declares `kymo_family`. The host
-names it after its structure, `pressure` (`pressure#2` for the same text
-logged with other argument types), and writes its text, as `kymo decode`
-writes an event's.
+The other commands read such an image with a warning, the event written by
+its fields.
 
 An event type is also a duration. `trace::begin` opens one with the event's
 fields and `trace::end<Event>()` closes the last one of that type still open;
