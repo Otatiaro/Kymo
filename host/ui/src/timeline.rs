@@ -26,6 +26,7 @@ mod view;
 mod words;
 
 pub use status::counted;
+pub use times::grouped;
 pub use toolbar::theme_menu;
 pub use view::View;
 
@@ -164,6 +165,8 @@ pub struct Timeline {
     page: usize,
     /// The width of the column of row names, as dragged.
     labels: f32,
+    /// Whether the subjects' lines without a span in the capture show.
+    empty: bool,
 }
 
 /// The namespaces the filter reads (names.rs).
@@ -255,6 +258,7 @@ impl Timeline {
             scroll: 0,
             page: 0,
             labels: LABELS,
+            empty: false,
         };
         timeline.add(0);
         timeline.exceptions();
@@ -317,6 +321,9 @@ impl Timeline {
         }
         if let Some(width) = saved(NAMES).and_then(|width| width.parse::<f32>().ok()) {
             self.labels = width.clamp(*LABELS_RANGE.start(), *LABELS_RANGE.end());
+        }
+        if let Some(empty) = saved(EMPTY) {
+            self.empty = empty == "shown";
         }
     }
 
@@ -433,6 +440,8 @@ const PIXELS: &str = "bin pixels";
 const TAB: &str = "bottom tab";
 /// The key the width of the column of row names is saved under.
 const NAMES: &str = "names width";
+/// The key whether the lines without activity show is saved under.
+const EMPTY: &str = "lines without activity";
 
 impl Timeline {
     /// The capture's file name.
@@ -458,6 +467,8 @@ impl Timeline {
         };
         storage.set_string(TAB, tab.to_owned());
         storage.set_string(NAMES, self.labels.to_string());
+        let empty = if self.empty { "shown" } else { "hidden" };
+        storage.set_string(EMPTY, empty.to_owned());
     }
 
     /// The timeline in `ui`, the window's controls `files` draws first in

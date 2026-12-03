@@ -47,6 +47,14 @@ fn what_happened_in_a_context_is_marked_on_its_task_or_handler_else_on_the_cpu()
     assert_eq!(context_row(&lines[1..], &lines, Context::Unknown), None);
 }
 
+/// A task's name shows its priority, or the range of those it took.
+#[test]
+fn a_task_shows_its_priorities() {
+    assert_eq!(priorities([4, 4].into_iter()).as_deref(), Some("p4"));
+    assert_eq!(priorities([4, 2, 7].into_iter()).as_deref(), Some("p2-7"));
+    assert_eq!(priorities(std::iter::empty()), None);
+}
+
 /// A line scrolled away keeps what happened in its context off the CPU's.
 #[test]
 fn what_happened_on_a_line_scrolled_away_is_not_marked_on_the_cpu() {

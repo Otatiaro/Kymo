@@ -4,7 +4,7 @@
 
 use crate::meaning::Full;
 use crate::palette::Palette;
-use crate::timeline::counted;
+use crate::timeline::{counted, grouped};
 use eframe::egui;
 use egui_extras::{Column as Size, TableBuilder};
 use kymo::load::Covered;
@@ -30,20 +30,26 @@ pub enum Column {
     Count,
     Min,
     P50,
+    Mean,
     P99,
     Max,
+    Total,
+    Share,
     Excluded,
 }
 
 impl Column {
-    pub const ALL: [Self; 8] = [
+    pub const ALL: [Self; 11] = [
         Self::Subject,
         Self::Metric,
         Self::Count,
         Self::Min,
         Self::P50,
+        Self::Mean,
         Self::P99,
         Self::Max,
+        Self::Total,
+        Self::Share,
         Self::Excluded,
     ];
 
@@ -54,9 +60,29 @@ impl Column {
             Self::Count => "count",
             Self::Min => "min",
             Self::P50 => "p50",
+            Self::Mean => "mean",
             Self::P99 => "p99",
             Self::Max => "max",
+            Self::Total => "total",
+            Self::Share => "share",
             Self::Excluded => "excluded",
+        }
+    }
+
+    /// What the column holds, for its header's hover.
+    fn meaning(self) -> &'static str {
+        match self {
+            Self::Subject => "The task, handler, mutex or duration; click one for its worst instances",
+            Self::Metric => "What is measured; hover one for what it is",
+            Self::Count => "The instances counted in the range",
+            Self::Min => "The lowest; click it to go to its instance",
+            Self::P50 => "The median",
+            Self::Mean => "The mean",
+            Self::P99 => "The 99th percentile",
+            Self::Max => "The highest; click it to go to its instance",
+            Self::Total => "The sum of the instances counted",
+            Self::Share => "The total over the time the kernel's state is known: a task's CPU share for net",
+            Self::Excluded => "The instances left out, at a loss or an overrun write",
         }
     }
 
@@ -87,6 +113,8 @@ pub struct Panel {
     pub descending: bool,
     /// The group whose worst instances are listed.
     chosen: Option<Key>,
+    /// Whether the groups without an instance in the range are listed.
+    pub empty: bool,
     /// The names in full, by kind and name shown; a detail's under the kind
     /// `detail`.
     full: Full,
@@ -100,6 +128,7 @@ impl Panel {
             sort: Column::Subject,
             descending: false,
             chosen: None,
+            empty: false,
             full: HashMap::new(),
         }
     }
@@ -146,13 +175,15 @@ impl Panel {
     }
 
     /// The groups of `report` in the table's order, those whose subject
-    /// `shown` hides left out; equals keep the report's.
+    /// `shown` hides left out, and those without an instance unless `empty`
+    /// lists them; equals keep the report's.
     pub fn order(&self, report: &Report, shown: Shown) -> Vec<usize> {
         let mut order: Vec<usize> = (0..report.groups.len())
             .filter(|&n| {
                 let group = &report.groups[n];
                 let full = self.full.get(&(group.kind, group.subject.clone()));
-                shown(group.kind, full.unwrap_or(&group.subject))
+                (self.empty || group.count > 0 || group.lower_bound())
+                    && shown(group.kind, full.unwrap_or(&group.subject))
             })
             .collect();
         order.sort_by(|&a, &b| {
@@ -189,17 +220,22 @@ impl Panel {
         let mut clicked: Option<(usize, Point)> = None;
         let mut sort = None;
         let mut chosen = None;
+        let known = report.known;
+        let mut empty = self.empty;
         ui.horizontal(|ui| {
             ui.strong(title);
             ui.label(format!(
-                "{} known, {}, {} overrun writes, {} against the kernel's order, {}",
+                "kernel's state known for {}; {}, {}, {} against the kernel's order, {}",
                 stats::duration(report.known, frequency),
-                counted(report.losses as u64, "loss", "losses"),
-                report.suspects,
+                counted(report.losses as u64, "gap", "gaps"),
+                counted(report.suspects, "overrun write", "overrun writes"),
                 report.contradictions,
                 counted(report.faults as u64, "fault", "faults")
             ));
+            ui.checkbox(&mut empty, "Groups without instances")
+                .on_hover_text("Also list the subjects and metrics with no instance in the range");
         });
+        self.empty = empty;
         for fault in faults {
             ui.horizontal(|ui| {
                 let (chip, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());
@@ -254,8 +290,8 @@ impl Panel {
             .auto_shrink(false)
             // As short as the panel: by default a table takes 200 pixels at least.
             .min_scrolled_height(0.0)
-            .column(Size::auto().at_least(80.0).clip(true))
-            .column(Size::auto().at_least(80.0).clip(true));
+            .column(Size::auto().at_least(120.0).clip(true))
+            .column(Size::auto().at_least(220.0).clip(true));
         for _ in &Column::ALL[2..] {
             table = table.column(Size::auto().at_least(60.0));
         }
@@ -271,7 +307,9 @@ impl Panel {
                             } else {
                                 column.name().to_owned()
                             };
-                            let button = ui.add(egui::Button::new(name).selected(sorting));
+                            let button = ui
+                                .add(egui::Button::new(name).selected(sorting))
+                                .on_hover_text(column.meaning());
                             if sorting {
                                 triangle(ui, button.rect, self.descending);
                             }
@@ -307,15 +345,18 @@ impl Panel {
                                 .as_ref()
                                 .and_then(|detail| self.full.get(&("detail", detail.clone())));
                             let label = ui.label(metric(group));
-                            if let Some(full) = detail {
-                                label.on_hover_text(full);
-                            }
+                            let what = meaning(group.metric.name).unwrap_or_default();
+                            match detail {
+                                Some(full) => label.on_hover_text(format!("{what}\n{full}")),
+                                None if !what.is_empty() => label.on_hover_text(what),
+                                None => label,
+                            };
                         });
                     });
                     for &column in &Column::ALL[2..] {
                         row.col(|ui| {
                             aligned(ui, column, &mut |ui| {
-                                let text = cell(group, column, frequency);
+                                let text = cell(group, column, frequency, known);
                                 match point(group, column) {
                                     Some(point) => {
                                         if ui.link(text).on_hover_text(at(point)).clicked() {
@@ -350,7 +391,7 @@ impl Panel {
 }
 
 /// The value a numeric column sorts by: none, lowest, for a group without
-/// an instance counted.
+/// an instance counted, or for the share of a metric that has none.
 fn sorted(group: &Group, column: Column) -> Option<i64> {
     let distribution = group.distribution.as_ref();
     match column {
@@ -358,10 +399,40 @@ fn sorted(group: &Group, column: Column) -> Option<i64> {
         Column::Excluded => Some((group.excluded_loss + group.excluded_suspect) as i64),
         Column::Min => distribution.map(|distribution| distribution.min.value),
         Column::P50 => distribution.map(|distribution| distribution.p50),
+        Column::Mean => distribution.map(|distribution| distribution.mean.round() as i64),
         Column::P99 => distribution.map(|distribution| distribution.p99),
         Column::Max => distribution.map(|distribution| distribution.max.value),
+        Column::Total | Column::Share => distribution
+            .filter(|_| column == Column::Total || group.metric.share)
+            .map(|distribution| distribution.total),
         Column::Subject | Column::Metric => None,
     }
+}
+
+/// What a metric measures, for its hover; none for one this panel does not
+/// know.
+pub fn meaning(metric: &str) -> Option<&'static str> {
+    Some(match metric {
+        "wake_latency" => "A task's activation: from its wake to its first run",
+        "response" => "A task's activation: from its wake to its end",
+        "net" => {
+            "The time running itself: a task's runs in an activation less the handlers in them, a handler's run \
+             less the handlers nested in it; its share is the CPU load"
+        }
+        "gross" => {
+            "A task's activation from its first run to its end, preemptions included; a handler's run, the \
+             handlers nested in it included"
+        }
+        "preempted_by_tasks" => "A task's activation: the time other tasks ran in it",
+        "preempted_by_handlers" => "A task's activation: the time handlers ran in it",
+        "period" => "From a wake of the task, or an entry of the handler, to the next; its spread is the jitter",
+        "hold" => "How long the mutex is held",
+        "wait" => "How long a task waits for the mutex",
+        "adapter_entry" => "The adapter's cost at the handler's entry: from SWO's entry to isr_enter",
+        "adapter_exit" => "The adapter's cost at the handler's exit: from isr_exit to SWO's exit",
+        "duration" => "From a begin of the application to its end",
+        _ => return None,
+    })
 }
 
 /// The instance a cell leads to: the min's or the max's.
@@ -374,18 +445,23 @@ pub fn point(group: &Group, column: Column) -> Option<&Point> {
     }
 }
 
-/// A cell of a numeric column: the p99 and the max marked "≥" when
-/// instances were excluded, as they may have been higher.
-pub fn cell(group: &Group, column: Column, frequency: Option<f64>) -> String {
+/// A cell of a numeric column: the p99, the max and the total marked "≥"
+/// when instances were excluded, as they may have been higher; the share
+/// in percent of the time `known`.
+pub fn cell(group: &Group, column: Column, frequency: Option<f64>, known: i64) -> String {
     let bound = if group.lower_bound() { "≥ " } else { "" };
     match column {
         Column::Count => group.count.to_string(),
         Column::Excluded => (group.excluded_loss + group.excluded_suspect).to_string(),
         Column::Subject | Column::Metric => String::new(),
+        Column::Share => match group.share(known) {
+            Some(share) if group.distribution.is_some() => format!("{bound}{:.1} %", share * 100.0),
+            _ => "-".to_owned(),
+        },
         column => match sorted(group, column) {
             None => "-".to_owned(),
             Some(value) => {
-                let high = matches!(column, Column::P99 | Column::Max);
+                let high = matches!(column, Column::P99 | Column::Max | Column::Total);
                 format!("{}{}", if high { bound } else { "" }, stats::duration(value, frequency))
             }
         },
@@ -415,14 +491,16 @@ fn metric(group: &Group) -> String {
     }
 }
 
-/// Where an instance starts: its event's index, and its instant; in a trace
-/// of SWO alone, its instant, or its cycles without a frequency.
+/// Where an instance starts: its event's index, and its instant, from the
+/// first event as the timeline counts it; in a trace of SWO alone, its
+/// instant, or its cycles without a frequency.
 fn at(point: &Point) -> String {
-    match (point.index, point.seconds) {
-        (Some(index), Some(seconds)) => format!("#{index} at {seconds:.6} s"),
+    let seconds = point.seconds.map(|seconds| format!("{} s", grouped(seconds, 9)));
+    match (point.index, seconds) {
+        (Some(index), Some(seconds)) => format!("#{index} at {seconds}"),
         (Some(index), None) => format!("#{index}"),
-        (None, Some(seconds)) => format!("at {seconds:.6} s"),
-        (None, None) => format!("at {} cycles", point.cycles),
+        (None, Some(seconds)) => format!("at {seconds}"),
+        (None, None) => format!("at {} cycles", grouped(point.cycles as f64, 0)),
     }
 }
 

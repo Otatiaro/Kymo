@@ -161,17 +161,70 @@ fn the_high_values_are_a_lower_bound_after_an_exclusion() {
         let group = report.groups.iter().find(|group| group.subject == subject).unwrap();
         Column::ALL[2..]
             .iter()
-            .map(|&column| cell(group, column, None))
+            .map(|&column| cell(group, column, None, 104))
             .collect::<Vec<_>>()
     };
     assert_eq!(
         cells("a"),
-        ["3", "10 cycles", "12 cycles", "≥ 30 cycles", "≥ 30 cycles", "1"]
+        [
+            "3",
+            "10 cycles",
+            "12 cycles",
+            "17 cycles",
+            "≥ 30 cycles",
+            "≥ 30 cycles",
+            "≥ 52 cycles",
+            "≥ 50.0 %",
+            "1"
+        ]
     );
     assert_eq!(
         cells("b"),
-        ["1", "50 cycles", "50 cycles", "50 cycles", "50 cycles", "0"]
+        [
+            "1",
+            "50 cycles",
+            "50 cycles",
+            "50 cycles",
+            "50 cycles",
+            "50 cycles",
+            "50 cycles",
+            "48.1 %",
+            "0"
+        ]
     );
+}
+
+/// A group without an instance in the range is listed only when asked.
+#[test]
+fn a_group_without_instances_is_listed_only_when_asked() {
+    let event = event();
+    let trace = trace(&event);
+    let mut panel = panel(&trace);
+    let known = Covered::default();
+    let found = Found {
+        contradictions: &[],
+        faults: &[],
+        known: &known,
+    };
+    // Elements 2 and 3: b has no instance in it.
+    let range = Range {
+        from: Some(20),
+        to: Some(31),
+    };
+    panel.report(&trace, found, range);
+    let subjects = |panel: &Panel| {
+        let report = &panel.report.as_ref().unwrap().1;
+        let mut subjects: Vec<String> = panel
+            .order(report, &|_, _| true)
+            .into_iter()
+            .map(|n| report.groups[n].subject.clone())
+            .collect();
+        subjects.sort();
+        subjects
+    };
+    assert_eq!(subjects(&panel), ["a"]);
+    panel.empty = true;
+    assert_eq!(subjects(&panel), ["a", "b"]);
 }
 
 #[test]

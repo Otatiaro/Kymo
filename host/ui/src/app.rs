@@ -393,7 +393,9 @@ impl App {
     fn dialog(&mut self, pick: Pick, storage: Store<'_>) {
         let dialog = rfd::FileDialog::new();
         let dialog = match pick {
-            Pick::Capture => dialog.set_title("Open a capture").add_filter("Kymo capture", &["kcap"]),
+            Pick::Capture => dialog
+                .set_title("Open a capture")
+                .add_filter("Kymo capture", &["kcap", "kymo"]),
             Pick::Elf => dialog
                 .set_title("Choose the capture's ELF")
                 .add_filter("ELF", &["elf", "axf", "out"]),
@@ -498,8 +500,8 @@ impl eframe::App for App {
                 timeline.ui(ui, frame, &mut files);
                 None
             }
-            Shown::Nothing => empty(ui, &mut files, None),
-            Shown::Waiting(waiting) => empty(ui, &mut files, Some((waiting, elf_url))),
+            Shown::Nothing => empty(ui, &mut files, recent, None),
+            Shown::Waiting(waiting) => empty(ui, &mut files, recent, Some((waiting, elf_url))),
         };
         let result = match asked.or(request) {
             Some(Request::Pick(pick)) => {
@@ -614,6 +616,7 @@ fn recent_list(ui: &mut egui::Ui, recent: &[String]) -> Option<String> {
 fn empty(
     ui: &mut egui::Ui,
     files: &mut dyn FnMut(&mut egui::Ui),
+    recent: &[String],
     waiting: Option<(&Waiting, &mut String)>,
 ) -> Option<Request> {
     let mut asked = None;
@@ -630,6 +633,19 @@ fn empty(
             None => {
                 ui.heading("Open a capture");
                 ui.label("Open… (Ctrl+O), drop a .kcap on the window, paste its URL, or pick a recent one.");
+                if !recent.is_empty() {
+                    ui.add_space(12.0);
+                    ui.label(egui::RichText::new("Recent").weak());
+                    if let Some(place) = recent_list(ui, recent) {
+                        asked = Some(Request::Open(place));
+                    }
+                }
+                ui.add_space(12.0);
+                ui.label(egui::RichText::new("To make one").weak());
+                ui.label(
+                    egui::RichText::new("kymo record --probe probe-rs --chip <chip> --elf app.elf --out run.kcap")
+                        .monospace(),
+                );
             }
             Some((waiting, elf_url)) => {
                 ui.heading(format!("{}: its ELF is not found", waiting.capture));

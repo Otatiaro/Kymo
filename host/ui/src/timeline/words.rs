@@ -1,6 +1,6 @@
 //! The text filter of the event list (ADR-076 §2), on a type's qualified
-//! name, case aside: one of the plain words at least, every word after `+`,
-//! none after `-`.
+//! name and an event's fields, case aside: one of the plain words at least,
+//! every word after `+`, none after `-`.
 
 #[derive(Default)]
 pub(super) struct Words {
@@ -33,6 +33,11 @@ impl Words {
                 list.push(word.to_lowercase());
             }
         }
+    }
+
+    /// Whether a word after `-` leaves out what holds it.
+    pub fn excludes(&self) -> bool {
+        !self.unwanted.is_empty()
     }
 
     /// Whether a word leaves a type out.

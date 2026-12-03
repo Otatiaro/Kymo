@@ -24,10 +24,10 @@ fn kept<'a>(filter: &Filter, space: &str, mut subjects: impl Iterator<Item = &'a
 }
 
 /// Whether a line stays: a loss's or a suspect line's, without a `row`,
-/// whatever the filters; an event's when the text filter keeps the type of
-/// its row, by its entry in `types`, and `namespaces` keeps the event.
-fn stays(row: Option<usize>, types: &[bool], namespaces: impl FnOnce(usize) -> bool) -> bool {
-    row.is_none_or(|row| types[row] && namespaces(row))
+/// whatever the filters; an event's when the text filter keeps it, as
+/// `words` says by its row, and `namespaces` keeps it.
+fn stays(row: Option<usize>, words: impl FnOnce(usize) -> bool, namespaces: impl FnOnce(usize) -> bool) -> bool {
+    row.is_none_or(|row| words(row) && namespaces(row))
 }
 
 /// How many lines the list shows of how many in its range.
@@ -40,7 +40,16 @@ const MARK: f32 = 4.0;
 /// The room a cell leaves around its text, in pixels.
 const CELL: f32 = 16.0;
 /// The width of the text filter's box, in pixels.
-const WORDS: f32 = 220.0;
+const WORDS: f32 = 260.0;
+
+/// A line's fields, and where in them each task is named, with its shade.
+type Fields = (String, Vec<(Range<usize>, Shade)>);
+
+/// What to copy: a line, or every line listed.
+enum Copy {
+    Line(Entry),
+    All,
+}
 
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum Tab {
@@ -121,6 +130,60 @@ impl Timeline {
         (fields, tasks.into_inner())
     }
 
+    /// A line's cells: index, type, fields and where they name tasks; a
+    /// loss's or a suspect line's text in the fields; and the type and
+    /// fields in full when they differ.
+    fn cells(&self, entry: &Entry) -> (String, String, Fields, Option<String>) {
+        match &self.trace.elements[entry.element] {
+            Element::Event { event, .. } => {
+                let (fields, tasks) = self.fields_and_tasks(event);
+                let kind = self.rows[self.row_of(event)].name.clone();
+                let mut in_full = String::new();
+                decode::fields(&mut in_full, &self.catalogue.symbols, event);
+                let full = (kind != event.event.name || fields != in_full)
+                    .then(|| format!("{}  {in_full}", event.event.name).trim_end().to_owned());
+                (event.index.to_string(), kind, (fields, tasks), full)
+            }
+            other => (
+                String::new(),
+                String::new(),
+                (marked(other).unwrap_or_default(), Vec::new()),
+                None,
+            ),
+        }
+    }
+
+    /// The row of an event's type.
+    fn row_of(&self, event: &Decoded) -> usize {
+        self.ids
+            .binary_search(&event.event.id)
+            .expect("an event of the catalogue")
+    }
+
+    /// A line as text: time, index, type and fields, apart by `separator`.
+    fn line_text(&self, entry: &Entry, separator: &str) -> String {
+        let (index, kind, (fields, _), _) = self.cells(entry);
+        let time = self.time((entry.cycles - self.origin()) as f64);
+        [time, index, kind, fields].join(separator)
+    }
+
+    /// The lines of `entries` as CSV, a header first: time in seconds or
+    /// cycles, index, type and fields, quoted.
+    fn csv(&self, entries: &[Entry]) -> String {
+        let quoted = |text: &str| format!("\"{}\"", text.replace('"', "\"\""));
+        let mut out = String::from("time,index,type,fields\n");
+        for entry in entries {
+            let (index, kind, (fields, _), _) = self.cells(entry);
+            let time = (entry.cycles - self.origin()) as f64;
+            let time = match self.frequency() {
+                Some(hz) => format!("{:.9}", time / hz),
+                None => format!("{time:.0}"),
+            };
+            out.push_str(&format!("{time},{index},{},{}\n", quoted(&kind), quoted(&fields)));
+        }
+        out
+    }
+
     fn list(&mut self, ui: &mut egui::Ui) {
         let reveal = self.reveal.take();
         let range = self.range();
@@ -134,34 +197,7 @@ impl Timeline {
             None => self.list.within(from, to),
         };
         ui.separator();
-        let symbols = &self.catalogue.symbols;
-        // A line's cells: index, type, fields; a loss's or a suspect line's
-        // text in the fields, and the type and fields in full when they
-        // differ.
-        type Fields = (String, Vec<(Range<usize>, Shade)>);
-        let cells = |entry: &Entry| -> (String, String, Fields, Option<String>) {
-            match &self.trace.elements[entry.element] {
-                Element::Event { event, .. } => {
-                    let (fields, tasks) = self.fields_and_tasks(event);
-                    let row = self
-                        .ids
-                        .binary_search(&event.event.id)
-                        .expect("an event of the catalogue");
-                    let kind = self.rows[row].name.clone();
-                    let mut in_full = String::new();
-                    decode::fields(&mut in_full, symbols, event);
-                    let full = (kind != event.event.name || fields != in_full)
-                        .then(|| format!("{}  {in_full}", event.event.name).trim_end().to_owned());
-                    (event.index.to_string(), kind, (fields, tasks), full)
-                }
-                other => (
-                    String::new(),
-                    String::new(),
-                    (marked(other).unwrap_or_default(), Vec::new()),
-                    None,
-                ),
-            }
-        };
+        let cells = |entry: &Entry| self.cells(entry);
         let height = ui.spacing().interact_size.y;
         let palette = Palette::of(ui.visuals());
         let font = egui::TextStyle::Monospace.resolve(ui.style());
@@ -194,6 +230,7 @@ impl Timeline {
         let right = egui::Layout::right_to_left(egui::Align::Center);
         let left = egui::Layout::left_to_right(egui::Align::Center);
         let mut clicked = None;
+        let mut copied = None;
         let mut table = TableBuilder::new(ui)
             .id_salt("events")
             .striped(true)
@@ -263,8 +300,32 @@ impl Timeline {
                     if response.clicked() {
                         clicked = Some(entry);
                     }
+                    response.context_menu(|ui| {
+                        if ui.button("Copy the line").clicked() {
+                            copied = Some(Copy::Line(entry));
+                            ui.close();
+                        }
+                        if ui.button("Copy every line listed, as CSV").clicked() {
+                            copied = Some(Copy::All);
+                            ui.close();
+                        }
+                    });
                 });
             });
+        // Ctrl + C copies the line chosen, unless a text field has the keyboard.
+        let copy = !ui.ctx().egui_wants_keyboard_input()
+            && ui.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::C));
+        if copy
+            && let Some(element) = self.chosen
+            && let Some(&entry) = entries.iter().find(|entry| entry.element == element)
+        {
+            copied = Some(Copy::Line(entry));
+        }
+        match copied {
+            Some(Copy::Line(entry)) => ui.ctx().copy_text(self.line_text(&entry, "  ")),
+            Some(Copy::All) => ui.ctx().copy_text(self.csv(entries)),
+            None => {}
+        }
         if let Some(entry) = clicked {
             self.go_to_entry(entry);
         }
@@ -275,15 +336,29 @@ impl Timeline {
     /// button that clears the text.
     fn list_header(&mut self, ui: &mut egui::Ui, from: i64, to: i64) {
         ui.strong(self.range_title(from, to));
-        let typed = ui.add(
-            egui::TextEdit::singleline(&mut self.words.text)
-                .hint_text("types: a word, +required, -left out")
-                .desired_width(WORDS),
-        );
+        let typed = ui
+            .add(
+                egui::TextEdit::singleline(&mut self.words.text)
+                    .hint_text("search (Ctrl+F): a word, +required, -left out")
+                    .desired_width(WORDS),
+            )
+            .on_hover_text(
+                "Keeps the lines whose type or fields hold one of the plain words, every word after +, \
+                 none after -; case aside",
+            );
+        if ui.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
+            typed.request_focus();
+        }
         if typed.changed() {
             self.words.read();
         }
         self.keep(from, to);
+        let export = ui
+            .button("Export…")
+            .on_hover_text("Save the lines listed as CSV: time, index, type and fields");
+        if export.clicked() {
+            self.export(from, to);
+        }
         let all = self.list.within(from, to).len() as u64;
         let Some(kept) = &self.kept else {
             ui.label(counted(all, "line", "lines"));
@@ -303,6 +378,31 @@ impl Timeline {
         }
     }
 
+    /// Saves the lines listed from `from` to `to` cycles as CSV, in the file
+    /// a dialog asks for; an error writing it shows in a dialog too.
+    fn export(&mut self, from: i64, to: i64) {
+        let name = format!("{}.csv", self.capture.trim_end_matches(".kcap"));
+        let Some(path) = rfd::FileDialog::new()
+            .set_title("Export the lines listed")
+            .set_file_name(name)
+            .add_filter("CSV", &["csv"])
+            .save_file()
+        else {
+            return;
+        };
+        let entries = match &self.kept {
+            Some(kept) => kept.entries.as_slice(),
+            None => self.list.within(from, to),
+        };
+        if let Err(error) = std::fs::write(&path, self.csv(entries)) {
+            rfd::MessageDialog::new()
+                .set_level(rfd::MessageLevel::Error)
+                .set_title("Export")
+                .set_description(format!("{}: {error}", path.display()))
+                .show();
+        }
+    }
+
     /// The lines from `from` to `to` cycles the filters keep, none when they
     /// keep all; computed again only when the range or a filter changed.
     fn keep(&mut self, from: i64, to: i64) {
@@ -316,6 +416,8 @@ impl Timeline {
         }) {
             return;
         }
+        // The types the words keep on their names alone; the others' events
+        // are read against their fields too.
         let types: Vec<bool> = self
             .catalogue
             .events
@@ -345,12 +447,17 @@ impl Timeline {
             Element::Event { event, .. } => Some(event),
             _ => None,
         };
-        let row = event.map(|event| {
-            self.ids
-                .binary_search(&event.event.id)
-                .expect("an event of the catalogue")
-        });
-        stays(row, types, |row| {
+        let row = event.map(|event| self.row_of(event));
+        // An event whose type the words leave out stays when its type and
+        // fields together keep it.
+        let read = |row: usize| {
+            (types[row] && !self.words.excludes()) || {
+                let event = event.expect("a row is an event's");
+                let text = format!("{} {}", self.catalogue.events[&self.ids[row]].name, self.fields(event));
+                self.words.keeps(&text)
+            }
+        };
+        stays(row, read, |row| {
             let spaces = &self.spaces;
             let payload = &event.expect("a row is an event's").payload;
             let subjects = spaces.pointers[row].iter().filter_map(|&(offset, size)| {
@@ -397,10 +504,10 @@ mod tests {
     /// type; an event leaves when either filter leaves it out.
     #[test]
     fn a_loss_stays_whatever_the_filters() {
-        assert!(stays(None, &[false], |_| false));
-        assert!(stays(Some(0), &[true], |_| true));
-        assert!(!stays(Some(0), &[false], |_| true));
-        assert!(!stays(Some(0), &[true], |_| false));
+        assert!(stays(None, |_| false, |_| false));
+        assert!(stays(Some(0), |_| true, |_| true));
+        assert!(!stays(Some(0), |_| false, |_| true));
+        assert!(!stays(Some(0), |_| true, |_| false));
     }
 
     #[test]

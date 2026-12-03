@@ -83,6 +83,16 @@ impl Timeline {
     /// The menu of how the kernel's rows are drawn: the mode, then, for the
     /// load, the statistic of a bin and its width.
     fn display(&mut self, ui: &mut egui::Ui) {
+        let inactive = self.inactive();
+        ui.add_enabled(
+            inactive > 0 || self.empty,
+            egui::Checkbox::new(&mut self.empty, format!("Lines without activity ({inactive})")),
+        )
+        .on_hover_text(
+            "Show the tasks, handlers and mutexes with no span in the capture: a handler the adapter traces \
+             where SWO traces it too, a task never run",
+        );
+        ui.separator();
         ui.label(egui::RichText::new("Drawn as").weak());
         mode_choice(ui, &mut self.mode);
         ui.separator();

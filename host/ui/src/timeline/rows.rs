@@ -247,6 +247,20 @@ pub(super) fn visible(lines: &[Line], room: f32, scroll: usize) -> (Vec<usize>, 
     (shown, scroll, furthest)
 }
 
+/// The priorities a task took, as its name shows them: `p4`, or the lowest
+/// and the highest number, `p3-5`; none without one.
+pub(super) fn priorities(priorities: impl Iterator<Item = i32>) -> Option<String> {
+    let (low, high) = priorities.fold(None, |range: Option<(i32, i32)>, priority| {
+        Some(range.map_or((priority, priority), |(low, high)| {
+            (low.min(priority), high.max(priority))
+        }))
+    })?;
+    Some(match low == high {
+        true => format!("p{low}"),
+        false => format!("p{low}-{high}"),
+    })
+}
+
 /// The bar of lane `lane` of `lanes`, from the top, in a line's bars from
 /// `high` to `low`: the lanes share them evenly, `GAP` apart.
 pub(super) fn lane((high, low): (f32, f32), lane: usize, lanes: usize) -> (f32, f32) {
@@ -346,7 +360,12 @@ impl Timeline {
     /// kernel adapter, which the event list shows with one; then the
     /// durations, by namespace; then the curves chosen, by namespace.
     pub(super) fn lines(&self) -> Vec<Line> {
-        let shown = |line: Line| self.line_shown(line);
+        let open = self
+            .meaning
+            .as_ref()
+            .map(|meaning| meaning.kernel.open())
+            .unwrap_or_default();
+        let shown = |line: Line| self.line_shown(line) && (self.empty || self.active(line, &open));
         let mut lines = match &self.meaning {
             None => {
                 let types: Vec<&str> = self
@@ -398,6 +417,53 @@ impl Timeline {
             }
         }
         lines
+    }
+
+    /// Whether a subject's `line` has any span in the capture, closed or
+    /// still `open`: a task a run or time ready, a handler an interrupt, a
+    /// mutex a hold or a wait. Other lines always do.
+    pub(super) fn active(&self, line: Line, open: &kymo::meaning::Spans) -> bool {
+        let Some(meaning) = &self.meaning else {
+            return true;
+        };
+        let any = |spans: Option<&crate::spans::Spans>| spans.is_some_and(|spans| !spans.starts().is_empty());
+        match line {
+            Line::Task(Some(task)) => {
+                any(meaning.runs.get(task))
+                    || any(meaning.ready.get(task))
+                    || open.runs.iter().any(|run| run.task == Some(task))
+            }
+            Line::Handler(handler) => {
+                meaning
+                    .interrupts
+                    .get(handler)
+                    .is_some_and(|depths| depths.iter().any(|spans| any(Some(spans))))
+                    || open.interrupts.iter().any(|interrupt| interrupt.handler == handler)
+            }
+            Line::Mutex(mutex) => {
+                any(meaning.holds.get(mutex))
+                    || meaning
+                        .waits
+                        .get(mutex)
+                        .is_some_and(|waits| waits.iter().any(|(_, spans)| any(Some(spans))))
+                    || open.holds.iter().any(|hold| hold.mutex == mutex)
+            }
+            _ => true,
+        }
+    }
+
+    /// How many subjects' lines have no span in the capture.
+    pub(super) fn inactive(&self) -> usize {
+        let Some(meaning) = &self.meaning else {
+            return 0;
+        };
+        let open = meaning.kernel.open();
+        let kernel = &meaning.kernel;
+        let lines = (0..kernel.tasks.list.len())
+            .map(|task| Line::Task(Some(task)))
+            .chain((0..kernel.handlers.list.len()).map(Line::Handler))
+            .chain((0..kernel.mutexes.list.len()).map(Line::Mutex));
+        lines.filter(|&line| !self.active(line, &open)).count()
     }
 
     /// Whether the namespace filter shows `line`: the CPU's and idle's
@@ -463,10 +529,13 @@ impl Timeline {
                     }
                     Kind::Line(m) => {
                         // Names alike take their address (names.rs).
-                        let text = match self.label(run[m]).rsplit_once(" @0x") {
+                        let mut text = match self.label(run[m]).rsplit_once(" @0x") {
                             Some((_, address)) => format!("{} @0x{address}", node.text),
                             None => node.text,
                         };
+                        if let Some(priority) = self.priority(run[m]) {
+                            text = format!("{text}  {priority}");
+                        }
                         (run[m], text, fulls[m].clone(), None)
                     }
                 };
@@ -483,6 +552,17 @@ impl Timeline {
             n = end;
         }
         (laid, shown)
+    }
+
+    /// A task's priorities over the capture, as its name shows them: `p4`,
+    /// or `p3-5` when they changed, inheritance included; none for another
+    /// line or a task no event gave one.
+    pub(super) fn priority(&self, line: Line) -> Option<String> {
+        let Line::Task(Some(task)) = line else {
+            return None;
+        };
+        let task = self.meaning.as_ref()?.kernel.tasks.list.get(task)?;
+        priorities(task.priorities.iter().filter_map(|&(_, priority)| priority))
     }
 
     pub(super) fn label(&self, line: Line) -> String {

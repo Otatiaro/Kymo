@@ -52,11 +52,36 @@ impl Timeline {
         let at = |timeline: &Self, x: f32| {
             timeline.origin() + (timeline.start + f64::from(x - area.left()) / width * timeline.span).round() as i64
         };
-        if response.drag_started()
-            && ui.input(|input| input.modifiers.shift)
-            && let Some(pointer) = response.interact_pointer_pos()
+        // An edge of the selection, grabbed, is dragged: the other edge
+        // anchors it.
+        let edge_x = |timeline: &Self, cycles: i64| {
+            area.left() + (((cycles - timeline.origin()) as f64 - timeline.start) / timeline.span * width) as f32
+        };
+        let grabbed = |timeline: &Self, x: f32| {
+            let (from, to) = timeline.selection?;
+            if (x - edge_x(timeline, from)).abs() <= GRIP {
+                Some(to)
+            } else if (x - edge_x(timeline, to)).abs() <= GRIP {
+                Some(from)
+            } else {
+                None
+            }
+        };
+        if let Some(pointer) = response.hover_pos()
+            && pointer.x >= area.left()
+            && grabbed(self, pointer.x).is_some()
         {
-            self.anchor = Some(at(self, pointer.x));
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        }
+        if response.drag_started()
+            && let Some(pointer) = response.interact_pointer_pos()
+            && pointer.x >= area.left()
+        {
+            if ui.input(|input| input.modifiers.shift) {
+                self.anchor = Some(at(self, pointer.x));
+            } else if let Some(other) = grabbed(self, pointer.x) {
+                self.anchor = Some(other);
+            }
         }
         self.moving = response.dragged() && response.drag_delta() != egui::Vec2::ZERO;
         if response.dragged() {
@@ -266,6 +291,8 @@ impl Timeline {
         let mut edges: Vec<(f32, f32, String, String)> = Vec::new();
         // The waits for a mutex, hatched.
         let mut hatched: Vec<Rect> = Vec::new();
+        // The handlers' bars scaled: the top of each line and its scale.
+        let mut scales: Vec<(f32, String)> = Vec::new();
         for (n, &line) in lines.iter().enumerate() {
             let (top, height) = (area.top() + tops[n], tops[n + 1] - tops[n]);
             if top > area.bottom() {
@@ -344,7 +371,17 @@ impl Timeline {
                     _ => None,
                 };
                 if let Some((bins, colors, unknown)) = drawn {
-                    load::paint(bars.mesh, &bins, area, (high, low), load::GAP, &colors, unknown);
+                    // A handler's bar scaled to its highest bin in view, that
+                    // share written at the row's right: a handler's load is
+                    // often a few percent.
+                    let full = match line {
+                        Line::Handler(_) => load::scaled(load::peak(&bins)),
+                        _ => 1.0,
+                    };
+                    load::paint(bars.mesh, &bins, area, (high, low), load::GAP, &colors, unknown, full);
+                    if full < 1.0 {
+                        scales.push((top, format!("peak {}", percent(full))));
+                    }
                     drawn_rows.push((n, bins));
                     continue;
                 }
@@ -496,19 +533,25 @@ impl Timeline {
         }
         // A curve's bounds at the left edge of its line, the highest at its
         // head, the lowest at its foot.
+        // On a plate of the surface, so that they read over the curve; and
+        // the scale of a handler's load, at the right of its line.
         let bound = FontId::proportional(10.0);
+        for (top, scale) in scales {
+            let galley = painter.layout_no_wrap(scale, bound.clone(), visuals.weak_text_color());
+            let rect =
+                Align2::RIGHT_TOP.anchor_size(egui::pos2(area.right() - SCROLLBAR - 3.0, top + 1.0), galley.size());
+            painter.rect_filled(rect.expand(1.0), 2.0, palette.surface.gamma_multiply(0.85));
+            painter.galley(rect.min, galley, visuals.weak_text_color());
+        }
         for (top, height, highest, lowest) in edges {
             for (text, y, align) in [
                 (highest, top + 1.0, Align2::LEFT_TOP),
                 (lowest, top + height - 1.0, Align2::LEFT_BOTTOM),
             ] {
-                painter.text(
-                    egui::pos2(area.left() + 3.0, y),
-                    align,
-                    text,
-                    bound.clone(),
-                    visuals.weak_text_color(),
-                );
+                let galley = painter.layout_no_wrap(text, bound.clone(), visuals.weak_text_color());
+                let rect = align.anchor_size(egui::pos2(area.left() + 3.0, y), galley.size());
+                painter.rect_filled(rect.expand(1.0), 2.0, palette.surface.gamma_multiply(0.85));
+                painter.galley(rect.min, galley, visuals.weak_text_color());
             }
         }
         if let Some(meaning) = &self.meaning {
@@ -665,6 +708,24 @@ impl Timeline {
             ],
             Stroke::new(1.0, grid),
         );
+        // The pointer's time: a faint line down the rows, its time on a
+        // plate in the ruler.
+        if let Some(pointer) = response.hover_pos()
+            && pointer.x >= area.left()
+            && pointer.x < area.right()
+        {
+            let x = pointer.x.round() + 0.5;
+            painter.line_segment(
+                [egui::pos2(x, rect.top() + RULER), egui::pos2(x, bottom)],
+                Stroke::new(1.0, visuals.weak_text_color().gamma_multiply(0.5)),
+            );
+            let time = self.time((view.cycles(pointer.x) - self.origin()) as f64);
+            let galley = painter.layout_no_wrap(time, small.clone(), visuals.strong_text_color());
+            let left = (x + 3.0).min(area.right() - galley.size().x - 2.0);
+            let plate = Rect::from_min_size(egui::pos2(left, rect.top() + 2.0), galley.size());
+            painter.rect_filled(plate.expand(2.0), 2.0, palette.surface);
+            painter.galley(plate.min, galley, visuals.strong_text_color());
+        }
         // Pointing down at the rule, over the ruler's labels.
         let y = rect.top() + RULER;
         for (x, color) in flags {
@@ -707,8 +768,17 @@ impl Timeline {
                     ui.ctx().request_repaint();
                 }
             }
-            if elided.get(n).copied().unwrap_or_default() || name.full != name.text {
-                response.clone().on_hover_text_at_pointer(&name.full);
+            // A handler only the vector table names, marked "?" (README, Variables on SWO).
+            let guessed = name.full.ends_with("?)");
+            if elided.get(n).copied().unwrap_or_default() || name.full != name.text || guessed {
+                let text = match guessed {
+                    true => format!(
+                        "{}\nThe handler's name, marked ?, comes from the vector table alone: Kymo's hooks are not in it.",
+                        name.full
+                    ),
+                    false => name.full.clone(),
+                };
+                response.clone().on_hover_text_at_pointer(text);
             }
         }
         if !response.dragged()
@@ -725,11 +795,19 @@ impl Timeline {
                 let x = view.column(arrow.cycles) + 0.5;
                 if x >= area.left() && x < area.right() {
                     let (from, to) = (middle(from), middle(to));
-                    painter.arrow(
-                        egui::pos2(x, from),
-                        egui::vec2(0.0, to - from),
-                        Stroke::new(1.5, palette.wake),
-                    );
+                    // A head of a fixed size, however long the arrow.
+                    let stroke = Stroke::new(1.5, palette.wake);
+                    painter.line_segment([egui::pos2(x, from), egui::pos2(x, to)], stroke);
+                    let back = if to > from { -HEAD } else { HEAD };
+                    painter.add(egui::Shape::convex_polygon(
+                        vec![
+                            egui::pos2(x, to),
+                            egui::pos2(x - HEAD / 2.0, to + back),
+                            egui::pos2(x + HEAD / 2.0, to + back),
+                        ],
+                        palette.wake,
+                        Stroke::NONE,
+                    ));
                 }
             }
             response.on_hover_ui_at_pointer(|ui| hovered.show(ui));
@@ -739,6 +817,20 @@ impl Timeline {
 
 /// How far each heading indents the names under it, in pixels.
 const GUIDE: f32 = 16.0;
+
+/// A share in percent, to a decimal under ten.
+fn percent(share: f64) -> String {
+    match share < 0.1 {
+        true => format!("{:.1} %", share * 100.0),
+        false => format!("{:.0} %", share * 100.0),
+    }
+}
+
+/// How near an edge of the selection, in pixels, the pointer grabs it.
+const GRIP: f32 = 4.0;
+
+/// The length of the head of a wake's arrow, in pixels.
+const HEAD: f32 = 8.0;
 
 /// The thickness of the rule of application events too close for a flag
 /// each, in pixels.

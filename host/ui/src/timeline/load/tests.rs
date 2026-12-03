@@ -412,7 +412,7 @@ fn a_rows_bar_is_its_share_of_the_time_known() {
 fn painted(bins: &[Drawn], gap: f32, unknown: Option<Color32>) -> Vec<(Color32, Rect)> {
     let mut mesh = egui::Mesh::default();
     let area = Rect::from_min_max(pos2(0.0, 0.0), pos2(100.0, 16.0));
-    paint(&mut mesh, bins, area, (2.0, 14.0), gap, &[Color32::RED], unknown);
+    paint(&mut mesh, bins, area, (2.0, 14.0), gap, &[Color32::RED], unknown, 1.0);
     mesh.vertices
         .chunks(4)
         .map(|quad| {
@@ -459,4 +459,25 @@ fn bins_leave_a_gap_on_whole_pixels() {
     assert_eq!(columns(&[at(0.4, 4.4), at(4.4, 8.4)]), [(0.0, 3.0), (4.0, 7.0)]);
     assert_eq!(columns(&[at(0.0, 2.0), at(2.0, 3.0)]), [(0.0, 2.0), (2.0, 3.0)]);
     assert_eq!(columns(&[at(0.0, 3.0)]), [(0.0, 2.0)]);
+}
+
+/// A handler's bar is scaled to its highest share in view, a percent at
+/// least, the whole at most.
+#[test]
+fn a_handler_bar_is_scaled_to_its_peak() {
+    assert_eq!(scaled(None), 1.0);
+    assert_eq!(scaled(Some(0.3)), 0.3);
+    assert_eq!(scaled(Some(0.000_1)), LOWEST);
+    let bin = |known: i64, covered: i64| Drawn {
+        left: 0.0,
+        right: 1.0,
+        from: 0,
+        to: 100,
+        counted: (0, 100),
+        known,
+        stack: vec![covered],
+        unknown: 0,
+    };
+    assert_eq!(peak(&[bin(100, 5), bin(100, 20), bin(0, 0)]), Some(0.2));
+    assert_eq!(peak(&[bin(100, 0)]), None);
 }

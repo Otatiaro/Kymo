@@ -380,10 +380,31 @@ pub(super) fn whole(bin: &Drawn, cpu: bool) -> i64 {
 /// one column.
 pub(super) const GAP: f32 = 1.0;
 
+/// The highest share of a row's `bins`, covered over known; none when no
+/// bin covers any time.
+pub(super) fn peak(bins: &[Drawn]) -> Option<f64> {
+    bins.iter()
+        .filter(|bin| bin.known > 0 && bin.covered() > 0)
+        .map(|bin| bin.covered() as f64 / bin.known as f64)
+        .max_by(f64::total_cmp)
+}
+
+/// The share a handler's bar is drawn to, so that its highest bin fills
+/// it: its `peak`, no lower than `LOWEST`, and none above the whole.
+pub(super) fn scaled(peak: Option<f64>) -> f64 {
+    peak.unwrap_or(1.0).clamp(LOWEST, 1.0)
+}
+
+/// The lowest share a handler's bar is scaled to: past it, a load too small
+/// to tell is not blown up.
+const LOWEST: f64 = 0.01;
+
 /// Paints `bins` in `mesh` within `area`, bars from `high` to `low` on whole
 /// pixels, `gap` of them left empty at the right of each bin wide enough:
 /// the layers of their stack in `colors`, one each, then the time unknown in
-/// `unknown`, on the CPU's line alone.
+/// `unknown`, on the CPU's line alone. A row's bar stands for the share
+/// `full` of the time known.
+#[allow(clippy::too_many_arguments)]
 pub(super) fn paint(
     mesh: &mut egui::Mesh,
     bins: &[Drawn],
@@ -392,6 +413,7 @@ pub(super) fn paint(
     gap: f32,
     colors: &[Color32],
     unknown: Option<Color32>,
+    full: f64,
 ) {
     let height = low - high;
     for bin in bins {
@@ -401,7 +423,13 @@ pub(super) fn paint(
         if left >= right {
             continue;
         }
-        let heights = heights(bin, height, whole(bin, unknown.is_some()));
+        let whole = whole(bin, unknown.is_some());
+        let whole = if unknown.is_some() {
+            whole
+        } else {
+            (whole as f64 * full).round() as i64
+        };
+        let heights = heights(bin, height, whole);
         let rect = |bottom: f32, top: f32| Rect::from_min_max(pos2(left, low - top), pos2(right, low - bottom));
         let mut below = 0.0;
         for (&top, &layer) in heights.stack.iter().zip(colors) {
