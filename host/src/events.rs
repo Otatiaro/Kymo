@@ -25,6 +25,9 @@ const ID_SUFFIX: &str = ".kymo_id";
 const ANCHOR_PREFIX: &str = "kymo::anchor<";
 const ANCHOR_SUFFIX: &str = ">::name";
 const RING_PREFIX: &str = "kymo::ring<";
+/// A message's type (kymo/message.hpp), and the type KYMO_LOG declares for it.
+const MESSAGE_PREFIX: &str = "kymo::message<";
+const MESSAGE_TAG: &str = "::kymo_log_";
 
 /// A type as the DWARF describes it: how it reads in C++, its size when it
 /// has one, and what its bytes hold.
@@ -248,6 +251,7 @@ pub fn parse(data: &[u8], image: &str) -> Result<Catalogue> {
                 .map(|template| Text::parse(&template, &fields))
                 .transpose()
                 .map_err(|error| format!("{name}: {}: {error}", text::MEMBER))?;
+            let name = message_name(&name).unwrap_or(name);
             Ok((
                 id,
                 Event {
@@ -328,9 +332,11 @@ fn type_ids(file: &object::File) -> Result<BTreeMap<u16, String>> {
             .strip_prefix(ANCHOR_PREFIX)
             .and_then(|rest| rest.strip_suffix(ANCHOR_SUFFIX))
             .map(str::trim_end)
+            // An empty pack closes its template with ", >", the DWARF with ">".
+            .map(|name| name.replace(", >", ">"))
             .ok_or_else(|| format!("{demangled}: not a kymo::anchor"))?;
         let id = u16::try_from(symbol.address() - section.address())?;
-        if let Some(other) = ids.insert(id, name.to_owned()) {
+        if let Some(other) = ids.insert(id, name.clone()) {
             return Err(format!("id {id} names both {other} and {name}").into());
         }
     }
@@ -451,9 +457,15 @@ fn debug_info(file: &object::File, wanted: Vec<&str>) -> Result<DebugInfo> {
         }
     }
 
+    // The symbols and the DWARF spell some names apart (canonical): found
+    // as they are, or else in their common spelling.
+    let canonicals: BTreeMap<String, &String> = definitions.keys().map(|name| (canonical(name), name)).collect();
     let mut layouts: BTreeMap<String, Layout> = BTreeMap::new();
     for name in wanted {
-        for &die in definitions.get(name).into_iter().flatten() {
+        let found = definitions
+            .get(name)
+            .or_else(|| canonicals.get(&canonical(name)).and_then(|name| definitions.get(*name)));
+        for &die in found.into_iter().flatten() {
             let (unit, offset) = locate(&units, die)?;
             if !matches!(
                 unit.entry(offset)?.tag(),
@@ -513,6 +525,95 @@ fn debug_info(file: &object::File, wanted: Vec<&str>) -> Result<DebugInfo> {
         irq_enumerations,
         lines: Lines::read(&dwarf, &units)?,
     })
+}
+
+/// The name of a message (kymo/message.hpp), `kymo::message<f()::kymo_log_N,
+/// ...>`: the function it is written in and its line, `f:N`.
+fn message_name(name: &str) -> Option<String> {
+    let inside = name.strip_prefix(MESSAGE_PREFIX)?.strip_suffix('>')?;
+    let mut depth = 0;
+    let end = inside
+        .char_indices()
+        .find_map(|(at, c)| {
+            match c {
+                '<' | '(' => depth += 1,
+                '>' | ')' => depth -= 1,
+                ',' if depth == 0 => return Some(at),
+                _ => {}
+            }
+            None
+        })
+        .unwrap_or(inside.len());
+    let tag = without_parameters(inside[..end].trim());
+    let (scope, line) = tag.rsplit_once(MESSAGE_TAG)?;
+    Some(format!("{scope}:{line}"))
+}
+
+/// GCC's DWARF spellings of the integer types, longest first, and the
+/// demangler's.
+const INTEGER_SPELLINGS: [(&str, &str); 6] = [
+    ("long long unsigned int", "unsigned long long"),
+    ("long long int", "long long"),
+    ("long unsigned int", "unsigned long"),
+    ("short unsigned int", "unsigned short"),
+    ("short int", "short"),
+    ("long int", "long"),
+];
+
+/// `name` as both the symbols and the DWARF spell it: a type local to a
+/// function without the function's parameters, which the DWARF gives and a
+/// symbol does not when the function is extern "C"; and the integer types in
+/// the demangler's words, not GCC's DWARF's (`long unsigned int`), the
+/// arguments of a message (kymo/message.hpp) among them.
+fn canonical(name: &str) -> String {
+    let mut name = without_parameters(name);
+    for (dwarf, demangled) in INTEGER_SPELLINGS {
+        let mut out = String::with_capacity(name.len());
+        let mut rest = name.as_str();
+        while let Some(at) = rest.find(dwarf) {
+            let before = rest[..at].chars().next_back();
+            let after = rest[at + dwarf.len()..].chars().next();
+            let word = |c: Option<char>| c.is_some_and(|c| c.is_alphanumeric() || c == '_');
+            out.push_str(&rest[..at]);
+            out.push_str(if word(before) || word(after) { dwarf } else { demangled });
+            rest = &rest[at + dwarf.len()..];
+        }
+        out.push_str(rest);
+        name = out;
+    }
+    name
+}
+
+/// `name` without the parameters of the functions that scope a type in it:
+/// `run(int, float)::local` is `run::local`.
+fn without_parameters(name: &str) -> String {
+    let mut out = String::with_capacity(name.len());
+    let mut rest = name;
+    while let Some(open) = rest.find('(') {
+        out.push_str(&rest[..open]);
+        let mut depth = 0;
+        let close = rest[open..].char_indices().find_map(|(at, c)| {
+            match c {
+                '(' => depth += 1,
+                ')' => depth -= 1,
+                _ => {}
+            }
+            (depth == 0).then_some(open + at)
+        });
+        match close {
+            Some(close) if rest[close + 1..].starts_with("::") => rest = &rest[close + 1..],
+            Some(close) => {
+                out.push_str(&rest[open..=close]);
+                rest = &rest[close + 1..];
+            }
+            None => {
+                out.push_str(&rest[open..]);
+                rest = "";
+            }
+        }
+    }
+    out.push_str(rest);
+    out
 }
 
 fn global(unit: &Unit, offset: UnitOffset) -> Result<DebugInfoOffset> {
@@ -1101,6 +1202,56 @@ pub fn print(catalogue: &Catalogue) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_local_type_is_named_without_its_functions_parameters() {
+        for (name, plain) in [
+            (
+                "kymo::message<run(int, float)::kymo_log_66, int, float>",
+                "kymo::message<run::kymo_log_66, int, float>",
+            ),
+            ("a::f(int (*)(int))::t", "a::f::t"),
+            ("kymo::message<g()::kymo_log_3>", "kymo::message<g::kymo_log_3>"),
+            ("x<void (*)(int)>", "x<void (*)(int)>"),
+        ] {
+            assert_eq!(without_parameters(name), plain, "{name}");
+        }
+    }
+
+    #[test]
+    fn the_symbols_and_the_dwarf_spell_a_name_alike() {
+        for (dwarf, demangled) in [
+            (
+                "kymo::message<f()::kymo_log_3, long unsigned int, short int>",
+                "kymo::message<f::kymo_log_3, unsigned long, short>",
+            ),
+            (
+                "kymo::message<f()::kymo_log_4, long long unsigned int, long long int, long int>",
+                "kymo::message<f::kymo_log_4, unsigned long long, long long, long>",
+            ),
+        ] {
+            assert_eq!(canonical(dwarf), canonical(demangled), "{dwarf}");
+        }
+        assert_eq!(canonical("a::my_long int"), "a::my_long int");
+    }
+
+    #[test]
+    fn a_message_is_named_by_its_function_and_line() {
+        for (name, short) in [
+            (
+                "kymo::message<run(int, float)::kymo_log_66, int, float>",
+                Some("run:66"),
+            ),
+            ("kymo::message<test_main()::kymo_log_7>", Some("test_main:7")),
+            (
+                "kymo::message<app::f<int>(int)::kymo_log_12, int>",
+                Some("app::f<int>:12"),
+            ),
+            ("kymo::begin_of<x>", None),
+        ] {
+            assert_eq!(message_name(name).as_deref(), short, "{name}");
+        }
+    }
 
     fn field(name: &str, ty: Type) -> Field {
         Field {

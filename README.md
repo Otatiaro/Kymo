@@ -77,6 +77,24 @@ field the event lacks, or gives a field a specification its type does not take.
 Nothing in the program reads the text: in an unnamed namespace, Clang warns
 that it is unused, which `[[maybe_unused]]` silences.
 
+A message needs no type: `KYMO_LOG` (`kymo/message.hpp`) writes a text and
+its arguments where they happen, as `defmt` does in Rust:
+
+```cpp
+#include <kymo/message.hpp>
+
+KYMO_LOG(trace, "pressure {} kPa, valve at {:.1f}%", pressure, opening);
+```
+
+Its fields are numbered, in order (`{}`) or by position (`{1:#x}`), with the
+specifications of an event's text, and take up to eight integers, `bool`,
+`char`, floating-point numbers or enumerations. The compiler checks that the
+text and the arguments agree in number. The text is in the DWARF only: a
+message costs what the emit of a structure of its arguments costs, in
+`family::application`. The host names it after its function and line,
+`main:42`, and writes its text, as `kymo decode` writes an event's. One
+KYMO_LOG per line: two on the same line of a function are not told apart.
+
 An event type is also a duration. `trace::begin` opens one with the event's
 fields and `trace::end<Event>()` closes the last one of that type still open;
 `trace::scope` closes it at the end of a block. Begin and end may come from

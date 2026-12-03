@@ -18,6 +18,8 @@
 
 #include "../test_trace.hpp"
 
+#include <kymo/message.hpp>
+
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -110,6 +112,38 @@ void emitted(char const* type, Event const& event, char const* written)
 	qemu::write("\n");
 }
 
+/**
+ * @brief Reports the message KYMO_LOG wrote at @p line from @p index, to the
+ *        index the ring is now at: its text, as `kymo events` lists it, and
+ *        the line the host must print.
+ */
+void logged(std::uint32_t index, unsigned line, char const* format, char const* written)
+{
+	std::uint32_t const next = trace_ring.write_index.load(std::memory_order_relaxed);
+	std::uint32_t const timestamp = 0x10000000U + (index * 7);
+	trace_ring.slots[index % ring_slots].words[0] = timestamp;
+	qemu::write("text test_main:");
+	qemu::write_unsigned(line);
+	qemu::write(" ");
+	qemu::write(format);
+	qemu::write("\nemitted ");
+	qemu::write_unsigned(index);
+	qemu::write(" event ");
+	qemu::write_unsigned(index);
+	if (next - index > 1)
+	{
+		qemu::write("-");
+		qemu::write_unsigned(next - 1);
+	}
+	qemu::write(" ");
+	qemu::write_unsigned(timestamp);
+	qemu::write(" - test_main:");
+	qemu::write_unsigned(line);
+	qemu::write(" ");
+	qemu::write(written);
+	qemu::write("\n");
+}
+
 void report(char const* label)
 {
 	constexpr std::array<char, 16> hex{'0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'};
@@ -129,6 +163,11 @@ void report(char const* label)
 
 } // namespace
 
+/// KYMO_LOG of @p format and its arguments, reported by logged(): one line,
+/// so that KYMO_LOG and logged() see the same __LINE__.
+// NOLINTNEXTLINE(cppcoreguidelines-macro-usage): KYMO_LOG is a macro, and the line is the message's name
+#define LOGGED(written, format, ...) do { std::uint32_t const index = trace_ring.write_index.load(std::memory_order_relaxed); KYMO_LOG(trace, format, __VA_ARGS__); logged(index, __LINE__, format, written); } while (false)
+
 void test_main()
 {
 	text<moved>("moved");
@@ -144,6 +183,14 @@ void test_main()
 	        "delta=+7 raw=0x0001 gain=1e+10 volts=-0.001 ok=false unit=~");
 	emitted("named", named{{'s', 'e', 'n', 's', 'o', 'r', '\0', 'x'}, -3}, "[  sensor] {level}=-3");
 	emitted("plain", plain{12}, "x=12");
+
+	// Messages: arguments numbered in order and by position, of each kind,
+	// none, and eight, which take several slots.
+	LOGGED("pressure 101 kPa, valve at 42.5%", "pressure {} kPa, valve at {:.1f}%", 101, 42.5F);
+	LOGGED("mode=run was idle, again run", "mode={1} was {0}, again {1}", mode::idle, mode::run);
+	LOGGED("started", "started");
+	LOGGED("{braces} -7 0x2a true Z", "{{braces}} {:+} {:#x} {} {}", std::int8_t{-7}, 42U, true, 'Z');
+	LOGGED("1 2 3 4 5 6 7 8.25", "{} {} {} {} {} {} {} {}", 1, 2, 3, 4, 5, 6, 7, 8.25);
 #ifdef KYMO_TEST_BAD_TEXT
 	trace::emit(wrong{1});
 #endif

@@ -60,6 +60,10 @@ pub fn is_char(ty: &Type) -> bool {
 impl Text {
     /// The text `template` of an event with `fields`, or why it does not suit them.
     pub fn parse(template: &str, fields: &[Field]) -> Result<Text, String> {
+        // A message's fields (kymo/message.hpp) are its arguments, `_0` on:
+        // `{}` takes the next in order, `{N}` the one at position N.
+        let mut automatic = 0;
+        let mut numbered = (false, false);
         let mut pieces = Vec::new();
         let mut literal = String::new();
         let mut rest = template;
@@ -87,13 +91,31 @@ impl Text {
                 .ok_or_else(|| format!("a {{ at {} is not closed", template.len() - brace.len()))?;
             let inside = &brace[1..end];
             let (name, spec) = inside.split_once(':').unwrap_or((inside, ""));
-            if name.is_empty() {
-                return Err(format!("{{{inside}}}: a field is named, not numbered"));
+            let name = if name.is_empty() {
+                numbered.0 = true;
+                automatic += 1;
+                format!("_{}", automatic - 1)
+            } else if name.bytes().all(|byte| byte.is_ascii_digit()) {
+                numbered.1 = true;
+                format!("_{name}")
+            } else {
+                name.to_owned()
+            };
+            if numbered == (true, true) {
+                return Err(format!("{{{inside}}}: fields numbered both in order and by position"));
             }
-            let index = fields
-                .iter()
-                .position(|field| field.name == name)
-                .ok_or_else(|| format!("{{{inside}}}: the event has no field {name}"))?;
+            let index =
+                fields
+                    .iter()
+                    .position(|field| field.name == name)
+                    .ok_or_else(|| match name.strip_prefix('_') {
+                        Some(n) if n.bytes().all(|byte| byte.is_ascii_digit()) => {
+                            format!(
+                                "{{{inside}}}: the event has no argument {n}: a field is named, a message's numbered"
+                            )
+                        }
+                        _ => format!("{{{inside}}}: the event has no field {name}"),
+                    })?;
             let field = &fields[index];
             let class = class(&field.ty)
                 .ok_or_else(|| format!("{{{inside}}}: {} cannot be written in a text", field.ty.name))?;
