@@ -209,7 +209,9 @@ def check_board_swo(decoded: str, meaning: str, uncertain: int, timer_name: str)
             elif any(low < at < high for low, high in covered):
                 outside[wake["cause"]] = outside.get(wake["cause"], 0) + 1
     timer = causes.get(f"handler:{timer_name}", 0)
-    others = sum(causes.values()) - timer + sum(outside.values())
+    # Outside the timer's spans that no delayed timestamp dates, the wakes
+    # caused by it are those of its spans that one does.
+    others = sum(count for cause, count in (*causes.items(), *outside.items()) if cause != f"handler:{timer_name}")
     print(f"the sampler's wakes within a span of the timer on SWO, by cause: {causes}; "
           f"within the coverage, outside the timer: {outside}; {uncertain} uncertain by a delayed timestamp")
     if timer == 0 or others > uncertain:
