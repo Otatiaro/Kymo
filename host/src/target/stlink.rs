@@ -51,12 +51,34 @@ struct ConnectParameters {
 }
 const _: () = assert!(std::mem::size_of::<ConnectParameters>() == 312);
 
+/// `wchar_t`, which the library's messages are in: UTF-16 units on Windows,
+/// code points elsewhere.
+#[cfg(windows)]
+type WideChar = u16;
+#[cfg(not(windows))]
+type WideChar = u32;
+
 /// `displayCallBacks` from CubeProgrammer_API.h.
 #[repr(C)]
 struct DisplayCallbacks {
     init_progress_bar: unsafe extern "C" fn(),
-    log_message: unsafe extern "C" fn(c_int, *const u16),
+    log_message: unsafe extern "C" fn(c_int, *const WideChar),
     load_bar: unsafe extern "C" fn(c_int, c_int),
+}
+
+/// A wide string of the library's, as text.
+#[cfg(windows)]
+fn wide_text(units: &[WideChar]) -> String {
+    String::from_utf16_lossy(units)
+}
+
+/// A wide string of the library's, as text.
+#[cfg(not(windows))]
+fn wide_text(units: &[WideChar]) -> String {
+    units
+        .iter()
+        .map(|&unit| char::from_u32(unit).unwrap_or(char::REPLACEMENT_CHARACTER))
+        .collect()
 }
 
 unsafe extern "C" fn ignore_progress() {}
@@ -65,7 +87,7 @@ const MESSAGE_ERROR: c_int = 5;
 const MESSAGE_WARNING: c_int = 4;
 
 /// Passes the library's errors and warnings on, drops the rest.
-unsafe extern "C" fn report_message(kind: c_int, text: *const u16) {
+unsafe extern "C" fn report_message(kind: c_int, text: *const WideChar) {
     if text.is_null()
         || std::env::var_os("KYMO_STLINK_LOG").is_none() && kind != MESSAGE_ERROR && kind != MESSAGE_WARNING
     {
@@ -76,10 +98,7 @@ unsafe extern "C" fn report_message(kind: c_int, text: *const u16) {
         let length = (0..).take_while(|&i| *text.add(i) != 0).count();
         std::slice::from_raw_parts(text, length)
     };
-    eprintln!(
-        "CubeProgrammer [{kind}]: {}",
-        String::from_utf16_lossy(units).trim_end()
-    );
+    eprintln!("CubeProgrammer [{kind}]: {}", wide_text(units).trim_end());
 }
 unsafe extern "C" fn ignore_load(_: c_int, _: c_int) {}
 
@@ -121,6 +140,8 @@ pub struct StLinkTarget {
     /// Keeps the entry points of `api` loaded; dropped last.
     _library: Library,
     speed_khz: u32,
+    /// Whether the library connected to the target, which drop then ends.
+    connected: bool,
 }
 
 impl StLinkTarget {
@@ -135,6 +156,7 @@ impl StLinkTarget {
             api,
             _library: library,
             speed_khz: connection.speed_khz,
+            connected: false,
         };
         // SAFETY: the list returned by the library holds `count` entries and
         // stays valid until delete_list; the chosen entry is copied first.
@@ -157,20 +179,23 @@ impl StLinkTarget {
                     .to_string_lossy()
                     .into_owned()
             };
-            let mut parameters = match &connection.probe {
-                Some(serial) => *probes
+            let chosen: Result<ConnectParameters> = match &connection.probe {
+                Some(serial) => probes
                     .iter()
                     .find(|probe| serial_of(probe).eq_ignore_ascii_case(serial))
+                    .copied()
                     .ok_or_else(|| {
                         let found: Vec<String> = probes.iter().map(serial_of).collect();
-                        format!("no ST-Link with serial number {serial} (found: {})", found.join(", "))
-                    })?,
+                        format!("no ST-Link with serial number {serial} (found: {})", found.join(", ")).into()
+                    }),
                 None => match probes.as_slice() {
-                    [only] => *only,
-                    [] => return Err("no ST-Link found".into()),
-                    _ => return Err("several ST-Links found: pick one with --probe-id".into()),
+                    [only] => Ok(*only),
+                    [] => Err("no ST-Link found".into()),
+                    _ => Err("several ST-Links found: pick one with --probe-id".into()),
                 },
             };
+            // The list goes back to the library, whichever probe was chosen.
+            let mut parameters = chosen.inspect_err(|_| (target.api.delete_list)())?;
             parameters.debug_port = PORT_SWD;
             parameters.connection_mode = MODE_HOTPLUG;
             target.speed_khz = supported_frequency(&parameters, connection.speed_khz);
@@ -181,6 +206,7 @@ impl StLinkTarget {
             if result != 0 {
                 return Err(format!("ST-Link connection failed ({result})").into());
             }
+            target.connected = true;
         }
         Ok(target)
     }
@@ -246,6 +272,9 @@ impl Target for StLinkTarget {
         unsafe {
             let result = (self.api.read)(address, &mut data, size);
             if result != 0 || data.is_null() {
+                if !data.is_null() {
+                    (self.api.free)(data.cast());
+                }
                 return Err(format!("ST-Link read at {address:#010x} failed ({result})").into());
             }
             let bytes = std::slice::from_raw_parts(data, size as usize);
@@ -260,7 +289,9 @@ impl Target for StLinkTarget {
 
 impl Drop for StLinkTarget {
     fn drop(&mut self) {
-        // SAFETY: ends the connection opened in `open`; the library is still loaded.
-        unsafe { (self.api.disconnect)() };
+        if self.connected {
+            // SAFETY: ends the connection opened in `open`; the library is still loaded.
+            unsafe { (self.api.disconnect)() };
+        }
     }
 }

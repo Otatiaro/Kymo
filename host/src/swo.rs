@@ -426,12 +426,15 @@ pub fn tick(bytes: &[u8], reads: &[Read], watches: &[Watch], ctrl: Option<u32>, 
             _ => None,
         })
         .collect();
-    // The host time of the read that brought the tick at `at`.
+    // The host time of the read that brought the tick at `at`: the reads
+    // follow each other through the stream, their ends in order.
     let host_of = |at: usize| match stream[at] {
         Item::Dated {
             what: What::Tick { byte },
             ..
-        } => reads.iter().find(|read| read.end > byte).map(|read| read.host_ns),
+        } => reads
+            .get(reads.partition_point(|read| read.end <= byte))
+            .map(|read| read.host_ns),
         _ => None,
     };
     // Each tick kept: its rank among the ticks received, and its place.

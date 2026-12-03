@@ -222,6 +222,7 @@ pub fn parse(data: &[u8], image: &str) -> Result<Catalogue> {
             )
         })
     };
+    let mut refused = Vec::new();
     let events = ids
         .into_iter()
         .map(|(id, name)| {
@@ -244,10 +245,16 @@ pub fn parse(data: &[u8], image: &str) -> Result<Catalogue> {
                 }));
                 template = text;
             }
-            let text = template
-                .map(|template| Text::parse(&template, &fields))
-                .transpose()
-                .map_err(|error| format!("{name}: {}: {error}", text::MEMBER))?;
+            // A text that does not suit the fields is warned of, and the event
+            // written by its fields: the image stays readable, and `kymo
+            // events` refuses it (refused_texts).
+            let text = match template.map(|template| Text::parse(&template, &fields)).transpose() {
+                Ok(text) => text,
+                Err(error) => {
+                    refused.push(format!("{name}: {}: {error}", text::MEMBER));
+                    None
+                }
+            };
             Ok((
                 id,
                 Event {
@@ -260,6 +267,7 @@ pub fn parse(data: &[u8], image: &str) -> Result<Catalogue> {
             ))
         })
         .collect::<Result<_>>()?;
+    warnings.extend(refused);
     let interrupts = match debug.irq_enumerations.as_slice() {
         [enumerators] => Interrupts::from_enumerators(enumerators),
         [] => Interrupts::default(),
@@ -283,6 +291,13 @@ pub fn parse(data: &[u8], image: &str) -> Result<Catalogue> {
 }
 
 impl Catalogue {
+    /// The warnings of texts that do not suit their events' fields: those
+    /// events are written by their fields, and `kymo events` refuses the image.
+    pub fn refused_texts(&self) -> impl Iterator<Item = &String> {
+        let member = format!(": {}: ", text::MEMBER);
+        self.warnings.iter().filter(move |warning| warning.contains(&member))
+    }
+
     /// The ring named `channel`, or else the image's only ring.
     pub fn ring(&self, channel: Option<&str>) -> Result<&Ring> {
         let names = || {
@@ -726,7 +741,7 @@ fn ring_layout(
     if ring.slots < 2
         || !ring.slots.is_power_of_two()
         || ring.lapped_offset != ring.write_index_offset + 4
-        || ring.size < ring.slots_offset + u64::from(ring.slots) * 16
+        || ring.size < ring.slots_offset + u64::from(ring.slots * crate::wire::SLOT_BYTES)
     {
         return Err(format!("{}: unexpected geometry {ring:?}", ring.name).into());
     }

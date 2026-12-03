@@ -26,6 +26,7 @@ pub mod power;
 pub mod record;
 #[cfg(any(test, feature = "served"))]
 pub mod served;
+pub mod snapshot;
 pub mod stats;
 pub mod swo;
 pub mod symbols;
@@ -33,5 +34,6 @@ pub mod target;
 pub mod text;
 pub mod time;
 pub mod values;
+pub mod wire;
 pub mod words;
 mod zephyr;

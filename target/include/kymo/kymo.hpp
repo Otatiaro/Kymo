@@ -42,8 +42,10 @@
  * The wire carries begin_of<Event>, end_of<Event>, keyed_begin_of<Event> and
  * keyed_end_of<Event>; the host pairs them by their names in the DWARF.
  *
- * Timestamps come from the DWT cycle counter, which the program enables
- * (DEMCR.TRCENA, DWT_CTRL.CYCCNTENA).
+ * Timestamps come from the DWT cycle counter, which the program runs with
+ * kymo::enable_cycle_counter() (DEMCR.TRCENA, DWT_CTRL.CYCCNTENA). Reading it
+ * needs privilege: an unprivileged thread (FreeRTOS-MPU, Zephyr's user mode)
+ * that emits faults.
  */
 #pragma once
 
@@ -59,6 +61,26 @@ namespace kymo
 
 /// Address of DWT_CYCCNT, the cycle counter (ARMv7-M and ARMv8-M).
 constexpr std::uintptr_t dwt_cyccnt = 0xE0001004;
+
+/**
+ * @brief Runs the DWT cycle counter, which the timestamps read: called once,
+ *        before the first event. A debugger may have started it already;
+ *        without it, every timestamp reads the same.
+ */
+inline void enable_cycle_counter()
+{
+	constexpr std::uintptr_t demcr = 0xE000EDFC;      // ARMv7-M and ARMv8-M
+	constexpr std::uint32_t trcena = 1U << 24;        // the DWT on
+	constexpr std::uintptr_t dwt_ctrl = 0xE0001000;
+	constexpr std::uint32_t cyccntena = 1U << 0;      // the cycle counter running
+	constexpr std::uintptr_t dwt_lar = 0xE0001FB0;    // the DWT's lock, which some Cortex-M7 have
+	constexpr std::uint32_t unlock = 0xC5ACCE55;
+	// NOLINTBEGIN(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr): registers at fixed addresses
+	*reinterpret_cast<std::uint32_t volatile*>(demcr) |= trcena;
+	*reinterpret_cast<std::uint32_t volatile*>(dwt_lar) = unlock;   // ignored where there is no lock
+	*reinterpret_cast<std::uint32_t volatile*>(dwt_ctrl) |= cyccntena;
+	// NOLINTEND(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr)
+}
 
 /** @brief The DWT cycle counter. */
 [[gnu::always_inline]] inline std::uint32_t timestamp()

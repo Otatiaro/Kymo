@@ -77,6 +77,19 @@ fn turns_from_the_measured_frequency() {
     assert!((span - 100.0).abs() < 1e-2, "{span}");
 }
 
+/// Before a second of events: 100 ms, then 10 s of silence, 0.58 of a turn
+/// at 250 MHz, more than half of one. The rough slope of the first 100 ms
+/// counts its turn; the timestamps alone would take it backwards.
+#[test]
+fn turns_across_a_silence_before_the_frequency_is_measured() {
+    let mut timeline = Timeline::new(None);
+    let times: Vec<f64> = every_millisecond(0.0, 0.1)
+        .chain(every_millisecond(10.0, 10.05))
+        .collect();
+    let (found, truth) = record(&mut timeline, 77, &times, 1e6);
+    assert_eq!(elapsed(&found), elapsed(&truth));
+}
+
 #[test]
 fn measured_once_the_events_span_a_second() {
     let mut timeline = Timeline::new(None);
