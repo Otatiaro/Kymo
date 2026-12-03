@@ -5,9 +5,11 @@
  *
  * Put ahead of OpSy's tests/qemu/bench on the bench image's include path.
  * The bench namespace repeats what OpSy's bench hooks declare, for bench.cpp
- * to define. A scenario that begins at a marker begins before the event of
- * the same hook; every other marker follows its event, so that the event is
- * counted in the scenario either way.
+ * to define, and as OpSy's they mark the points along a wake-up only when
+ * built with OPSY_BENCH_POINTS: the plain image the traced one is set
+ * against has none either. A scenario that begins at a marker begins before
+ * the event of the same hook; every other marker follows its event, so that
+ * the event is counted in the scenario either way.
  */
 #pragma once
 
@@ -20,6 +22,7 @@
 namespace bench
 {
 
+#ifdef OPSY_BENCH_POINTS
 enum class point : std::uint8_t
 {
 	notify,
@@ -31,6 +34,7 @@ enum class point : std::uint8_t
 };
 
 void mark(point);
+#endif
 void systick_entered();
 
 } // namespace bench
@@ -43,6 +47,13 @@ class hooks : public kymo::opsy::hooks<::trace>
 	using traced = kymo::opsy::hooks<::trace>;
 
 public:
+	static void enter_systick()
+	{
+		bench::systick_entered();
+		traced::enter_systick();
+	}
+
+#ifdef OPSY_BENCH_POINTS
 	static void condition_variable_notify_one(condition_variable& condition)
 	{
 		traced::condition_variable_notify_one(condition);
@@ -67,12 +78,6 @@ public:
 		bench::mark(bench::point::started);
 	}
 
-	static void enter_systick()
-	{
-		bench::systick_entered();
-		traced::enter_systick();
-	}
-
 	template<void (*Routine)()>
 	static constexpr auto decorate_isr()
 	{
@@ -82,6 +87,7 @@ public:
 			bench::mark(bench::point::isr_exit);
 		};
 	}
+#endif
 };
 
 } // namespace opsy

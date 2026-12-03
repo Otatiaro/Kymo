@@ -15,7 +15,7 @@ env:
   LLVM_VERSION: '23'
   # The OpSy the adapter is tested against. A change on OpSy's side reaches
   # Kymo when this moves.
-  OPSY_COMMIT: 14f8722e114537078f61fc0b60a8a3ce48b92227
+  OPSY_COMMIT: 1c948012b70667ab8fd5ce6535b9110513a611e9
   # The FreeRTOS kernel the adapter is tested against: V11.3.3.
   FREERTOS_COMMIT: 89592801dd8b73329a7583719b7e3567b50910e5
   # The Zephyr the adapter is tested against: v4.5.0, and the SDK whose
