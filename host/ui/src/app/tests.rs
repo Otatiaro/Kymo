@@ -123,6 +123,79 @@ fn a_capture_loaded_on_a_thread_shows_once_read() {
     assert_eq!(app.error, Some(format!("{} is not a Kymo capture", at(&other))));
 }
 
+/// Holds `slow_parse` until set.
+static GATE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// `parse`, once `GATE` lets it through.
+fn slow_parse(elf: &[u8], name: &str, svd: Option<&Path>) -> Result<Catalogue> {
+    while !GATE.load(std::sync::atomic::Ordering::Relaxed) {
+        std::thread::yield_now();
+    }
+    parse(elf, name, svd)
+}
+
+/// A capture opened while another loads takes its place: the first is
+/// cancelled, and the curves asked for it are let go with it; a loading
+/// cancelled leaves what was shown, without an error.
+#[test]
+fn a_loading_replaced_or_cancelled_gives_nothing() {
+    let directory = directory("replaced");
+    let [first, second] = ["first.kcap", "second.kcap"].map(|name| {
+        let path = directory.join(name);
+        capture(&path, Elf::Embedded(b"elf".to_vec()));
+        path
+    });
+    let mut app = App::new(
+        Options {
+            background: true,
+            ..Options::default()
+        },
+        slow_parse,
+    );
+    app.open_later(&at(&first), None, None).unwrap();
+    app.choose(&["a.curve".to_owned()]).unwrap();
+    app.open_later(&at(&second), None, None).unwrap();
+    assert!(app.values.is_empty(), "the curves asked for the first let go");
+    GATE.store(true, std::sync::atomic::Ordering::Relaxed);
+    let began = Instant::now();
+    while app.loading.is_some() {
+        assert!(began.elapsed().as_secs() < 10, "still loading");
+        app.poll(None);
+        std::thread::yield_now();
+    }
+    assert_eq!(shown(&app), "timeline of second.kcap");
+    assert_eq!(app.error, None);
+    app.open_later(&at(&first), None, None).unwrap();
+    app.cancel();
+    assert!(app.loading.is_none());
+    assert_eq!(shown(&app), "timeline of second.kcap");
+    assert_eq!(app.error, None);
+}
+
+/// Curves asked for a capture that fails to load leave its error shown.
+#[test]
+fn a_failed_loading_keeps_its_error_over_the_curves() {
+    let directory = directory("failed");
+    let other = directory.join("notes.txt");
+    std::fs::write(&other, b"not a capture").unwrap();
+    let mut app = App::new(
+        Options {
+            background: true,
+            ..Options::default()
+        },
+        parse,
+    );
+    app.open_later(&at(&other), None, None).unwrap();
+    app.choose(&["a.curve".to_owned()]).unwrap();
+    let began = Instant::now();
+    while app.loading.is_some() {
+        assert!(began.elapsed().as_secs() < 10, "still loading");
+        app.poll(None);
+        std::thread::yield_now();
+    }
+    assert_eq!(app.error, Some(format!("{} is not a Kymo capture", at(&other))));
+}
+
 #[test]
 fn a_capture_whose_elf_is_missing_waits_for_it_dropped() {
     let directory = directory("missing");

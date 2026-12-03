@@ -1,6 +1,6 @@
 //! Bookmarks: instants named by the user (M), to come back to and to point
-//! a colleague at. They are kept for the next runs, by capture, and drawn in
-//! the ruler.
+//! a colleague at. They are kept for the next runs, by capture, the capture
+//! told by its content and not its name, and drawn in the ruler.
 
 use super::Timeline;
 use super::view::centred;
@@ -39,16 +39,28 @@ pub(super) fn restored(saved: &str) -> Vec<Bookmark> {
     bookmarks
 }
 
-/// The key a capture's bookmarks are saved under.
-pub(super) fn key(capture: &str) -> String {
-    format!("bookmarks of {capture}")
+/// The key the bookmarks of a capture are saved under: its name, for who
+/// reads the file, and the fingerprint of its content, so that another
+/// capture of the same name has its own.
+pub(super) fn key(capture: &str, fingerprint: u64) -> String {
+    format!("bookmarks of {capture} {fingerprint:016x}")
+}
+
+/// The name of the next bookmark among `bookmarks`: `mark n`, past the
+/// highest `n` they hold.
+pub(super) fn next_name(bookmarks: &[Bookmark]) -> String {
+    let highest = bookmarks
+        .iter()
+        .filter_map(|bookmark| bookmark.name.strip_prefix("mark ")?.parse::<usize>().ok())
+        .max()
+        .unwrap_or(0);
+    format!("mark {}", highest + 1)
 }
 
 impl Timeline {
-    /// Marks the instant `cycles`, absolute, named after how many bookmarks
-    /// came before it.
+    /// Marks the instant `cycles`, absolute, after those at the same cycles.
     pub(super) fn bookmark(&mut self, cycles: i64) {
-        let name = format!("mark {}", self.bookmarks.len() + 1);
+        let name = next_name(&self.bookmarks);
         let at = self.bookmarks.partition_point(|bookmark| bookmark.cycles <= cycles);
         self.bookmarks.insert(at, Bookmark { cycles, name });
     }
@@ -118,5 +130,30 @@ mod tests {
                 bookmarks[0].clone()
             ]
         );
+    }
+
+    /// A new bookmark is named past the highest number held, so that none
+    /// shares a name after one is removed.
+    #[test]
+    fn a_new_bookmark_takes_a_name_of_its_own() {
+        let named = |names: &[&str]| -> Vec<Bookmark> {
+            names
+                .iter()
+                .map(|name| Bookmark {
+                    cycles: 0,
+                    name: (*name).to_owned(),
+                })
+                .collect()
+        };
+        assert_eq!(next_name(&[]), "mark 1");
+        assert_eq!(next_name(&named(&["mark 2"])), "mark 3");
+        assert_eq!(next_name(&named(&["wake", "mark 1", "mark x"])), "mark 2");
+    }
+
+    /// Two captures of one name keep their bookmarks apart.
+    #[test]
+    fn the_key_tells_captures_of_one_name_apart() {
+        assert_ne!(key("run.kcap", 1), key("run.kcap", 2));
+        assert!(key("run.kcap", 1).contains("run.kcap"));
     }
 }

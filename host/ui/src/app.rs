@@ -11,6 +11,7 @@ use kymo::events::Catalogue;
 use kymo::model::Trace;
 use kymo::target::Result;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, mpsc};
 use std::time::Instant;
 
@@ -68,7 +69,8 @@ enum Shown {
 
 struct Waiting {
     capture: String,
-    bytes: Vec<u8>,
+    /// Shared with the thread that reads it with its ELF.
+    bytes: Arc<[u8]>,
     /// Why its ELF is not read where the capture names it.
     why: String,
 }
@@ -105,8 +107,17 @@ enum Loaded {
 struct Loading {
     place: String,
     step: Arc<Mutex<&'static str>>,
+    /// Set to stop the thread at its next step.
+    cancelled: Arc<AtomicBool>,
     began: Instant,
     done: mpsc::Receiver<std::result::Result<Loaded, String>>,
+}
+
+impl Loading {
+    /// Stops the thread at its next step; what it gives is let go.
+    fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Relaxed);
+    }
 }
 
 /// What `prepare` and `build` read a capture with, on any thread.
@@ -115,21 +126,30 @@ struct Reader {
     options: Options,
     parse: Parse,
     step: Arc<Mutex<&'static str>>,
+    cancelled: Arc<AtomicBool>,
 }
 
+/// Why a reading stopped before its end: it was cancelled.
+const CANCELLED: &str = "cancelled";
+
 impl Reader {
-    fn step(&self, step: &'static str) {
+    /// Starts `step`, unless the reading was cancelled: it stops there.
+    fn step(&self, step: &'static str) -> Result<()> {
+        if self.cancelled.load(Ordering::Relaxed) {
+            return Err(CANCELLED.into());
+        }
         if let Ok(mut current) = self.step.lock() {
             *current = step;
         }
+        Ok(())
     }
 
     /// Reads the capture at `place` with the ELF at `elf`, else the one it
     /// holds or names: its timeline, or the capture waiting for its ELF.
     fn prepare(&self, place: &str, elf: Option<&str>) -> Result<Loaded> {
-        self.step("fetching the capture");
+        self.step("fetching the capture")?;
         let bytes = capture::fetch(place)?;
-        self.step("fetching its ELF");
+        self.step("fetching its ELF")?;
         let image = match elf {
             Some(elf) => Image::Found(capture::fetch(elf)?, elf.to_owned()),
             None => image(place, &bytes)?,
@@ -138,24 +158,25 @@ impl Reader {
             Image::Found(elf, name) => Loaded::Timeline(Box::new(self.build(place, &bytes, &elf, &name)?)),
             Image::Missing(why) => Loaded::Waiting(Waiting {
                 capture: place.to_owned(),
-                bytes,
+                bytes: bytes.into(),
                 why,
             }),
         })
     }
 
     fn build(&self, place: &str, bytes: &[u8], elf: &[u8], elf_name: &str) -> Result<Timeline> {
-        self.step("reading the ELF");
-        // The trace borrows the catalogue: each capture opened keeps its
-        // catalogue until the window closes.
-        let catalogue: &'static Catalogue =
-            Box::leak(Box::new((self.parse)(elf, elf_name, self.options.svd.as_deref())?));
-        self.step("decoding the trace");
+        self.step("reading the ELF")?;
+        let catalogue = (self.parse)(elf, elf_name, self.options.svd.as_deref())?;
+        // The trace borrows the catalogue: each capture read keeps its
+        // catalogue until the window closes, one cancelled from here on too.
+        self.step("decoding the trace")?;
+        let catalogue: &'static Catalogue = Box::leak(Box::new(catalogue));
         let began = Instant::now();
         let trace = Trace::read(catalogue, bytes, self.options.clock)?;
         let read = began.elapsed();
-        self.step("building the timeline");
-        let timeline = Timeline::new(last(place).to_owned(), catalogue, trace, self.options.measure)?;
+        self.step("building the timeline")?;
+        let mut timeline = Timeline::new(last(place).to_owned(), catalogue, trace, self.options.measure)?;
+        timeline.identify(bytes);
         if self.options.measure {
             println!(
                 "capture read in {:.0} ms, timeline built in {:.0} ms",
@@ -219,6 +240,7 @@ impl App {
             options: self.options.clone(),
             parse: self.parse,
             step: Arc::new(Mutex::new("")),
+            cancelled: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -245,10 +267,12 @@ impl App {
     }
 
     /// Runs `work` on a thread of its own for the capture at `place`, in
-    /// place of any capture loading.
+    /// place of any capture loading: that one is cancelled, and the curves
+    /// it was to show are let go.
     fn later(&mut self, place: String, work: impl FnOnce(&Reader) -> Result<Loaded> + Send + 'static) {
+        self.cancel();
         let reader = self.reader();
-        let step = reader.step.clone();
+        let (step, cancelled) = (reader.step.clone(), reader.cancelled.clone());
         let (done, receiver) = mpsc::channel();
         std::thread::spawn(move || {
             // The error as text: it crosses threads. The window gone, nobody
@@ -258,12 +282,22 @@ impl App {
         self.loading = Some(Loading {
             place,
             step,
+            cancelled,
             began: Instant::now(),
             done: receiver,
         });
     }
 
-    /// Takes in the capture loading, once read; an error shows.
+    /// Cancels the capture loading, if any, and the curves it was to show.
+    fn cancel(&mut self) {
+        if let Some(loading) = self.loading.take() {
+            loading.cancel();
+            self.values.clear();
+        }
+    }
+
+    /// Takes in the capture loading, once read; an error shows. The curves
+    /// asked for show once a timeline is.
     fn poll(&mut self, storage: Store<'_>) {
         let Some(loading) = &self.loading else {
             return;
@@ -275,11 +309,17 @@ impl App {
         };
         let place = loading.place.clone();
         self.loading = None;
-        let result = result.map(|loaded| self.loaded(&place, loaded, storage));
-        self.attempt(result);
         let values = std::mem::take(&mut self.values);
-        let result = self.choose(&values);
-        self.attempt(result);
+        match result {
+            Ok(loaded) => {
+                self.loaded(&place, loaded, storage);
+                if matches!(self.shown, Shown::Timeline(_)) {
+                    let result = self.choose(&values);
+                    self.attempt(result);
+                }
+            }
+            Err(error) => self.attempt::<()>(Err(error)),
+        }
     }
 
     /// Shows what was read of the capture at `place`, and remembers it.
@@ -309,7 +349,7 @@ impl App {
         };
         let (capture, bytes, elf_place) = (waiting.capture.clone(), waiting.bytes.clone(), place.to_owned());
         let work = move |reader: &Reader| -> Result<Loaded> {
-            reader.step("fetching the ELF");
+            reader.step("fetching the ELF")?;
             let elf = capture::fetch(&elf_place)?;
             Ok(Loaded::Timeline(Box::new(
                 reader.build(&capture, &bytes, &elf, &elf_place)?,
@@ -519,9 +559,8 @@ impl eframe::App for App {
         }
         if let Some(loading) = &self.loading {
             if progress(&ctx, loading) {
-                // The thread finishes on its own; its result is let go.
-                self.loading = None;
-                self.values.clear();
+                // The thread stops at its next step; what it gives is let go.
+                self.cancel();
             } else {
                 ctx.request_repaint_after(std::time::Duration::from_millis(100));
             }
@@ -529,31 +568,23 @@ impl eframe::App for App {
     }
 }
 
-/// Over the window while a capture loads: what, the step it is at, for how
-/// long, and a button to stop waiting for it; whether it was clicked.
+/// Over the window while a capture loads, which it keeps from the pointer:
+/// what, the step it is at, for how long, and a button to cancel it;
+/// whether it was clicked, or Esc pressed.
 fn progress(ctx: &egui::Context, loading: &Loading) -> bool {
     let step = loading.step.lock().map(|step| *step).unwrap_or_default();
     let mut cancelled = false;
-    let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("loading veil"));
-    ctx.layer_painter(layer)
-        .rect_filled(ctx.content_rect(), 0.0, egui::Color32::from_black_alpha(120));
-    egui::Window::new("Loading")
-        .title_bar(false)
-        .collapsible(false)
-        .resizable(false)
-        .order(egui::Order::Tooltip)
-        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
-        .show(ctx, |ui| {
-            ui.horizontal(|ui| {
-                ui.spinner();
-                ui.strong(format!("Opening {}", last(&loading.place)));
-            });
-            ui.label(format!("{step}… {:.1} s", loading.began.elapsed().as_secs_f64()));
-            if ui.button("Cancel").clicked() {
-                cancelled = true;
-            }
+    let modal = egui::Modal::new(egui::Id::unique("loading")).show(ctx, |ui| {
+        ui.horizontal(|ui| {
+            ui.spinner();
+            ui.strong(format!("Opening {}", last(&loading.place)));
         });
-    cancelled
+        ui.label(format!("{step}… {:.1} s", loading.began.elapsed().as_secs_f64()));
+        if ui.button("Cancel").clicked() {
+            cancelled = true;
+        }
+    });
+    cancelled || modal.should_close() && ctx.input(|input| input.key_pressed(egui::Key::Escape))
 }
 
 /// The toolbar's file controls: Open, the URL of a capture, and the recent

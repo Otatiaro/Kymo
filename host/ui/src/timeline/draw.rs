@@ -4,7 +4,7 @@ use super::load::{self, Drawn};
 use super::rows;
 use super::rows::Line;
 use super::view::{View, edged, ticks};
-use super::{LABELS_RANGE, RULER, Timeline};
+use super::{LABELS_RANGE, ROW, RULER, Timeline};
 use crate::band::Layer;
 use crate::durations::Durations;
 use crate::palette::{BAND, Palette};
@@ -30,8 +30,11 @@ impl Timeline {
         if resize.hovered() || resize.dragged() {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
         }
-        if resize.dragged() {
-            self.labels = (self.labels + resize.drag_delta().x).clamp(*LABELS_RANGE.start(), *LABELS_RANGE.end());
+        // At the pointer, so that the edge does not drift from it past a bound.
+        if resize.dragged()
+            && let Some(pointer) = resize.interact_pointer_pos()
+        {
+            self.labels = (pointer.x - rect.left()).clamp(*LABELS_RANGE.start(), *LABELS_RANGE.end());
         }
         let area = Rect::from_min_max(egui::pos2(rect.left() + self.labels, rect.top() + RULER), rect.max);
         let width = f64::from(area.width().max(1.0));
@@ -40,32 +43,28 @@ impl Timeline {
             ui.ctx().request_repaint();
         }
         // Double clicked over the data or the ruler, not the column of names
-        // whose headings fold at a click.
+        // whose headings fold at a click: the whole capture, and what the
+        // first click kept let go.
         if response.double_clicked()
             && response
                 .interact_pointer_pos()
                 .is_some_and(|pointer| pointer.x >= area.left())
         {
             self.whole();
+            if let Some(before) = self.unpinned.take() {
+                self.pinned = before;
+            }
         }
-        // Dragged with shift held, a range is selected; else the view scrolls.
-        let at = |timeline: &Self, x: f32| {
-            timeline.origin() + (timeline.start + f64::from(x - area.left()) / width * timeline.span).round() as i64
-        };
-        // An edge of the selection, grabbed, is dragged: the other edge
-        // anchors it.
-        let edge_x = |timeline: &Self, cycles: i64| {
-            area.left() + (((cycles - timeline.origin()) as f64 - timeline.start) / timeline.span * width) as f32
-        };
+        // Dragged with shift held, a range is selected; an edge of the
+        // selection, grabbed, is dragged, the other edge its anchor; else
+        // the view scrolls. Both from where the button went down: a drag
+        // starts some pixels further.
+        let at = |timeline: &Self, x: f32| timeline.view(area).cycles(x);
         let grabbed = |timeline: &Self, x: f32| {
             let (from, to) = timeline.selection?;
-            if (x - edge_x(timeline, from)).abs() <= GRIP {
-                Some(to)
-            } else if (x - edge_x(timeline, to)).abs() <= GRIP {
-                Some(from)
-            } else {
-                None
-            }
+            let view = timeline.view(area);
+            let edges = (view.x((from - view.origin) as f64), view.x((to - view.origin) as f64));
+            grab(edges, x).map(|from_grabbed| if from_grabbed { to } else { from })
         };
         if let Some(pointer) = response.hover_pos()
             && pointer.x >= area.left()
@@ -74,12 +73,12 @@ impl Timeline {
             ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
         }
         if response.drag_started()
-            && let Some(pointer) = response.interact_pointer_pos()
-            && pointer.x >= area.left()
+            && let Some(pressed) = ui.input(|input| input.pointer.press_origin())
+            && pressed.x >= area.left()
         {
             if ui.input(|input| input.modifiers.shift) {
-                self.anchor = Some(at(self, pointer.x));
-            } else if let Some(other) = grabbed(self, pointer.x) {
+                self.anchor = Some(at(self, pressed.x));
+            } else if let Some(other) = grabbed(self, pressed.x) {
                 self.anchor = Some(other);
             }
         }
@@ -94,7 +93,8 @@ impl Timeline {
             }
         }
         let let_go = response.drag_stopped() && self.anchor.take().is_none();
-        if ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+        // Esc that leaves a text field or a menu leaves the selection.
+        if !ui.ctx().egui_wants_keyboard_input() && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
             self.selection = None;
             self.picked = None;
         }
@@ -104,19 +104,25 @@ impl Timeline {
         if response.hovered() {
             let (scroll, zoom) = ui.input(|input| (input.smooth_scroll_delta, input.zoom_delta()));
             if names_pointed {
-                // The steps of the wheel as they come, not smoothed over frames.
-                let steps: Vec<f32> = ui.input(|input| {
+                // The wheel as it comes, not smoothed over frames, in lines:
+                // a notch, a pixel of a trackpad or a page each its share,
+                // the rest kept for the next event.
+                let page = self.page.max(1) as f32;
+                let lines: f32 = ui.input(|input| {
                     input
                         .events
                         .iter()
-                        .filter_map(|event| match event {
-                            egui::Event::MouseWheel { delta, .. } if delta.y != 0.0 => Some(delta.y),
-                            _ => None,
+                        .map(|event| match event {
+                            egui::Event::MouseWheel { unit, delta, .. } => -delta.y * wheel_lines(*unit, page),
+                            _ => 0.0,
                         })
-                        .collect()
+                        .sum()
                 });
-                for step in steps {
-                    self.scroll_lines(if step < 0.0 { LINES } else { -LINES });
+                self.wheel += lines;
+                let whole = self.wheel.trunc();
+                self.wheel -= whole;
+                if whole != 0.0 {
+                    self.scroll_lines(whole as isize);
                 }
             } else {
                 self.moving |= scroll != egui::Vec2::ZERO || zoom != 1.0;
@@ -167,14 +173,32 @@ impl Timeline {
                 egui::pos2(track.right(), top + line * (scrolled - furthest) as f32),
             )
         });
+        // The thumb dragged keeps where it was grabbed under the pointer; the
+        // track clicked outside it scrolls a page towards the pointer.
         if let Some(thumb) = thumb {
             let bar = ui.interact(track, ui.scope_id().with("scroll bar"), Sense::click_and_drag());
-            if let Some(pointer) = bar.interact_pointer_pos()
-                && (bar.dragged() || bar.clicked())
+            if bar.drag_started()
+                && let Some(pressed) = ui.input(|input| input.pointer.press_origin())
             {
-                let at = (pointer.y - track.top() - thumb.height() / 2.0) / track.height() * scrolled as f32;
+                self.grip = Some(match thumb.y_range().contains(pressed.y) {
+                    true => pressed.y - thumb.top(),
+                    false => thumb.height() / 2.0,
+                });
+            }
+            if let (true, Some(grip), Some(pointer)) = (bar.dragged(), self.grip, bar.interact_pointer_pos()) {
+                let at = (pointer.y - track.top() - grip) / track.height() * scrolled as f32;
                 self.scroll = (at.round().max(0.0) as usize).min(furthest);
                 ui.ctx().request_repaint();
+            } else if bar.clicked()
+                && let Some(pointer) = bar.interact_pointer_pos()
+                && !thumb.y_range().contains(pointer.y)
+            {
+                let page = self.page.max(1) as isize;
+                self.scroll_lines(if pointer.y < thumb.top() { -page } else { page });
+                ui.ctx().request_repaint();
+            }
+            if bar.drag_stopped() {
+                self.grip = None;
             }
         }
         let open = self
@@ -838,11 +862,12 @@ impl Timeline {
                     ));
                 }
             }
-            // Clicked, what is under the pointer stays in a window of its own.
-            let clicked = response.clicked();
+            // Clicked, what is under the pointer stays in a window of its own;
+            // what it held comes back if the click turns out a double click.
+            let clicked = response.clicked() && !response.double_clicked();
             response.on_hover_ui_at_pointer(|ui| hovered.show(ui));
             if clicked {
-                self.pinned = Some(hovered);
+                self.unpinned = Some(self.pinned.replace(hovered));
             }
         }
     }
@@ -861,6 +886,29 @@ fn percent(share: f64) -> String {
 
 /// How near an edge of the selection, in pixels, the pointer grabs it.
 const GRIP: f32 = 4.0;
+
+/// Which edge of a selection drawn from `from` to `to` pixel `x` grabs:
+/// true for its start, false for its end, none for neither; the nearer one
+/// when both are in reach.
+pub(super) fn grab((from, to): (f32, f32), x: f32) -> Option<bool> {
+    let (near_from, near_to) = ((x - from).abs(), (x - to).abs());
+    match (near_from <= GRIP, near_to <= GRIP) {
+        (false, false) => None,
+        (true, false) => Some(true),
+        (false, true) => Some(false),
+        (true, true) => Some(near_from <= near_to),
+    }
+}
+
+/// The lines a step of the wheel over the names scrolls, by its unit: a
+/// notch `LINES`, a point a line's share, a page the lines of `page`.
+fn wheel_lines(unit: egui::MouseWheelUnit, page: f32) -> f32 {
+    match unit {
+        egui::MouseWheelUnit::Line => LINES as f32,
+        egui::MouseWheelUnit::Point => 1.0 / ROW,
+        egui::MouseWheelUnit::Page => page,
+    }
+}
 
 /// The length of the head of a wake's arrow, in pixels.
 const HEAD: f32 = 8.0;
@@ -1075,5 +1123,25 @@ mod tests {
         assert_eq!(middle_cut_counts(30, fits), (3, 6));
         assert_eq!(middle_cut_counts(30, |_, _| false), (0, 0));
         assert_eq!(middle_cut_counts(11, fits), (3, 6));
+    }
+
+    /// An edge of the selection is grabbed within `GRIP` pixels, the nearer
+    /// one when the selection is narrow.
+    #[test]
+    fn the_nearer_edge_of_the_selection_is_grabbed() {
+        assert_eq!(grab((100.0, 200.0), 103.0), Some(true));
+        assert_eq!(grab((100.0, 200.0), 197.0), Some(false));
+        assert_eq!(grab((100.0, 200.0), 150.0), None);
+        assert_eq!(grab((100.0, 103.0), 102.0), Some(false));
+        assert_eq!(grab((100.0, 103.0), 101.0), Some(true));
+    }
+
+    /// A notch of the wheel scrolls `LINES` lines, a trackpad's pixels their
+    /// share of a line, a page the page.
+    #[test]
+    fn the_wheel_scrolls_by_its_unit() {
+        assert_eq!(wheel_lines(egui::MouseWheelUnit::Line, 9.0), LINES as f32);
+        assert_eq!(wheel_lines(egui::MouseWheelUnit::Point, 9.0) * ROW, 1.0);
+        assert_eq!(wheel_lines(egui::MouseWheelUnit::Page, 9.0), 9.0);
     }
 }

@@ -3,6 +3,7 @@
 
 use super::hover::marked;
 use super::status::counted;
+use super::times::grouped;
 use super::view::centred;
 use super::{Kept, Timeline};
 use crate::filter::Filter;
@@ -44,6 +45,14 @@ const WORDS: f32 = 260.0;
 
 /// A line's fields, and where in them each task is named, with its shade.
 type Fields = (String, Vec<(Range<usize>, Shade)>);
+
+/// The most lines copied as CSV at once: past them, Export writes a file.
+const COPIED: usize = 100_000;
+
+/// Whether this frame asks for a copy: Ctrl + C, as the window gives it.
+fn copy_asked(input: &egui::InputState) -> bool {
+    input.events.iter().any(|event| matches!(event, egui::Event::Copy))
+}
 
 /// What to copy: a line, or every line listed.
 enum Copy {
@@ -231,6 +240,7 @@ impl Timeline {
         let left = egui::Layout::left_to_right(egui::Align::Center);
         let mut clicked = None;
         let mut copied = None;
+        let listed = entries.len();
         let mut table = TableBuilder::new(ui)
             .id_salt("events")
             .striped(true)
@@ -305,17 +315,23 @@ impl Timeline {
                             copied = Some(Copy::Line(entry));
                             ui.close();
                         }
-                        if ui.button("Copy every line listed, as CSV").clicked() {
+                        let all = ui
+                            .add_enabled(listed <= COPIED, egui::Button::new("Copy every line listed, as CSV"))
+                            .on_disabled_hover_text(format!(
+                                "More than {} lines: Export saves them to a file",
+                                grouped(COPIED as f64, 0)
+                            ));
+                        if all.clicked() {
                             copied = Some(Copy::All);
                             ui.close();
                         }
                     });
                 });
             });
-        // Ctrl + C copies the line chosen, unless a text field has the keyboard.
-        let copy = !ui.ctx().egui_wants_keyboard_input()
-            && ui.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::C));
-        if copy
+        // Ctrl + C copies the line chosen, unless a text field has the keyboard:
+        // the window turns it into a copy event, not a key.
+        if !ui.ctx().egui_wants_keyboard_input()
+            && ui.input(copy_asked)
             && let Some(element) = self.chosen
             && let Some(&entry) = entries.iter().find(|entry| entry.element == element)
         {
@@ -508,6 +524,25 @@ mod tests {
         assert!(stays(Some(0), |_| true, |_| true));
         assert!(!stays(Some(0), |_| false, |_| true));
         assert!(!stays(Some(0), |_| true, |_| false));
+    }
+
+    /// Ctrl + C reaches the list as the copy event the window makes of it,
+    /// not as a key.
+    #[test]
+    fn a_copy_is_the_window_s_copy_event() {
+        let asked = |events: Vec<egui::Event>| {
+            let ctx = egui::Context::default();
+            let mut asked = false;
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| asked = ui.input(copy_asked));
+            output.textures_delta.clear();
+            asked
+        };
+        assert!(asked(vec![egui::Event::Copy]));
+        assert!(!asked(vec![egui::Event::Text("c".to_owned())]));
     }
 
     #[test]

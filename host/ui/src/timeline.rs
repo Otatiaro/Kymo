@@ -171,8 +171,19 @@ pub struct Timeline {
     /// What was under the pointer when the timeline was last clicked, kept
     /// in a window until closed.
     pinned: Option<hover::Hover>,
+    /// What the last click replaced in the window, back if it was the first
+    /// of a double click.
+    unpinned: Option<Option<hover::Hover>>,
+    /// The wheel over the names, in lines, not yet scrolled: a part of one.
+    wheel: f32,
+    /// Where the scroll bar's thumb was grabbed, below its top, while it is
+    /// dragged.
+    grip: Option<f32>,
     /// The instants the user named, by time.
     bookmarks: Vec<bookmarks::Bookmark>,
+    /// The fingerprint of the capture's content, which its bookmarks are
+    /// kept by.
+    fingerprint: u64,
 }
 
 /// The namespaces the filter reads (names.rs).
@@ -266,7 +277,11 @@ impl Timeline {
             labels: LABELS,
             empty: false,
             pinned: None,
+            unpinned: None,
+            wheel: 0.0,
+            grip: None,
             bookmarks: Vec::new(),
+            fingerprint: 0,
         };
         timeline.add(0);
         timeline.exceptions();
@@ -333,7 +348,7 @@ impl Timeline {
         if let Some(empty) = saved(EMPTY) {
             self.empty = empty == "shown";
         }
-        if let Some(bookmarks) = saved(&bookmarks::key(&self.capture)) {
+        if let Some(bookmarks) = saved(&bookmarks::key(&self.capture, self.fingerprint)) {
             self.bookmarks = bookmarks::restored(&bookmarks);
         }
     }
@@ -388,6 +403,17 @@ impl Timeline {
         let pivot = self.start + at * self.span;
         self.span = (self.span * factor).clamp(NARROWEST, widest(self.first(), self.last()));
         self.start = pivot - at * self.span;
+    }
+
+    /// The view as it stands, across the data of `area`.
+    fn view(&self, area: egui::Rect) -> View {
+        View {
+            origin: self.origin(),
+            start: self.start,
+            span: self.span,
+            left: area.left(),
+            width: f64::from(area.width().max(1.0)),
+        }
     }
 
     fn clamp(&mut self) {
@@ -460,6 +486,12 @@ impl Timeline {
         &self.capture
     }
 
+    /// Tells the capture by `bytes`, its content, for what is kept by
+    /// capture.
+    pub fn identify(&mut self, bytes: &[u8]) {
+        self.fingerprint = crate::palette::fnv1a(bytes);
+    }
+
     /// Saves the namespaces unticked, the headings folded, with an image
     /// that declares curves the curves chosen, how the kernel's rows are
     /// drawn and the bottom panel's tab.
@@ -480,7 +512,12 @@ impl Timeline {
         storage.set_string(NAMES, self.labels.to_string());
         let empty = if self.empty { "shown" } else { "hidden" };
         storage.set_string(EMPTY, empty.to_owned());
-        storage.set_string(&bookmarks::key(&self.capture), bookmarks::saved(&self.bookmarks));
+        // None kept, none written: a key a capture never opened again.
+        let key = bookmarks::key(&self.capture, self.fingerprint);
+        match self.bookmarks.is_empty() {
+            true => storage.remove_string(&key),
+            false => storage.set_string(&key, bookmarks::saved(&self.bookmarks)),
+        }
     }
 
     /// The timeline in `ui`, the window's controls `files` draws first in
