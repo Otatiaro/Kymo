@@ -30,10 +30,38 @@ recording into a timeline, statistics and rule checks on the host.
   `LDREX`/`STREX`; interrupts are never masked; losses are counted exactly,
   and a write overrun by a full ring lap is reported as suspect.
 - **The ring outlives the program.** It is plain RAM: a copy dumped from a
-  stopped or crashed target decodes like a recording.
+  stopped or crashed target decodes like a recording (`kymo snapshot`), up to
+  a reset, whose start-up clears it with the rest of `.bss`.
 - **Measured.** Every design choice on the target is judged by its measured
   cost in cycles, flash and RAM; the adapters' cost per kernel path is held
   against a record in CI.
+
+## Requirements and limits
+
+What Kymo needs, and what it does not do yet; each is checked at build time
+where it can be.
+
+- **Cores**: ARMv7-M and ARMv8-M Mainline (Cortex-M3, M4, M7, M33). Not
+  ARMv6-M (Cortex-M0, M0+): an event's type id is loaded with `MOVW`.
+- **Toolchains**: GCC or Clang (armclang among them), C++17. Not IAR: the
+  type ids are GNU inline assembly in COMDAT sections. The image is built
+  with `-g`: the host reads the events' layouts from its DWARF.
+- **One core**: the adapters trace one core; FreeRTOS SMP and Zephyr SMP are
+  refused. On a dual-core part, each core is an image and a recording of its
+  own.
+- **Kernels**: FreeRTOS V11 or later (V11 brought the interrupt and
+  scheduler-start trace points; an older kernel is refused), Zephyr, OpSy.
+- **The cycle counter runs**: `kymo::enable_cycle_counter()` once, before
+  the first event; without it every timestamp reads the same. Reading it
+  needs privilege: an unprivileged thread (FreeRTOS-MPU, Zephyr's user mode)
+  cannot emit.
+- **Sleep**: on some parts (the STM32H5 measured) the probe reads the whole
+  bus as zeros while the core sleeps in WFI; the host drops those reads, and
+  the adapters keep the core awake while tracing (FreeRTOS with
+  `configUSE_TICKLESS_IDLE 0`).
+- **A probe on the debug port** while recording: SWD through probe-rs,
+  SEGGER's J-Link library or ST's ST-Link library. The probe is Kymo's while
+  it records: a debugger is not attached at the same time.
 
 ## Quick start
 
@@ -53,6 +81,7 @@ struct trace : kymo::tracer<trace>
 
 struct sample { std::uint16_t channel; std::int32_t value; };
 
+kymo::enable_cycle_counter();   // once, at start
 trace::emit(sample{3, -42});
 ```
 
@@ -76,6 +105,9 @@ enumeration (written by name) or a `char` array (written up to its first NUL);
 field the event lacks, or gives a field a specification its type does not take.
 Nothing in the program reads the text: in an unnamed namespace, Clang warns
 that it is unused, which `[[maybe_unused]]` silences.
+
+The other commands read such an image with a warning, the event written by
+its fields.
 
 An event type is also a duration. `trace::begin` opens one with the event's
 fields and `trace::end<Event>()` closes the last one of that type still open;
@@ -127,12 +159,45 @@ key, to the instruction and the byte (`target/tests/cost`, in CI). A text is
 never in what the target loads (`target/tests/no_text.py`), as long as the
 program does not use it.
 
-The program enables the DWT cycle counter, which timestamps the events. An
-RTOS adapter emits the kernel's events through the same tracer:
+The program runs the DWT cycle counter, which timestamps the events
+(`kymo::enable_cycle_counter()`). An RTOS adapter emits the kernel's events
+through the same tracer:
 `target/opsy/include/kymo/opsy/hooks.hpp` for OpSy,
 `target/freertos/include/kymo/freertos/trace.h` for FreeRTOS,
-`target/zephyr/include/kymo/zephyr/trace.h` for Zephyr (a module,
-`target/zephyr`); each header says how to install it.
+`target/zephyr/include/kymo/zephyr/trace.h` for Zephyr; each header says how
+to install it.
+
+A CMake build takes the library and the adapters as targets, from
+`target/CMakeLists.txt`, in a project that enables C++
+(`project(app C CXX)`):
+
+```cmake
+add_subdirectory(<kymo>/target kymo)
+target_link_libraries(app PRIVATE kymo::kymo)                  # the library; kymo::opsy for OpSy
+target_link_libraries(freertos_config INTERFACE kymo::freertos) # FreeRTOSConfig.h includes its trace.h
+kymo_freertos_adapter(app)                                     # the adapter's unit, in the application
+```
+
+`kymo_freertos_adapter` compiles the adapter's unit once, in the
+application, with its include paths: FreeRTOS's headers, its
+`FreeRTOSConfig.h` and the application's `kymo_freertos_trace.hpp`.
+`examples/freertos-cmake` is a whole application built so, with
+FreeRTOS-Kernel's own CMake, which CI builds; its `CMakeLists.txt` says how
+to run it under QEMU and record it. For
+Zephyr, the repository is a module (`zephyr/module.yml`), which a west
+manifest imports, at the release whose `kymo` reads its captures: the
+target and the host change their format together.
+
+```yaml
+manifest:
+  projects:
+    - name: kymo
+      url: https://github.com/Otatiaro/Kymo
+      revision: v<version>
+```
+
+then `CONFIG_KYMO=y`; or the application adds the repository's root to
+`ZEPHYR_EXTRA_MODULES`. The Zephyr adapter runs the cycle counter itself.
 
 With an RTOS adapter, `kymo-ui` shows rows for the kernel's tasks, handlers
 and mutexes in place of a row per event type. An application event is then a
@@ -161,12 +226,20 @@ must start at least 256 bytes before the end of its readable memory.
 
 The Zephyr adapter records no fault yet.
 
-On the host, build with `cargo build --release --manifest-path host/Cargo.toml`
-(add `-p kymo-ui` for the timeline), then:
+On the host, take `kymo` and `kymo-ui` from a
+[release](https://github.com/Otatiaro/Kymo/releases) (Windows x86-64, Linux
+x86-64 and ARM64; on Linux, `kymo` needs libudev), or build them with Rust:
+`cargo build --release --manifest-path host/Cargo.toml` (add `-p kymo-ui` for
+the timeline). `kymo --version` gives the version and the capture format it
+reads; a capture of another format is refused. Then:
 
 ```sh
 kymo events app.elf                     # the event types the ELF declares
 kymo record --probe probe-rs --chip STM32H563ZITx --elf app.elf --out run.kymo
+kymo record ... --out run.kymo --quiet  # the same, no event line printed: for long runs and CI
+kymo snapshot --probe probe-rs --chip STM32H563ZITx --elf app.elf --out crash.kymo
+                                        # the ring as it stands, after a crash or kymo::freeze()
+kymo snapshot --copy ring.bin --elf app.elf --out crash.kymo   # the same, from a dump of the ring
 kymo decode run.kymo                    # the events, one line each, then the SWO's exceptions
 kymo decode run.kymo --meaning          # the kernel's spans and wakes
 kymo stats run.kymo [--json]            # latencies, durations, periods, shares, values
@@ -193,7 +266,15 @@ The capture holds the ELF given to `record`, so it reads back on its own.
 `--elf` on the other commands reads a capture with another ELF. An ELF named by an
 http(s) URL is fetched, and `kymo-ui` opens a capture from its URL too.
 
-`kymo` with no argument prints every command and option. The JSON of
+`record` stops on Enter, after `--duration`, or once the target is reset:
+what was written before and not read yet is reported lost, and it exits
+with 5, so that a CI does not take a recording cut short for a whole one.
+A writer preempted for more than half a second in the middle of an emit,
+while others publish after it, is taken for stopped and its event lost. A snapshot is
+a capture of the ring's last lap, which every command reads; it has no
+host time to measure the frequency by, so give it `--clock`.
+
+`kymo --help` prints every command and option. The JSON of
 `stats --json` and the rules of `check` are described by
 `host/schema/stats.schema.json` and `host/schema/check.schema.json`.
 
@@ -289,6 +370,7 @@ more with SWO.
 | `target/` | the target side, C++17: core and one adapter per RTOS ([OpSy](https://github.com/Otatiaro/OpSy), [FreeRTOS](https://github.com/FreeRTOS/FreeRTOS-Kernel), [Zephyr](https://github.com/zephyrproject-rtos/zephyr)), with their tests under QEMU |
 | `host/` | the host side, Rust: acquisition (probe-rs, J-Link and ST-Link libraries, QEMU), model, the `kymo` CLI |
 | `host/ui/` | `kymo-ui`, the timeline of a capture (egui on wgpu), apart so the CLI pulls no graphics |
+| `examples/` | applications that take Kymo as one's own does: `freertos-cmake`, with FreeRTOS-Kernel's CMake |
 
 Both sides evolve in the same commit: the event format is the contract between
 them.

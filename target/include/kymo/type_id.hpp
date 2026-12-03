@@ -25,6 +25,10 @@
 #ifdef __ARM_ARCH_6M__
 #error "kymo::type_id needs MOVW, which ARMv6-M (Cortex-M0, M0+) lacks"
 #endif
+// GNU inline assembly and COMDAT sections: GCC, or Clang, armclang among them.
+#if !defined(__GNUC__) && !defined(__clang__)
+#error "kymo::type_id needs GCC or Clang: GNU inline assembly and COMDAT sections"
+#endif
 
 namespace kymo
 {

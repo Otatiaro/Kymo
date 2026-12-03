@@ -32,6 +32,17 @@
 #include <array>
 #include <cstdint>
 
+// What the adapter holds to, refused at build time rather than traced wrong.
+// traceISR_ENTER, traceISR_EXIT_TO_SCHEDULER and traceSTARTING_SCHEDULER's
+// idle tasks came with V11: an older kernel builds, and misses events.
+#if tskKERNEL_VERSION_MAJOR < 11
+#error "the Kymo FreeRTOS adapter needs FreeRTOS V11 or later (traceISR_ENTER, traceSTARTING_SCHEDULER)"
+#endif
+// One core: the adapter reads the running task and the idle task of core 0.
+#if defined(configNUMBER_OF_CORES) && configNUMBER_OF_CORES > 1
+#error "the Kymo FreeRTOS adapter traces one core: configNUMBER_OF_CORES must be 1"
+#endif
+
 namespace kymo::freertos
 {
 

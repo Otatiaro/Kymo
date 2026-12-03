@@ -42,7 +42,17 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const SLOT_BYTES: u32 = 16;
+use crate::wire::{self, SLOT_BYTES};
+
+/// How long an unpublished first slot, with an event published after it, may
+/// hold the settling back: then its writer is taken for stopped. A writer
+/// preempted that long, the ring standing still, loses its event.
+pub const STALLED: Duration = Duration::from_millis(500);
+
+/// The most a write index goes past the last pass's between two passes:
+/// 2^28 slots, an hour at 100 000 events a second. Further, or behind, the
+/// target was reset (reset_to).
+const MOST_AHEAD: u32 = 1 << 28;
 
 /// What a recording yields, in index order.
 pub enum Item<'a> {
@@ -105,6 +115,14 @@ pub struct Recorder<'a> {
     /// Whether the core slept since the last pass settled: a read lapped
     /// then says nothing of the probe's pace.
     slept: bool,
+    /// The unpublished first slot holding the settling back, and since when
+    /// (stalled); and how long it may, STALLED but in tests.
+    stall: Option<(u32, Instant)>,
+    stall_after: Duration,
+    /// The write indexes before and after a reset of the target (reset_to),
+    /// and whether a pass saw one, to be confirmed by the next.
+    reset: Option<(u32, u32)>,
+    reset_seen: bool,
 }
 
 /// The events `start..end`, read unpublished then lapped by the ring: their
@@ -166,6 +184,10 @@ impl<'a> Recorder<'a> {
             zeros: 0,
             window: ring.slots,
             slept: false,
+            stall: None,
+            stall_after: STALLED,
+            reset: None,
+            reset_seen: false,
         };
         let (lapped, write_index) = recorder.counters(target)?;
         recorder.lapped = lapped;
@@ -175,7 +197,7 @@ impl<'a> Recorder<'a> {
         // The last lap, its writers given up on: a ring not yet filled once has
         // nothing before index 0.
         recorder.read_end = write_index;
-        let mut index = write_index.wrapping_sub(write_index.min(ring.slots));
+        let mut index = ring.last_lap(write_index);
         recorder.unpublished = recorder.unpublished_from(index);
         while index != write_index {
             index = recorder.give_up(index, after)?;
@@ -223,6 +245,50 @@ impl<'a> Recorder<'a> {
         Ok((words[1], words[0]))
     }
 
+    /// Whether the target was reset: the write index read, not zero, is
+    /// behind the last pass's or past it by more than MOST_AHEAD, or the
+    /// count of writers lapped went back, none of which a ring or a core
+    /// asleep gives; seen by two passes in a row. The indexes restart from 0,
+    /// and recording ends where it stood: the loss held back is yielded, and
+    /// `reset` says from where to where. Not seen: a reset after which the
+    /// target wrote past the last pass's index before the next pass, no
+    /// writer lapped before it.
+    fn reset_to(&mut self, lapped: u32, write_index: u32, items: &mut Vec<Item<'a>>) -> bool {
+        if self.reset.is_none() {
+            // Behind the last pass, or so far ahead no ring gets there between
+            // two passes; or fewer writers lapped than counted. Zero is a core
+            // asleep as well (read_as_zeros).
+            let moved = write_index.wrapping_sub(self.pass_index) > MOST_AHEAD;
+            let uncounted = lapped != 0 && lapped < self.lapped;
+            if write_index == 0 || !(moved || uncounted) {
+                self.reset_seen = false;
+                return false;
+            }
+            // A second pass confirms it: one read the probe got wrong does
+            // not end the recording. The pass that saw it first is dropped,
+            // and read again.
+            if !std::mem::replace(&mut self.reset_seen, true) {
+                return true;
+            }
+            self.reset = Some((self.pass_index, write_index));
+            // What was written before the reset and not yet settled can no
+            // longer be: no write index read after it says the ring had not
+            // gone past it.
+            if self.pass_index != self.next {
+                self.lost(items, self.next, self.pass_index);
+                self.next = self.pass_index;
+            }
+        }
+        self.flush(items);
+        true
+    }
+
+    /// The write indexes before and after the target was reset, once a pass
+    /// saw it: recording ends there.
+    pub fn reset(&self) -> Option<(u32, u32)> {
+        self.reset
+    }
+
     /// Whether counters read `lapped` and `write_index` are zeros where the
     /// ring had counted. If so, the pass is counted, and the event holding
     /// the last slot of the last pass's read is read again: the core may have
@@ -259,10 +325,10 @@ impl<'a> Recorder<'a> {
     /// counters as zeros.
     pub fn pass(&mut self, target: &mut dyn Target, items: &mut Vec<Item<'a>>) -> Result<Option<u32>> {
         let (lapped, write_index) = self.counters(target)?;
-        if self.read_as_zeros(lapped, write_index) {
+        if self.reset_to(lapped, write_index, items) || self.read_as_zeros(lapped, write_index) {
             return Ok(None);
         }
-        self.settle(write_index, items)?;
+        self.settle(write_index, false, items)?;
         self.account(lapped, write_index, items);
         self.lift(target, write_index)?;
         let slots = self.ring.slots;
@@ -317,11 +383,11 @@ impl<'a> Recorder<'a> {
     /// last pass's read is then left unsettled.
     pub fn finish(&mut self, target: &mut dyn Target, items: &mut Vec<Item<'a>>) -> Result<Option<u32>> {
         let (lapped, write_index) = self.counters(target)?;
-        if self.read_as_zeros(lapped, write_index) {
+        if self.reset_to(lapped, write_index, items) || self.read_as_zeros(lapped, write_index) {
             self.flush(items);
             return Ok(None);
         }
-        self.settle(write_index, items)?;
+        self.settle(write_index, true, items)?;
         self.account(lapped, write_index, items);
         self.flush(items);
         Ok(Some(write_index))
@@ -384,7 +450,7 @@ impl<'a> Recorder<'a> {
     /// Settles the indexes the last pass read against `write_index`, read
     /// after them. An event is lost if the ring went past it, if its slots do
     /// not hold it whole, or if a writer may still write to them.
-    fn settle(&mut self, write_index: u32, items: &mut Vec<Item<'a>>) -> Result<()> {
+    fn settle(&mut self, write_index: u32, last: bool, items: &mut Vec<Item<'a>>) -> Result<()> {
         for index in std::mem::take(&mut self.skipped) {
             if write_index.wrapping_sub(index) > self.ring.slots {
                 self.raise(index, write_index);
@@ -417,7 +483,24 @@ impl<'a> Recorder<'a> {
                     self.skipped.push(index);
                     index = index.wrapping_add(1);
                 }
-                Header::Unwritten => break,
+                Header::Unwritten => {
+                    let Some(head) = self.stalled(index, last) else {
+                        break;
+                    };
+                    // A writer that does not finish, events published after
+                    // it: lost up to the first of those, each slot read
+                    // unpublished watched as a writer under way, so that what
+                    // follows is not held back behind it.
+                    let mut slot = index;
+                    while slot != head {
+                        if matches!(self.header(slot), Header::Unwritten) {
+                            self.skipped.push(slot);
+                        }
+                        slot = slot.wrapping_add(1);
+                    }
+                    self.lost(items, index, head);
+                    index = head;
+                }
                 Header::Tail => {
                     // A following slot of an event whose first slot was lost.
                     self.lost(items, index, index.wrapping_add(1));
@@ -451,6 +534,31 @@ impl<'a> Recorder<'a> {
             self.slept = false;
         }
         Ok(())
+    }
+
+    /// The first slot of the event published after the unpublished slot at
+    /// `index`, when `index` is given up on: at the last settling, or once it
+    /// has held the settling back for `stall_after`. Its writer may be
+    /// preempted, and finish; or stopped for good, a fault handler that froze
+    /// the trace, whose event comes after it. None while it is waited for.
+    fn stalled(&mut self, index: u32, last: bool) -> Option<u32> {
+        let mut head = index.wrapping_add(1);
+        loop {
+            if (self.read_end.wrapping_sub(head) as i32) <= 0 {
+                self.stall = None;
+                return None;
+            }
+            if matches!(self.header(head), Header::Head) {
+                break;
+            }
+            head = head.wrapping_add(1);
+        }
+        let since = match self.stall {
+            Some((stalled, since)) if stalled == index => since,
+            _ => Instant::now(),
+        };
+        self.stall = Some((index, since));
+        (last || since.elapsed() >= self.stall_after).then_some(head)
     }
 
     /// The indexes `from..read_end` read unpublished, of an older lap, by this
@@ -528,7 +636,7 @@ impl<'a> Recorder<'a> {
     /// Whether the copy holds, at `index`'s position, a slot of an older lap:
     /// not yet reserved again when it was read.
     fn older(&self, index: u32) -> bool {
-        let behind = decode::lap(index, self.ring).wrapping_sub(self.word(index) >> 17) & 0x7fff;
+        let behind = decode::lap(index, self.ring).wrapping_sub(wire::lap_of(self.word(index))) & wire::LAP_MASK;
         behind != 0 && behind < 0x4000
     }
 
@@ -539,7 +647,7 @@ impl<'a> Recorder<'a> {
 
     /// The slots of the event at `index` whose first slot's header is `word`.
     fn slots_of(&self, index: u32, word: u32) -> Result<u32> {
-        let type_id = (word & 0xffff) as u16;
+        let type_id = wire::type_id(word);
         let event = self
             .catalogue
             .events
@@ -792,6 +900,8 @@ fn stop_on_enter() -> Arc<AtomicBool> {
 /// writes what it drained. The ring holds a few tens of milliseconds of
 /// events: printing them, or a stall of the console or the disk, would
 /// otherwise delay the next pass past a lap.
+///
+/// Returns whether recording ended on a reset of the target.
 pub fn run(
     target: &mut dyn Target,
     catalogue: &Catalogue,
@@ -799,7 +909,8 @@ pub fn run(
     duration: Option<Duration>,
     out: Option<(PathBuf, capture::Elf)>,
     clock: Option<u64>,
-) -> Result<()> {
+    quiet: bool,
+) -> Result<bool> {
     let stop = stop_on_enter();
     raise_priority();
     let started = Instant::now();
@@ -825,7 +936,8 @@ pub fn run(
         .transpose()?;
     let (passes, received) = std::sync::mpsc::channel::<Pass>();
     std::thread::scope(|scope| {
-        let writer = scope.spawn(move || write(catalogue, received, capture, clock).map_err(|error| error.to_string()));
+        let writer =
+            scope.spawn(move || write(catalogue, received, capture, clock, quiet).map_err(|error| error.to_string()));
         let mut count = 0u64;
         let drained = loop {
             let done = stop.load(Ordering::Relaxed) || duration.is_some_and(|duration| started.elapsed() >= duration);
@@ -843,6 +955,14 @@ pub fn run(
             count += 1;
             if zeros == 0 && recorder.zeros() > 0 {
                 eprintln!("warning: {}", ASLEEP);
+            }
+            let reset = recorder.reset();
+            if let Some((before, after)) = reset {
+                eprintln!(
+                    "warning: the target was reset, its write index back from {before} to {after}: \
+                     recording ends at index {}",
+                    recorder.next()
+                );
             }
             let bytes = (
                 now_ns(),
@@ -863,7 +983,7 @@ pub fn run(
                 swo: bytes,
             };
             // A writer gone has failed: its error is the one reported.
-            if passes.send(pass).is_err() || done {
+            if passes.send(pass).is_err() || done || reset.is_some() {
                 break Ok(());
             }
         };
@@ -885,7 +1005,13 @@ pub fn run(
             target::speed_text(target),
             measured(written.timeline.measured())
         );
-        Ok(())
+        if written.still {
+            eprintln!(
+                "warning: every event reads the same timestamp: the cycle counter does not run \
+                 (kymo::enable_cycle_counter())"
+            );
+        }
+        Ok(recorder.reset().is_some())
     })
 }
 
@@ -934,17 +1060,26 @@ struct Written {
     events: u64,
     lost: u64,
     suspects: u64,
+    /// Whether every event read the same timestamp.
+    still: bool,
 }
 
-/// Dates, prints and writes the passes as they come, until the drain stops.
+/// Dates, writes and prints the passes as they come, until the drain stops:
+/// each record in the capture before its line on the standard output, which
+/// is buffered and flushed once a pass, or left out when `quiet`. A console
+/// slower than the target then delays the lines, not the capture.
 fn write(
     catalogue: &Catalogue,
     passes: std::sync::mpsc::Receiver<Pass>,
     mut capture: Option<Writer>,
     clock: Option<u64>,
+    quiet: bool,
 ) -> Result<Written> {
+    use std::io::Write as _;
     let mut timeline = Timeline::new(clock);
     let (mut events, mut lost, mut suspects) = (0u64, 0u64, 0u64);
+    let mut stamps = Stamps::default();
+    let mut out = (!quiet).then(|| std::io::BufWriter::new(std::io::stdout().lock()));
     for pass in passes {
         if let Some(write_index) = pass.write_index {
             timeline.pass(pass.host_ns, write_index);
@@ -955,36 +1090,39 @@ fn write(
                 })?;
             }
         }
-        for item in pass.items {
-            let record = match &item {
-                Item::Event(event, slots) => {
+        for item in &pass.items {
+            let cycles = match item {
+                Item::Event(event, _) => {
                     events += 1;
-                    let cycles = timeline.event(event.index, event.timestamp);
-                    let seconds = timeline.seconds(cycles, timeline.frequency());
-                    println!("{}", decode::line(&catalogue.symbols, event, cycles, seconds));
-                    Record::Event {
-                        index: event.index,
-                        slots,
-                    }
+                    stamps.see(event.timestamp);
+                    Some(timeline.event(event.index, event.timestamp))
                 }
                 Item::Lost { from, to } => {
                     lost += u64::from(to.wrapping_sub(*from));
-                    println!("lost {from} {to}");
-                    Record::Lost { from: *from, to: *to }
+                    None
                 }
-                Item::Suspect { from, to, writers } => {
+                Item::Suspect { writers, .. } => {
                     suspects += u64::from(*writers);
-                    println!("suspect {from} {to} {writers}");
-                    Record::Suspect {
-                        from: *from,
-                        to: *to,
-                        writers: *writers,
-                    }
+                    None
                 }
             };
             if let Some(capture) = &mut capture {
-                capture.write(&record)?;
+                capture.write(&item.record())?;
             }
+            if let Some(out) = &mut out {
+                match (item, cycles) {
+                    (Item::Event(event, _), Some(cycles)) => {
+                        let seconds = timeline.seconds(cycles, timeline.frequency());
+                        writeln!(out, "{}", decode::line(&catalogue.symbols, event, cycles, seconds))?;
+                    }
+                    (Item::Lost { from, to }, _) => writeln!(out, "lost {from} {to}")?,
+                    (Item::Suspect { from, to, writers }, _) => writeln!(out, "suspect {from} {to} {writers}")?,
+                    _ => {}
+                }
+            }
+        }
+        if let Some(out) = &mut out {
+            out.flush()?;
         }
         if let Some(capture) = &mut capture {
             let (host_ns, bytes) = &pass.swo;
@@ -1003,7 +1141,45 @@ fn write(
         events,
         lost,
         suspects,
+        still: events > 1 && stamps.still(),
     })
+}
+
+/// The timestamps of the events recorded: whether they ever moved.
+#[derive(Default)]
+struct Stamps {
+    first: Option<u32>,
+    moved: bool,
+}
+
+impl Stamps {
+    fn see(&mut self, timestamp: u32) {
+        self.moved |= *self.first.get_or_insert(timestamp) != timestamp;
+    }
+
+    /// Whether two events or more all read the same timestamp: a cycle
+    /// counter that does not run.
+    fn still(&self) -> bool {
+        self.first.is_some() && !self.moved
+    }
+}
+
+impl Item<'_> {
+    /// The record of the capture that keeps this item.
+    pub fn record(&self) -> Record<'_> {
+        match self {
+            Item::Event(event, slots) => Record::Event {
+                index: event.index,
+                slots,
+            },
+            Item::Lost { from, to } => Record::Lost { from: *from, to: *to },
+            Item::Suspect { from, to, writers } => Record::Suspect {
+                from: *from,
+                to: *to,
+                writers: *writers,
+            },
+        }
+    }
 }
 
 /// What a target read as zeros means.

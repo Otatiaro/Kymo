@@ -69,6 +69,8 @@ pub struct JLinkTarget {
     /// Keeps the entry points of `api` loaded; dropped last.
     _library: Library,
     status: Vec<u8>,
+    /// Whether the library opened the probe, which drop then closes.
+    opened: bool,
 }
 
 impl JLinkTarget {
@@ -77,10 +79,11 @@ impl JLinkTarget {
         let library = load_library()?;
         // SAFETY: load_library only loads the J-Link library.
         let api = unsafe { Api::resolve(&library)? };
-        let target = Self {
+        let mut target = Self {
             api,
             _library: library,
             status: Vec::new(),
+            opened: false,
         };
         // SAFETY: the calls follow the order the library documents: select
         // the probe, open, configure, connect.
@@ -96,6 +99,7 @@ impl JLinkTarget {
                 let text = CStr::from_ptr(failure).to_string_lossy();
                 return Err(format!("J-Link open failed: {text}").into());
             }
+            target.opened = true;
             // No dialog box: a bench runs unattended.
             target.command("SetBatchMode = 1")?;
             target.command("SuppressInfoUpdateFW")?;
@@ -166,7 +170,9 @@ impl Target for JLinkTarget {
 
 impl Drop for JLinkTarget {
     fn drop(&mut self) {
-        // SAFETY: ends the connection opened in `open`; the library is still loaded.
-        unsafe { (self.api.close)() };
+        if self.opened {
+            // SAFETY: ends the connection opened in `open`; the library is still loaded.
+            unsafe { (self.api.close)() };
+        }
     }
 }
