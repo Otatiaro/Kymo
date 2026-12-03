@@ -7,6 +7,8 @@ use crate::meaning::Meaning;
 use crate::names;
 use kymo::meaning::Context;
 use kymo::model::Element;
+use std::collections::BTreeSet;
+use std::sync::Arc;
 
 /// The tasks other than idle in the order of their lines: by namespace, then
 /// highest priority first, as the kernel ranks them, those without one last,
@@ -130,6 +132,23 @@ pub(super) struct Name {
     pub(super) heading: Option<(String, bool)>,
 }
 
+/// The lines laid out, top to bottom, and their names in the column.
+pub(super) struct Laid {
+    pub lines: Vec<Line>,
+    pub names: Vec<Name>,
+}
+
+/// What the lines laid out depend on, besides the capture.
+pub(super) struct Keyed {
+    generation: u64,
+    folded: BTreeSet<String>,
+    quiet: bool,
+    chosen: BTreeSet<usize>,
+}
+
+/// The lines last laid out, and what they were laid out for.
+pub(super) type Cache = Option<(Keyed, Arc<Laid>)>;
+
 /// The lines of an image with a kernel adapter, of the `tasks`, `handlers`
 /// and `mutexes` in order, those `shown` keeps: the CPU's load first and
 /// idle last of its section, whatever `shown` says; a section without a
@@ -172,16 +191,20 @@ pub(super) fn wake_rows(lines: &[Line], from: Line, to: Line) -> Option<(usize, 
 }
 
 /// The line what happened in `context` is marked on, a fault or an
-/// application event: the task's or the handler's, else the CPU's; none when
-/// neither is shown.
-pub(super) fn context_row(lines: &[Line], context: Context) -> Option<usize> {
+/// application event, among the `lines` shown of `all` those laid out: the
+/// task's or the handler's, else, when it has none, the CPU's; none when the
+/// line it goes on is not shown, scrolled away.
+pub(super) fn context_row(lines: &[Line], all: &[Line], context: Context) -> Option<usize> {
     let row = |line: Line| lines.iter().position(|&other| other == line);
     let own = match context {
-        Context::Task(task) => row(Line::Task(task)),
-        Context::Handler(handler) => row(Line::Handler(handler)),
+        Context::Task(task) => Some(Line::Task(task)),
+        Context::Handler(handler) => Some(Line::Handler(handler)),
         Context::Exception(_) | Context::Unknown => None,
     };
-    own.or_else(|| row(Line::Cpu))
+    match own {
+        Some(own) if all.contains(&own) => row(own),
+        _ => row(Line::Cpu),
+    }
 }
 
 /// The top of each of `lines` below the top of the first, then the bottom of
@@ -208,8 +231,55 @@ pub(super) fn tops(lines: &[Line], room: f32) -> Vec<f32> {
         .collect()
 }
 
-/// The line `y` pixels below the top of the first, of those whose `tops`
-/// are given.
+/// How many of `lines` stay pinned at the top while the others scroll: the
+/// CPU's load, when it leads.
+pub(super) fn pinned(lines: &[Line]) -> usize {
+    usize::from(lines.first() == Some(&Line::Cpu))
+}
+
+/// The lines shown in `room` pixels, by their place in `lines`, scrolled
+/// `scroll` lines down: all of them when they fit; else those pinned, then
+/// those from the `scroll`th after them, the scroll no further than to show
+/// the last line at the foot. Returns them, the scroll kept and the
+/// furthest one.
+pub(super) fn visible(lines: &[Line], room: f32, scroll: usize) -> (Vec<usize>, usize, usize) {
+    let total: f32 = lines.iter().map(|line| line.height()).sum();
+    if total <= room {
+        return ((0..lines.len()).collect(), 0, 0);
+    }
+    let pinned = pinned(lines);
+    let left = room - lines[..pinned].iter().map(|line| line.height()).sum::<f32>();
+    let rest = &lines[pinned..];
+    // The furthest scroll: as many lines from the end as fit.
+    let mut fit = 0.0;
+    let mut furthest = rest.len();
+    for (n, line) in rest.iter().enumerate().rev() {
+        fit += line.height();
+        if fit > left {
+            break;
+        }
+        furthest = n;
+    }
+    let furthest = furthest.min(rest.len().saturating_sub(1));
+    let scroll = scroll.min(furthest);
+    let shown = (0..pinned).chain(pinned + scroll..lines.len()).collect();
+    (shown, scroll, furthest)
+}
+
+/// The priorities a task took, as its name shows them: `p4`, or the lowest
+/// and the highest number, `p3-5`; none without one.
+pub(super) fn priorities(priorities: impl Iterator<Item = i32>) -> Option<String> {
+    let (low, high) = priorities.fold(None, |range: Option<(i32, i32)>, priority| {
+        Some(range.map_or((priority, priority), |(low, high)| {
+            (low.min(priority), high.max(priority))
+        }))
+    })?;
+    Some(match low == high {
+        true => format!("p{low}"),
+        false => format!("p{low}-{high}"),
+    })
+}
+
 /// The bar of lane `lane` of `lanes`, from the top, in a line's bars from
 /// `high` to `low`: the lanes share them evenly, `GAP` apart.
 pub(super) fn lane((high, low): (f32, f32), lane: usize, lanes: usize) -> (f32, f32) {
@@ -224,6 +294,8 @@ pub(super) fn lane_at((high, low): (f32, f32), y: f32, lanes: usize) -> usize {
     (((y - high) / step).max(0.0) as usize).min(lanes.saturating_sub(1))
 }
 
+/// The line `y` pixels below the top of the first, of those whose `tops`
+/// are given.
 pub(super) fn at(tops: &[f32], y: f32) -> Option<usize> {
     let n = tops.partition_point(|&top| top <= y);
     (y >= 0.0 && n > 0 && n < tops.len()).then(|| n - 1)
@@ -307,7 +379,12 @@ impl Timeline {
     /// kernel adapter, which the event list shows with one; then the
     /// durations, by namespace; then the curves chosen, by namespace.
     pub(super) fn lines(&self) -> Vec<Line> {
-        let shown = |line: Line| self.line_shown(line);
+        let open = self
+            .meaning
+            .as_ref()
+            .map(|meaning| meaning.kernel.open())
+            .unwrap_or_default();
+        let shown = |line: Line| self.line_shown(line) && (self.quiet || self.active(line, &open));
         let mut lines = match &self.meaning {
             None => {
                 let types: Vec<&str> = self
@@ -361,6 +438,53 @@ impl Timeline {
         lines
     }
 
+    /// Whether a subject's `line` has any span in the capture, closed or
+    /// still `open`: a task a run or time ready, a handler an interrupt, a
+    /// mutex a hold or a wait. Other lines always do.
+    pub(super) fn active(&self, line: Line, open: &kymo::meaning::Spans) -> bool {
+        let Some(meaning) = &self.meaning else {
+            return true;
+        };
+        let any = |spans: Option<&crate::spans::Spans>| spans.is_some_and(|spans| !spans.starts().is_empty());
+        match line {
+            Line::Task(Some(task)) => {
+                any(meaning.runs.get(task))
+                    || any(meaning.ready.get(task))
+                    || open.runs.iter().any(|run| run.task == Some(task))
+            }
+            Line::Handler(handler) => {
+                meaning
+                    .interrupts
+                    .get(handler)
+                    .is_some_and(|depths| depths.iter().any(|spans| any(Some(spans))))
+                    || open.interrupts.iter().any(|interrupt| interrupt.handler == handler)
+            }
+            Line::Mutex(mutex) => {
+                any(meaning.holds.get(mutex))
+                    || meaning
+                        .waits
+                        .get(mutex)
+                        .is_some_and(|waits| waits.iter().any(|(_, spans)| any(Some(spans))))
+                    || open.holds.iter().any(|hold| hold.mutex == mutex)
+            }
+            _ => true,
+        }
+    }
+
+    /// How many subjects' lines have no span in the capture.
+    pub(super) fn inactive(&self) -> usize {
+        let Some(meaning) = &self.meaning else {
+            return 0;
+        };
+        let open = meaning.kernel.open();
+        let kernel = &meaning.kernel;
+        let lines = (0..kernel.tasks.list.len())
+            .map(|task| Line::Task(Some(task)))
+            .chain((0..kernel.handlers.list.len()).map(Line::Handler))
+            .chain((0..kernel.mutexes.list.len()).map(Line::Mutex));
+        lines.filter(|&line| !self.active(line, &open)).count()
+    }
+
     /// Whether the namespace filter shows `line`: the CPU's and idle's
     /// always, the others by their subject's or their type's namespace.
     fn line_shown(&self, line: Line) -> bool {
@@ -375,6 +499,34 @@ impl Timeline {
             Line::Section(_) | Line::Cpu | Line::Task(None) | Line::Group(_) => None,
         };
         space.is_none_or(|space| self.filter.shown(space))
+    }
+
+    /// The lines laid out, as `layout` gives them, computed again only when
+    /// what they depend on changed: the namespace filter, the headings
+    /// folded, whether the lines without activity show, the curves chosen.
+    /// The rest is the capture's, taken in once. Compared in place, cloned
+    /// only when laid out again.
+    pub(super) fn laid(&mut self) -> Arc<Laid> {
+        let no_curve = BTreeSet::new();
+        let chosen = self.values.as_ref().map_or(&no_curve, |values| &values.chosen);
+        if let Some((kept, laid)) = &self.laid
+            && kept.generation == self.filter.generation()
+            && kept.folded == self.folded
+            && kept.quiet == self.quiet
+            && kept.chosen == *chosen
+        {
+            return laid.clone();
+        }
+        let key = Keyed {
+            generation: self.filter.generation(),
+            folded: self.folded.clone(),
+            quiet: self.quiet,
+            chosen: chosen.clone(),
+        };
+        let (lines, names) = self.layout();
+        let laid = Arc::new(Laid { lines, names });
+        self.laid = Some((key, laid.clone()));
+        laid
     }
 
     /// The lines the filter shows, the tree's headings among them, those
@@ -424,10 +576,13 @@ impl Timeline {
                     }
                     Kind::Line(m) => {
                         // Names alike take their address (names.rs).
-                        let text = match self.label(run[m]).rsplit_once(" @0x") {
+                        let mut text = match self.label(run[m]).rsplit_once(" @0x") {
                             Some((_, address)) => format!("{} @0x{address}", node.text),
                             None => node.text,
                         };
+                        if let Some(priority) = self.priority(run[m]) {
+                            text = format!("{text}  {priority}");
+                        }
                         (run[m], text, fulls[m].clone(), None)
                     }
                 };
@@ -444,6 +599,17 @@ impl Timeline {
             n = end;
         }
         (laid, shown)
+    }
+
+    /// A task's priorities over the capture, as its name shows them: `p4`,
+    /// or `p3-5` when they changed, inheritance included; none for another
+    /// line or a task no event gave one.
+    pub(super) fn priority(&self, line: Line) -> Option<String> {
+        let Line::Task(Some(task)) = line else {
+            return None;
+        };
+        let task = self.meaning.as_ref()?.kernel.tasks.list.get(task)?;
+        priorities(task.priorities.iter().filter_map(|&(_, priority)| priority))
     }
 
     pub(super) fn label(&self, line: Line) -> String {

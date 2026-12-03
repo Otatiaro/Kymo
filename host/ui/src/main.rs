@@ -23,42 +23,62 @@ use kymo::events;
 use kymo::target::Result;
 use std::path::PathBuf;
 use std::process::ExitCode;
+use timeline::{Goto, Instant, Place};
 
 const USAGE: &str = "\
 usage: kymo-ui [<capture>] [--elf <file or URL>] [--clock <Hz>] [--svd <file>] [--theme <theme>]
                [--value <event.field|variable>]... [--measure]
+               [--at <instant> [--zoom <duration>] | --from <instant> --to <instant>]
+               [--note <text>]
 
 Shows a capture made by kymo record --out, read with the ELF it holds or
 names, or the one --elf gives; an http(s) URL is fetched. Without a
 capture, the window offers to open one: its Open button (Ctrl+O), a
 capture dropped on it, its URL pasted in the URL menu, or the list of those
 opened recently, kept for the next runs; another one replaces the timeline.
-A capture whose ELF is not found says why, and waits for the ELF, chosen,
-dropped or its URL pasted. An error shows above the window, which stays.
+A capture loads on a thread of its own, its progress shown over the
+window; Cancel, Esc or another capture opened stops it at its next step.
+A capture whose ELF is not found says why, and waits for the
+ELF, chosen, dropped or its URL pasted. An error shows above the window,
+which stays.
 
 The timeline: one row per event type of the
 image, the gaps (slots lost) marked across the rows in grey edged in red, a
 red line where narrower than a pixel, and the overrun writes (a write
 interrupted for a full ring lap: events recorded near it may be wrong) in
-light orange. Wheel: zoom at the pointer; drag or horizontal wheel: scroll;
-double click: the whole capture. Hovering an event shows its time, index
-and fields, a subject by the name its row shows.
+light orange. Wheel: zoom at the pointer, about a quarter a notch; + and -
+zoom at the middle; drag or horizontal wheel: scroll; Home or double click:
+the whole capture; Alt+Left and Alt+Right: the views left behind, and back.
+Lines past the window's height scroll under the CPU's, which stays: the
+wheel over the names, Page Up and Page Down, or the bar at the right. The
+column of names is as wide as its edge is dragged; a name too long is cut
+in its middle. A faint line follows the pointer, its time in the ruler.
+Hovering an event shows its time, index and fields, a subject by the name
+its row shows: three cards at most, the others counted; a click keeps them
+all in a window, to copy from. M bookmarks the instant under the pointer:
+named in the toolbar's Bookmarks menu, which goes to them, kept for the
+next runs by capture, told by its content, and drawn in the ruler. ?
+lists the shortcuts.
 
 An image with a kernel adapter (OpSy's or FreeRTOS's) shows, instead of
 the event rows (its events are in the event list), lines that fill the
-height the bottom panel leaves: a row per task, by its last priority,
-highest first, and the idle task, where it holds the core; a row per
+height the bottom panel leaves: a row per task, by namespace, then by its
+last priority, highest first, its name followed by its priority, or the
+range of those it took, and the idle task, where it holds the core; a row per
 interrupt handler, a nested one in the lower half, the
 whole row from a loss to the next task switch, the nesting unknown; a row
 per mutex, held, with its owner named where it fits, or waited for
-(fainter). Handlers and mutexes follow their namespace, then their name.
+(hatched). Handlers and mutexes follow their namespace, then their name.
+A task, a handler or a mutex without a span in the capture, such as a
+handler the adapter traces where SWO traces it too, has no row unless the
+toolbar's Rows menu shows the lines without activity.
 Hovering a span shows its start, end and duration; a task's, its priority
 at the pointer, left out until an event gives it and from a loss to the
 next, and the last events up to the switch that ends it. An application
 event (outside kymo::) is a flag at the head of the row of the context that
 emitted it: the innermost handler open but the kernel's, else the task on
-the core, else the CPU's row. Hovering a flag shows its time, index, fields
-and context.
+the core, else the CPU's row; flags closer than their width are a thin rule
+instead. Hovering a flag shows its time, index, fields and context.
 
 An image whose events include begins (kymo::begin_of, keyed_begin_of)
 shows, last, a line per type of duration, by namespace: each duration a
@@ -88,28 +108,42 @@ handler or task that woke it. A handler without Kymo's hooks is seen as the
 task it interrupts.
 
 Their first row is the CPU's load: in each bin (16 pixels wide by default,
-set in the toolbar), the time handlers run, then tasks other than idle,
-stacked, then the time unknown, around losses, in the losses' colour;
-idle is the empty part above. Zoomed out, the other rows show their load
-too, chosen in the toolbar: Auto, once a row shows more than a span per 4
-pixels; Bars; or Load. A row's bar is
+set in the toolbar's Rows menu), the time handlers run, then tasks other
+than idle, stacked, then the time unknown, around losses, in the losses'
+colour; idle is the empty part above. Zoomed out, the other rows show their
+load too, chosen in the Rows menu: Auto, once a row shows more than a span
+per 4 pixels; Bars; or Load. A row's bar is
 its share of the time known, the mean of the bin or, as chosen in the
-toolbar, the median, min or max of its sub-bins; a bin with no time known
-stays empty. Hovering a bin shows its share, how much of it is known, and
-the longest span in it.
+Rows menu, the median, min or max of its sub-bins; a bin with no time known
+stays empty. A handler's bar is scaled to its highest bin in view, that
+peak written at the row's right. Hovering a bin shows its share, how much
+of it is known, and the longest span in it.
 
-Below, the events of the range selected (shift and drag; Esc clears it) or
-else of the view once it stands still, by time, a line each as kymo decode
-prints it; a gap or an overrun write stands after the event recorded before
-it, marked in its colour. Clicking a line centres the timeline on it at the
-same zoom.
+The toolbar gives the range shown, the selection's or else the view's,
+from, to, and how long between them. Shift and drag selects a range; an
+edge of the selection dragged moves it; Esc clears it.
+
+Below, the events of the range selected or else of the view once it stands
+still, by time, a line each as kymo decode prints it; a gap or an overrun
+write stands after the event recorded before it, marked in its colour.
+Clicking a line centres the timeline on it at the same zoom; Ctrl+C copies
+it, a right click copies it or, up to 100 000 of them, every line listed
+as CSV, and Export saves those as a CSV file: written on a thread of its
+own, its progress in the list's header, where Cancel stops it and leaves
+no file. The search (Ctrl+F) keeps,
+once the typing pauses, the lines whose type or fields hold one of its
+plain words, every word after +, none after -.
 
 With a kernel adapter, a second tab shows the statistics of the kernel's
 instances, as kymo stats computes them, over the same range: a row per
-subject and metric, sorted by the column clicked,
-the p99 and the max marked \"≥\" when instances were excluded. Clicking a
-min or a max, or one of the worst instances a subject lists when clicked,
-centres the timeline on that instance and frames it.
+subject and metric, those without an instance left out unless asked,
+sorted by the column clicked; the mean, the total and, for a metric that
+has one, its share of the time known; the p99, the max and the total
+marked \"≥\" when instances were excluded. Hovering a metric says what it
+measures. Clicking a min or a max, or one of the worst instances a subject
+lists when clicked, centres the timeline on that instance and frames it.
+The status bar's counts of gaps, overrun writes and events against the
+kernel's order, clicked, go to the next one.
 
 The toolbar's Namespaces button opens the tree of the namespaces of the
 image's subjects and event types, a box each, all ticked at first; it is
@@ -120,10 +154,11 @@ unticked; the CPU's and idle's rows stay. Its \"only\" button ticks it alone,
 with its nested ones; All ticks them all. The namespaces unticked are kept
 for the next runs, those of the image.
 
-The toolbar names the capture and the range shown, the selection's or else
-the view's; its × clears the selection, its Whole button shows the whole
-capture. The theme follows the system's unless chosen in its menu; the
-choice is kept for the next runs.
+The toolbar names the capture and the range shown; its × clears the
+selection, its Whole button shows the whole capture. The theme follows the
+system's unless chosen in its menu; the choice is kept for the next runs,
+as are the Rows menu's, the bottom panel's tab and the width of the column
+of names.
 
   --clock <Hz>  the cycle counter's frequency, as for kymo decode
   --svd <file>  names the interrupts the image's DWARF does not, as for
@@ -135,6 +170,14 @@ choice is kept for the next runs.
                 each one named. A name may leave out its first scopes,
                 and never writes an anonymous namespace, when only one
                 curve ends so
+  --at <instant>
+                opens the view on that instant, marked, an event's index
+                (#1234) or a time since the first event (12.5ms, 300us), as
+                kymo mcp writes them; a millisecond wide unless --zoom says
+                how wide (2ms, 50us)
+  --from <instant> --to <instant>
+                selects that range and frames it
+  --note <text> bookmarks the instant, or the range's start, so named
   --measure     prints the time to read the capture and build the timeline,
                 shows the whole capture then the narrowest view, 300 frames
                 each without vsync, prints the frame times and quits
@@ -158,9 +201,26 @@ fn run() -> Result<()> {
     let mut theme = None;
     let mut svd = None;
     let mut values = Vec::new();
+    let (mut at, mut zoom, mut from, mut to, mut note) = (None, None, None, None, None);
     let mut arguments = std::env::args().skip(1);
     while let Some(argument) = arguments.next() {
+        let mut instant = |name: &str| -> Result<Instant> {
+            let text = arguments
+                .next()
+                .ok_or(format!("{name} needs an instant: #1234 or 12.5ms"))?;
+            Ok(Instant::parse(&text)?)
+        };
         match argument.as_str() {
+            "--at" => at = Some(instant("--at")?),
+            "--from" => from = Some(instant("--from")?),
+            "--to" => to = Some(instant("--to")?),
+            "--zoom" => {
+                zoom = Some(match instant("--zoom")? {
+                    Instant::Seconds(seconds) if seconds > 0.0 => seconds,
+                    _ => return Err("--zoom takes a duration with its unit: 2ms".into()),
+                })
+            }
+            "--note" => note = Some(arguments.next().ok_or("--note needs a text")?),
             "--clock" => clock = Some(arguments.next().ok_or("--clock needs a value")?.parse()?),
             "--elf" => elf = Some(arguments.next().ok_or("--elf needs a file or an URL")?),
             "--svd" => svd = Some(PathBuf::from(arguments.next().ok_or("--svd needs a file")?)),
@@ -190,7 +250,19 @@ fn run() -> Result<()> {
     if capture.is_none() && !values.is_empty() {
         return Err("--value needs a capture".into());
     }
-    let mut app = App::new(Options { clock, svd, measure }, events::parse_with_svd);
+    let goto = goto(at, zoom, (from, to), note)?;
+    if capture.is_none() && goto.is_some() {
+        return Err("--at and --from need a capture".into());
+    }
+    // Measured, the capture loads before the window and at once; else on a
+    // thread of its own, the window drawn meanwhile.
+    let options = Options {
+        clock,
+        svd,
+        measure,
+        background: !measure,
+    };
+    let mut app = App::new(options, events::parse_with_svd);
     // Measured, the capture opens before the window, which an error does not open.
     if measure && let Some(capture) = &capture {
         app.open(capture, elf.as_deref(), None)?;
@@ -230,23 +302,52 @@ fn run() -> Result<()> {
             background::set(context, ctx.global_style().visuals.panel_fill);
             if !measure {
                 // An error opening the capture shows in the window.
-                if let Some(capture) = &capture {
-                    let result = app.open(capture, elf.as_deref(), None);
-                    app.attempt(result);
-                }
                 if let Some(storage) = context.storage {
                     app.restore(|key| storage.get_string(key));
                 }
-                // The curves named show with those kept from the last runs.
-                if capture.is_some() {
+                // The timeline restores what the last runs kept once read,
+                // then shows the curves named with those.
+                if let Some(capture) = &capture {
+                    let result = app.open_later(capture, elf.as_deref(), None);
+                    app.attempt(result);
                     let result = app.choose(&values);
                     app.attempt(result);
+                    // Where it opens, once read.
+                    if let Some(goto) = goto {
+                        let result = app.go(goto);
+                        app.attempt(result);
+                    }
                 }
             }
             Ok(Box::new(app))
         }),
     )?;
     Ok(())
+}
+
+/// Where the timeline opens, from `--at` and its `--zoom`, or `--from` and
+/// `--to`, and `--note`: none without any; an error for what goes not
+/// together.
+fn goto(
+    at: Option<Instant>,
+    zoom: Option<f64>,
+    range: (Option<Instant>, Option<Instant>),
+    note: Option<String>,
+) -> Result<Option<Goto>> {
+    let place = match (at, range) {
+        (Some(_), (Some(_), _) | (_, Some(_))) => return Err("--at goes without --from and --to".into()),
+        (Some(at), _) => Place::At { at, zoom },
+        (None, (Some(from), Some(to))) if zoom.is_none() => Place::Range { from, to },
+        (None, (Some(_), Some(_))) => return Err("--zoom goes with --at: a range sets its own".into()),
+        (None, (Some(_), None) | (None, Some(_))) => return Err("--from and --to go together".into()),
+        (None, (None, None)) => {
+            return match (zoom, note) {
+                (None, None) => Ok(None),
+                _ => Err("--zoom and --note go with --at, or --note with --from and --to".into()),
+            };
+        }
+    };
+    Ok(Some(Goto { place, note }))
 }
 
 /// Inter (SIL Open Font License, `fonts/Inter-LICENSE.txt`) first for the
@@ -269,6 +370,43 @@ fn fonts() -> egui::FontDefinitions {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// --at takes a zoom, --from takes --to, --note either; what goes not
+    /// together is an error, nothing is nowhere to go.
+    #[test]
+    fn where_to_open_reads_from_the_options() {
+        let index = Instant::Index;
+        assert_eq!(goto(None, None, (None, None), None).unwrap(), None);
+        assert_eq!(
+            goto(Some(index(3)), Some(0.002), (None, None), Some("x".to_owned())).unwrap(),
+            Some(Goto {
+                place: Place::At {
+                    at: index(3),
+                    zoom: Some(0.002)
+                },
+                note: Some("x".to_owned())
+            })
+        );
+        assert_eq!(
+            goto(None, None, (Some(index(1)), Some(index(2))), None).unwrap(),
+            Some(Goto {
+                place: Place::Range {
+                    from: index(1),
+                    to: index(2)
+                },
+                note: None
+            })
+        );
+        for (at, zoom, range, note) in [
+            (Some(index(1)), None, (Some(index(1)), None), None),
+            (None, None, (Some(index(1)), None), None),
+            (None, Some(0.1), (Some(index(1)), Some(index(2))), None),
+            (None, Some(0.1), (None, None), None),
+            (None, None, (None, None), Some("x".to_owned())),
+        ] {
+            assert!(goto(at, zoom, range, note).is_err());
+        }
+    }
 
     #[test]
     fn inter_is_first_for_proportional_text_only() {

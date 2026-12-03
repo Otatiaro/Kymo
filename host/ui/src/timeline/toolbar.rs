@@ -1,13 +1,16 @@
 //! The toolbar: the capture, the range shown, and the view's controls.
 
-use super::Timeline;
 use super::load::{Mode, Statistic};
+use super::view::widest;
+use super::{Timeline, times};
 use crate::values::Values;
 use eframe::egui;
 
 impl Timeline {
+    /// The toolbar's controls in a row, wrapped onto a second one in a
+    /// narrow window rather than drawn over each other.
     pub(super) fn toolbar(&mut self, ui: &mut egui::Ui, files: &mut dyn FnMut(&mut egui::Ui)) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             files(ui);
             ui.separator();
             ui.strong(&self.capture);
@@ -17,7 +20,10 @@ impl Timeline {
                 .selection
                 .map(|(from, to)| ((from - origin) as f64, (to - origin) as f64));
             let view = (self.start, self.start + self.span);
-            ui.label(range(selection, view, |cycles| self.time(cycles)));
+            let (time, duration) = self.range_texts();
+            let text = range(selection, view, time, duration);
+            ui.label(egui::RichText::new(text).monospace())
+                .on_hover_text("From, to, and Δ: how long between them");
             if selection.is_some() && ui.button("×").on_hover_text("Clear the selection (Esc)").clicked() {
                 self.selection = None;
                 self.picked = None;
@@ -48,35 +54,100 @@ impl Timeline {
                     .response
                     .on_hover_text("The numeric fields of the application's events, and the variables the DWT watched, to show as curves");
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                theme_menu(ui);
-                if self.meaning.is_some() {
-                    ui.separator();
-                    mode_choice(ui, &mut self.mode);
-                    ui.separator();
-                    statistic_choice(ui, &mut self.binning.statistic);
-                    ui.separator();
-                    ui.add(
-                        egui::DragValue::new(&mut self.binning.pixels)
-                            .range(1..=256)
-                            .suffix(" px"),
-                    )
-                    .on_hover_text("The narrowest a bin of the load is drawn");
-                    ui.label("Bin");
-                }
-            });
+            ui.separator();
+            let title = format!("Bookmarks ({})", self.bookmarks.len());
+            ui.menu_button(title, |ui| self.bookmarks_menu(ui))
+                .response
+                .on_hover_text("The instants marked with M, kept for this capture");
+            if self.meaning.is_some() {
+                ui.separator();
+                let title = format!("Rows: {}", self.mode.name());
+                ui.menu_button(title, |ui| self.display(ui))
+                    .response
+                    .on_hover_text("How the kernel's rows are drawn: spans, or their load per bin");
+            }
+            ui.separator();
+            theme_menu(ui);
         });
+    }
+
+    /// A time and a duration of the toolbar's range, from cycles, each
+    /// padded to the widest the view can reach, so that in monospace zooming
+    /// does not shift what follows: the time to the earliest and the latest
+    /// a view shows, the duration to the widest view's or to three digits
+    /// and three decimals of a finer unit.
+    fn range_texts(&self) -> (impl Fn(f64) -> String + '_, impl Fn(f64) -> String + '_) {
+        let (first, last) = (self.first(), self.last());
+        let widest = widest(first, last);
+        let width = [first.min(0.0), last + widest]
+            .map(|bound| self.time(bound).chars().count())
+            .into_iter()
+            .max()
+            .unwrap_or(0);
+        let finer = if self.frequency().is_some() {
+            "999.999 ms".chars().count()
+        } else {
+            0
+        };
+        let long = times::short(widest.ceil() as i64, self.frequency())
+            .chars()
+            .count()
+            .max(finer);
+        (
+            move |cycles: f64| format!("{:>width$}", self.time(cycles)),
+            move |cycles: f64| format!("{:>long$}", times::short(cycles.round() as i64, self.frequency())),
+        )
+    }
+
+    /// The menu of how the kernel's rows are drawn: the mode, then, for the
+    /// load, the statistic of a bin and its width.
+    fn display(&mut self, ui: &mut egui::Ui) {
+        let inactive = self.inactive();
+        ui.add_enabled(
+            inactive > 0 || self.quiet,
+            egui::Checkbox::new(&mut self.quiet, format!("Lines without activity ({inactive})")),
+        )
+        .on_hover_text(
+            "Show the tasks, handlers and mutexes with no span in the capture: a handler the adapter traces \
+             where SWO traces it too, a task never run",
+        );
+        ui.separator();
+        ui.label(egui::RichText::new("Drawn as").weak());
+        mode_choice(ui, &mut self.mode);
+        ui.separator();
+        let loaded = self.mode != Mode::Bars;
+        ui.add_enabled_ui(loaded, |ui| {
+            ui.label(egui::RichText::new("Each bin of the load shows").weak());
+            statistic_choice(ui, &mut self.binning.statistic);
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label("Bin, at least");
+                ui.add(
+                    egui::DragValue::new(&mut self.binning.pixels)
+                        .range(1..=256)
+                        .suffix(" px"),
+                )
+                .on_hover_text("The narrowest a bin of the load is drawn");
+            });
+        })
+        .response
+        .on_disabled_hover_text("Bars draws every span: no load to bin");
     }
 }
 
-/// The range shown, from and to: the selection when there is one, else the
-/// view.
-fn range(selection: Option<(f64, f64)>, view: (f64, f64), time: impl Fn(f64) -> String) -> String {
+/// The range shown, from and to, and how long it lasts: the selection when
+/// there is one, else the view; its name padded so that the times stay put.
+fn range(
+    selection: Option<(f64, f64)>,
+    view: (f64, f64),
+    time: impl Fn(f64) -> String,
+    duration: impl Fn(f64) -> String,
+) -> String {
     let (name, (from, to)) = match selection {
         Some(selection) => ("Selection", selection),
         None => ("View", view),
     };
-    format!("{name} {} to {}", time(from), time(to))
+    format!("{name:<9} {} to {}  Δ {}", time(from), time(to), duration(to - from))
 }
 
 /// A box per curve the image declares, ticked when shown, in a list that
@@ -119,22 +190,29 @@ pub fn theme_menu(ui: &mut egui::Ui) {
     });
 }
 
-/// The modes of the kernel's rows, right to left.
+/// The modes of the kernel's rows, a line each.
 fn mode_choice(ui: &mut egui::Ui, mode: &mut Mode) {
-    for (choice, name) in [(Mode::Load, "Load"), (Mode::Bars, "Bars"), (Mode::Auto, "Auto")] {
-        ui.selectable_value(mode, choice, name);
+    for (choice, meaning) in [
+        (
+            Mode::Auto,
+            "bars zoomed in, the load once a row shows more than a span per 4 pixels",
+        ),
+        (Mode::Bars, "every span, at any zoom"),
+        (Mode::Load, "the share of each bin, at any zoom"),
+    ] {
+        ui.radio_value(mode, choice, choice.name()).on_hover_text(meaning);
     }
 }
 
-/// The statistic each bin of the load shows, right to left.
+/// The statistic each bin of the load shows, a line each.
 fn statistic_choice(ui: &mut egui::Ui, chosen: &mut Statistic) {
-    for (statistic, title, meaning) in [
-        (Statistic::Max, "Max", "the sub-bin of the largest share"),
-        (Statistic::Min, "Min", "the sub-bin of the smallest share"),
-        (Statistic::Median, "Median", "the sub-bin of the median share"),
-        (Statistic::Mean, "Mean", "its share of the whole bin"),
+    for (statistic, meaning) in [
+        (Statistic::Mean, "its share of the whole bin"),
+        (Statistic::Median, "the sub-bin of the median share"),
+        (Statistic::Min, "the sub-bin of the smallest share"),
+        (Statistic::Max, "the sub-bin of the largest share"),
     ] {
-        ui.selectable_value(chosen, statistic, title)
+        ui.radio_value(chosen, statistic, statistic.name())
             .on_hover_text(format!("Each bin of the load shows {meaning}"));
     }
 }
@@ -149,7 +227,29 @@ mod tests {
 
     #[test]
     fn the_range_is_the_selection_when_there_is_one() {
-        assert_eq!(range(Some((3.0, 4.0)), (1.0, 9.0), time), "Selection 3 to 4");
-        assert_eq!(range(None, (1.0, 9.0), time), "View 1 to 9");
+        assert_eq!(range(Some((3.0, 4.0)), (1.0, 9.0), time, time), "Selection 3 to 4  Δ 1");
+        assert_eq!(range(None, (1.0, 9.0), time, time), "View      1 to 9  Δ 8");
+    }
+
+    /// The range's text is as wide at any zoom, in seconds or in cycles.
+    #[test]
+    fn the_range_keeps_its_width_at_any_zoom() {
+        for frequency in [None, Some(1e9)] {
+            let mut timeline = crate::timeline::jump::tests::timeline(&[Some(0), Some(30_000_000_000)]);
+            std::sync::Arc::get_mut(&mut timeline.trace)
+                .expect("the trace shared with no thread")
+                .frequency = frequency;
+            let widths: Vec<usize> = [100.0, 999_999.6, 1_234_567.0, 30e9]
+                .into_iter()
+                .map(|span| {
+                    let (time, duration) = timeline.range_texts();
+                    range(None, (0.0, span), &time, &duration).chars().count()
+                })
+                .collect();
+            assert!(
+                widths.windows(2).all(|pair| pair[0] == pair[1]),
+                "{frequency:?}: {widths:?}"
+            );
+        }
     }
 }

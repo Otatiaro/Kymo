@@ -7,9 +7,16 @@ use eframe::egui::{Color32, CornerRadius, Stroke, Theme, Visuals};
 /// The colours the timeline draws its data with.
 #[derive(Clone, Copy, Debug)]
 pub struct Palette {
+    /// The rows of event types, the durations and the curves.
     pub event: Color32,
+    /// An application event's flag, over a task's or a handler's row: the
+    /// text's colour, clear of every hue the rows use.
+    pub instant: Color32,
     pub idle: Color32,
     pub interrupt: Color32,
+    /// A mutex held: a neutral darker than every task's colour in the light
+    /// theme, lighter in the dark one, so that it never reads as a task's
+    /// run. Waited for: the same colour, hatched.
     pub hold: Color32,
     pub wait: Color32,
     /// The thin bar under a task's runs: its time ready.
@@ -69,7 +76,7 @@ impl Shade {
 }
 
 /// FNV-1a, 64 bits: the same across runs and platforms.
-fn fnv1a(bytes: &[u8]) -> u64 {
+pub fn fnv1a(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
     })
@@ -77,10 +84,11 @@ fn fnv1a(bytes: &[u8]) -> u64 {
 
 const LIGHT: Palette = Palette {
     event: Color32::from_rgb(0x2f, 0x6f, 0xdb),
+    instant: Color32::from_rgb(0x1f, 0x23, 0x28),
     idle: Color32::from_rgb(0x76, 0x7f, 0x8a),
     interrupt: Color32::from_rgb(0xc4, 0x61, 0x0a),
-    hold: Color32::from_rgb(0x1a, 0x7f, 0x4b),
-    wait: Color32::from_rgb(0x4e, 0x94, 0x70),
+    hold: Color32::from_rgb(0x24, 0x27, 0x2c),
+    wait: Color32::from_rgb(0x24, 0x27, 0x2c),
     ready: Color32::from_rgb(0x6e, 0x77, 0x81),
     wake: Color32::from_rgb(0xa2, 0x1c, 0xaf),
     loss: Color32::from_rgb(0xc6, 0x28, 0x28),
@@ -113,10 +121,11 @@ const LIGHT: Palette = Palette {
 
 const DARK: Palette = Palette {
     event: Color32::from_rgb(0x5b, 0x9b, 0xf0),
+    instant: Color32::from_rgb(0xe6, 0xe8, 0xeb),
     idle: Color32::from_rgb(0x74, 0x7c, 0x88),
     interrupt: Color32::from_rgb(0xf0, 0xa2, 0x4a),
-    hold: Color32::from_rgb(0x3f, 0xb9, 0x7f),
-    wait: Color32::from_rgb(0x35, 0x8a, 0x62),
+    hold: Color32::from_rgb(0xc9, 0xce, 0xd6),
+    wait: Color32::from_rgb(0xc9, 0xce, 0xd6),
     ready: Color32::from_rgb(0x8b, 0x95, 0xa1),
     wake: Color32::from_rgb(0xe8, 0x79, 0xf9),
     loss: Color32::from_rgb(0xf0, 0x64, 0x64),

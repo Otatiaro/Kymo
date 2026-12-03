@@ -37,14 +37,58 @@ fn a_line_is_found_from_its_top_to_before_the_next() {
 #[test]
 fn what_happened_in_a_context_is_marked_on_its_task_or_handler_else_on_the_cpu() {
     let lines = [Line::Cpu, Line::Task(Some(0)), Line::Task(None), Line::Handler(1)];
-    assert_eq!(context_row(&lines, Context::Task(Some(0))), Some(1));
-    assert_eq!(context_row(&lines, Context::Task(None)), Some(2));
-    assert_eq!(context_row(&lines, Context::Handler(1)), Some(3));
-    // Its row not shown, or none to show.
-    assert_eq!(context_row(&lines, Context::Task(Some(4))), Some(0));
-    assert_eq!(context_row(&lines, Context::Exception(11)), Some(0));
-    assert_eq!(context_row(&lines, Context::Unknown), Some(0));
-    assert_eq!(context_row(&lines[1..], Context::Unknown), None);
+    assert_eq!(context_row(&lines, &lines, Context::Task(Some(0))), Some(1));
+    assert_eq!(context_row(&lines, &lines, Context::Task(None)), Some(2));
+    assert_eq!(context_row(&lines, &lines, Context::Handler(1)), Some(3));
+    // No row of its own to show.
+    assert_eq!(context_row(&lines, &lines, Context::Task(Some(4))), Some(0));
+    assert_eq!(context_row(&lines, &lines, Context::Exception(11)), Some(0));
+    assert_eq!(context_row(&lines, &lines, Context::Unknown), Some(0));
+    assert_eq!(context_row(&lines[1..], &lines, Context::Unknown), None);
+}
+
+/// A task's name shows its priority, or the range of those it took.
+#[test]
+fn a_task_shows_its_priorities() {
+    assert_eq!(priorities([4, 4].into_iter()).as_deref(), Some("p4"));
+    assert_eq!(priorities([4, 2, 7].into_iter()).as_deref(), Some("p2-7"));
+    assert_eq!(priorities(std::iter::empty()), None);
+}
+
+/// A line scrolled away keeps what happened in its context off the CPU's.
+#[test]
+fn what_happened_on_a_line_scrolled_away_is_not_marked_on_the_cpu() {
+    let all = [Line::Cpu, Line::Task(Some(0)), Line::Task(None), Line::Handler(1)];
+    let shown = [Line::Cpu, Line::Handler(1)];
+    assert_eq!(context_row(&shown, &all, Context::Task(Some(0))), None);
+    assert_eq!(context_row(&shown, &all, Context::Handler(1)), Some(1));
+    assert_eq!(context_row(&shown, &all, Context::Unknown), Some(0));
+}
+
+/// Lines that fit all show; else the CPU's stays at the top and the others
+/// scroll, no further than to show the last at the foot.
+#[test]
+fn lines_past_the_room_scroll_under_the_cpu() {
+    let lines = [
+        Line::Cpu,
+        Line::Task(Some(0)),
+        Line::Task(Some(1)),
+        Line::Task(Some(2)),
+        Line::Task(None),
+    ];
+    let total = CPU + 4.0 * TASK;
+    assert_eq!(visible(&lines, total, 3), (vec![0, 1, 2, 3, 4], 0, 0));
+    // Room for the CPU and two tasks.
+    let room = CPU + 2.0 * TASK;
+    assert_eq!(visible(&lines, room, 0), (vec![0, 1, 2, 3, 4], 0, 2));
+    assert_eq!(visible(&lines, room, 1), (vec![0, 2, 3, 4], 1, 2));
+    assert_eq!(visible(&lines, room, 9), (vec![0, 3, 4], 2, 2));
+    // Without the CPU's line, none is pinned.
+    assert_eq!(visible(&lines[1..], 2.0 * TASK, 9), (vec![2, 3], 2, 2));
+    // Less room than the CPU's line: it stays, and the last line under it.
+    assert_eq!(visible(&lines, CPU / 2.0, 9), (vec![0, 4], 3, 3));
+    // No line at all.
+    assert_eq!(visible(&[], 100.0, 3), (vec![], 0, 0));
 }
 
 /// Lines given more room than they take fill it, sections keeping their

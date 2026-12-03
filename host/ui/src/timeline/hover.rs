@@ -84,17 +84,97 @@ impl Swatch {
     }
 }
 
+/// The most cards a hover shows in full; the others are counted, by title.
+const CARDS: usize = 3;
+
 impl Hover {
-    /// The cards, a separator between them, at most `WIDTH` wide.
+    /// The first `CARDS` cards, a separator between them, at most `WIDTH`
+    /// wide; then how many others there are and what.
     pub(super) fn show(&self, ui: &mut egui::Ui) {
         let palette = Palette::of(ui.visuals());
         ui.set_max_width(WIDTH);
-        for (n, card) in self.cards.iter().enumerate() {
+        for (n, card) in self.cards.iter().enumerate().take(CARDS) {
             if n > 0 {
                 ui.separator();
             }
             card.show(ui, &palette, n);
         }
+        if let Some(more) = more(&self.cards) {
+            ui.separator();
+            ui.label(egui::RichText::new(more).weak());
+        }
+    }
+}
+
+/// The cards past the first `CARDS`, counted by title, most first: none when
+/// there are not more.
+fn more(cards: &[Card]) -> Option<String> {
+    let rest = cards.get(CARDS..).filter(|rest| !rest.is_empty())?;
+    let mut titles: Vec<(&str, usize)> = Vec::new();
+    for card in rest {
+        match titles.iter_mut().find(|(title, _)| *title == card.title) {
+            Some((_, count)) => *count += 1,
+            None => titles.push((&card.title, 1)),
+        }
+    }
+    titles.sort_by_key(|&(_, count)| std::cmp::Reverse(count));
+    let names: Vec<String> = titles
+        .iter()
+        .map(|(title, count)| match count {
+            1 => (*title).to_owned(),
+            _ => format!("{title} ×{count}"),
+        })
+        .collect();
+    Some(format!(
+        "+ {} more: {}. Zoom in to see them apart, or click to keep them all.",
+        rest.len(),
+        names.join(", ")
+    ))
+}
+
+impl Hover {
+    /// Every card, in full, as text: a line for the title, then one for each
+    /// fact, note and event.
+    pub(super) fn text(&self) -> String {
+        let mut out = String::new();
+        for card in &self.cards {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(&card.title);
+            if !card.kind.is_empty() {
+                out.push_str(&format!(" ({})", card.kind));
+            }
+            out.push('\n');
+            for (name, value) in &card.facts {
+                out.push_str(&format!("  {name}: {value}\n"));
+            }
+            for note in &card.notes {
+                out.push_str(&format!("  {note}\n"));
+            }
+            let (heading, events) = &card.events;
+            if !heading.is_empty() {
+                out.push_str(&format!("  {heading}:\n"));
+            }
+            for event in events {
+                out.push_str(&format!("    {event}\n"));
+            }
+        }
+        out
+    }
+
+    /// Every card, a separator between them, in an area that scrolls.
+    pub(super) fn show_all(&self, ui: &mut egui::Ui) {
+        let palette = Palette::of(ui.visuals());
+        egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+            for (n, card) in self.cards.iter().enumerate() {
+                if n > 0 {
+                    ui.separator();
+                }
+                // Grids of their own, apart from the hover's.
+                card.show(ui, &palette, n + CARDS);
+            }
+        });
     }
 }
 
@@ -138,6 +218,32 @@ impl Card {
 }
 
 impl Timeline {
+    /// What a click kept, in a window that can be moved, copied from and
+    /// closed.
+    pub(super) fn show_pinned(&mut self, ctx: &egui::Context) {
+        let Some(pinned) = &self.pinned else {
+            return;
+        };
+        let mut open = true;
+        egui::Window::new("Details")
+            .open(&mut open)
+            .collapsible(true)
+            .resizable(true)
+            .default_width(560.0)
+            .default_pos(ctx.content_rect().right_top() + egui::vec2(-520.0, 90.0))
+            .show(ctx, |ui| {
+                if ui.button("Copy").on_hover_text("Copy these details as text").clicked() {
+                    ui.ctx().copy_text(pinned.text());
+                }
+                ui.separator();
+                pinned.show_all(ui);
+            });
+        if !open {
+            self.pinned = None;
+            self.unpinned = None;
+        }
+    }
+
     /// What the pointer is over: the nearest event of its row, or the span,
     /// and the marks at its column; over a task's span, the wake to draw.
     pub(super) fn hovered(
@@ -145,7 +251,7 @@ impl Timeline {
         view: &View,
         area: Rect,
         pointer: Pos2,
-        lines: &[Line],
+        (lines, all): (&[Line], &[Line]),
         open: &kymo::meaning::Spans,
         drawn: &[(usize, Vec<Drawn>)],
     ) -> Option<(Hover, Option<Arrow>)> {
@@ -209,7 +315,7 @@ impl Timeline {
                     .faults
                     .iter()
                     .filter(|faulted| (wide..=far).contains(&faulted.edge.cycles))
-                    .filter(|faulted| super::rows::context_row(lines, faulted.context) == Some(n))
+                    .filter(|faulted| super::rows::context_row(lines, all, faulted.context) == Some(n))
                     .take(8)
                     .map(|faulted| {
                         let mut card = Card::new("Fault".to_owned(), "", Swatch::Fault);
@@ -226,7 +332,7 @@ impl Timeline {
             );
         }
         if let (Some(meaning), Some(n)) = (&self.meaning, n) {
-            cards.extend(self.instant_cards(meaning, lines, n, view, pointer.x));
+            cards.extend(self.instant_cards(meaning, (lines, all), n, view, pointer.x));
         }
         cards.extend(
             self.marks()
@@ -239,12 +345,19 @@ impl Timeline {
 
     /// The application events flagged on line `n` within a flag's half
     /// width of pixel `x`, a card each, the first 8 of each context.
-    fn instant_cards(&self, meaning: &Meaning, lines: &[Line], n: usize, view: &View, x: f32) -> Vec<Card> {
+    fn instant_cards(
+        &self,
+        meaning: &Meaning,
+        (lines, all): (&[Line], &[Line]),
+        n: usize,
+        view: &View,
+        x: f32,
+    ) -> Vec<Card> {
         let low = view.cycles(x - super::draw::INSTANT);
         let high = view.cycles(x + super::draw::INSTANT);
         let mut cards = Vec::new();
         for (context, levels, elements) in &meaning.instants {
-            if super::rows::context_row(lines, *context) != Some(n) {
+            if super::rows::context_row(lines, all, *context) != Some(n) {
                 continue;
             }
             let cycles = levels.cycles();
@@ -848,6 +961,38 @@ mod tests {
         assert_eq!(bounded(duration(), true, false).as_deref(), Some("at most 5 ms"));
         assert_eq!(bounded(duration(), false, true).as_deref(), Some("at least 5 ms"));
         assert_eq!(bounded(duration(), true, true), None);
+    }
+
+    /// Past the cards shown, the others are counted by title, most first.
+    #[test]
+    fn the_cards_past_those_shown_are_counted_by_title() {
+        let card = |title: &str| Card {
+            title: title.to_owned(),
+            ..Card::default()
+        };
+        let cards: Vec<Card> = ["a", "b", "c", "app::log", "Gap", "app::log"]
+            .into_iter()
+            .map(card)
+            .collect();
+        assert_eq!(
+            more(&cards).as_deref(),
+            Some("+ 3 more: app::log ×2, Gap. Zoom in to see them apart, or click to keep them all.")
+        );
+        assert_eq!(more(&cards[..3]), None);
+    }
+
+    /// Kept and copied, every card reads as text, facts indented under it.
+    #[test]
+    fn the_cards_copy_as_text() {
+        let mut card = Card::new("app::g_logger".to_owned(), "run", Swatch::Event);
+        card.facts.push(("start", "1.000 s".to_owned()));
+        card.notes.push("A note.".to_owned());
+        let gap = mark_card(&Element::Lost { from: 3, to: 7 }).expect("a card");
+        let hover = Hover { cards: vec![card, gap] };
+        assert_eq!(
+            hover.text(),
+            "app::g_logger (run)\n  start: 1.000 s\n  A note.\n\nGap\n  indexes: 3 to 7\n  lost: 4 slots\n"
+        );
     }
 
     #[test]

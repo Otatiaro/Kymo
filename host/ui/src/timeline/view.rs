@@ -1,6 +1,7 @@
 //! The view: the cycles it shows, and their pixels.
 
 use super::rows::Mark;
+use super::times::grouped;
 use super::{NARROWEST, TICK};
 
 /// The view's mapping between cycles and pixels.
@@ -85,8 +86,9 @@ pub(super) fn centred(at: f64, span: f64, first: f64, last: f64) -> (f64, f64) {
 }
 
 /// The ruler's ticks in a view from `start` over `span` cycles, `width`
-/// pixels wide: each one's cycles and label, in seconds when the frequency is
-/// known, else in cycles.
+/// pixels wide: each one's cycles and label, in seconds with the decimals
+/// the step needs when the frequency is known, else in cycles; the digits
+/// grouped by three, so that a fine step reads as the time it is.
 pub(super) fn ticks(start: f64, span: f64, width: f64, frequency: Option<f64>) -> Vec<(f64, String)> {
     let hz = frequency.unwrap_or(1.0);
     let wanted = TICK * span / width / hz;
@@ -96,14 +98,12 @@ pub(super) fn ticks(start: f64, span: f64, width: f64, frequency: Option<f64>) -
         .map(|n| n * magnitude)
         .find(|step| *step >= wanted)
         .unwrap_or(10.0 * magnitude);
-    let (unit, suffix) = match frequency {
-        None => (1.0, " cycles"),
-        Some(_) if step < 1e-6 => (1e-9, " ns"),
-        Some(_) if step < 1e-3 => (1e-6, " µs"),
-        Some(_) if step < 1.0 => (1e-3, " ms"),
-        Some(_) => (1.0, " s"),
+    let suffix = match frequency {
+        None => " cycles",
+        Some(_) => " s",
     };
-    let decimals = (-(step / unit).log10().floor()).max(0.0) as usize;
+    // A step of 1e-6 may read as 0.99999…e-6: the tolerance keeps its decimals at 6.
+    let decimals = (-step.log10() - 1e-6).ceil().max(0.0) as usize;
     let mut ticks = Vec::new();
     let mut tick = (start / hz / step).ceil();
     loop {
@@ -111,8 +111,7 @@ pub(super) fn ticks(start: f64, span: f64, width: f64, frequency: Option<f64>) -
         if at > start + span {
             break;
         }
-        // Adding zero turns the -0 of a tick at the origin into 0.
-        ticks.push((at, format!("{:.decimals$}{suffix}", tick * step / unit + 0.0)));
+        ticks.push((at, format!("{}{suffix}", grouped(tick * step, decimals))));
         tick += 1.0;
     }
     ticks
@@ -173,6 +172,25 @@ mod tests {
             let expected: Vec<f32> = (10..to).map(|x| x as f32).collect();
             assert_eq!(columns, expected, "to {to}");
         }
+    }
+
+    /// A tick reads as the time it is, in seconds, its decimals those of the
+    /// step and grouped by three, however fine the step.
+    #[test]
+    fn a_tick_reads_in_seconds_to_its_step() {
+        let hz = 1e9;
+        // 1 000 pixels over 1.3 ms: a step of 200 µs.
+        let labels = |start: f64, span: f64| -> Vec<String> {
+            ticks(start * hz, span * hz, 1000.0, Some(hz))
+                .into_iter()
+                .map(|(_, label)| label)
+                .collect()
+        };
+        assert!(labels(14.9676, 1.3e-3).contains(&"14.967 8 s".to_owned()));
+        // 1 000 pixels over 1.3 µs: a step of 200 ns.
+        assert!(labels(2.0, 1.3e-6).contains(&"2.000 000 4 s".to_owned()));
+        // A step of exactly a microsecond, six decimals.
+        assert!(labels(0.0, 6.5e-6).contains(&"0.000 001 s".to_owned()));
     }
 
     /// A tick at the origin reads 0, not -0, from a view starting just
