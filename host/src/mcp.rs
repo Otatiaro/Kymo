@@ -243,6 +243,14 @@ impl Captures {
         let (image, name) = capture::elf(path, &bytes, options.elf)?;
         let catalogue: &'static Catalogue = Box::leak(Box::new((self.parse)(&image, &name, options.svd)?));
         let trace = Trace::read(catalogue, &bytes, options.clock)?;
+        Ok(Loaded::new(catalogue, trace, name))
+    }
+}
+
+impl Loaded {
+    /// `trace`, of `catalogue`'s image named `image`, with where its elements
+    /// stand.
+    pub(crate) fn new(catalogue: &'static Catalogue, trace: Trace<'static>, image: String) -> Self {
         let mut places = Vec::with_capacity(trace.elements.len());
         let mut cycles = Vec::with_capacity(trace.elements.len());
         let mut place = 0;
@@ -265,14 +273,14 @@ impl Captures {
         for at in cycles.iter_mut().take_while(|at| **at == i64::MIN) {
             *at = origin.unwrap_or(0);
         }
-        Ok(Loaded {
+        Loaded {
             catalogue,
             trace,
-            image: name,
+            image,
             places,
             cycles,
             origin,
-        })
+        }
     }
 }
 

@@ -361,6 +361,18 @@ impl Subjects {
         self.by_exception.values().any(|&hardware| hardware == subject)
     }
 
+    /// The handler the SWO traces for `exception`, once it is a subject.
+    fn hardware(&self, exception: u16) -> Option<usize> {
+        self.by_exception.get(&exception).copied()
+    }
+
+    /// The exception of `subject`, a handler the SWO traces.
+    fn exception_of(&self, subject: usize) -> Option<u16> {
+        self.by_exception
+            .iter()
+            .find_map(|(&exception, &hardware)| (hardware == subject).then_some(exception))
+    }
+
     /// A handler entered for `exception`, the first one seen.
     fn for_exception(&self, exception: u16) -> Option<usize> {
         self.by_interrupt
@@ -635,13 +647,12 @@ pub(crate) struct Dialect {
 }
 
 /// What the SWO may attribute to its handlers: a wake, unless its cause is
-/// `fixed` by its reason; an application event; a fault. Each by its index
-/// in its list.
+/// `fixed` by its reason, or an application event. Each by its index in its
+/// list.
 #[derive(Clone, Copy)]
 enum Target {
     Wake { n: usize, fixed: bool },
     Instant(usize),
-    Fault(usize),
 }
 
 /// Where the adapter was when a target came: the entry of the innermost
@@ -652,9 +663,18 @@ struct Site {
     target: Target,
 }
 
-/// A handler the SWO has open: entry and exit in cycles, exception, and
-/// whether a bound is dated by a delayed timestamp.
-type Open = (i64, i64, u16, bool);
+/// What the SWO's handlers make of a target: a delay that ran out, or a
+/// handler, by its exception; uncertain where a delayed timestamp dates it.
+enum Found {
+    Elapsed,
+    Handler(u16),
+    Uncertain,
+}
+
+/// The exceptions of the architecture the dialects name.
+pub(crate) const SVCALL: u16 = 11;
+pub(crate) const PENDSV: u16 = 14;
+pub(crate) const SYSTICK: u16 = 15;
 
 /// A block reported and not yet settled: the task, the wait it names, the
 /// mutex it waits for, and its event.
@@ -734,11 +754,11 @@ pub struct Meaning<'a> {
     pub activations: Vec<Activation>,
     /// Every task_ready, in order.
     pub wakes: Vec<Wake>,
-    /// Where the adapter was at each wake, application event and fault, in
-    /// the trace's order, for the SWO to attribute them.
+    /// Where the adapter was at each wake and application event, in the
+    /// trace's order, for the SWO to attribute them; emptied once it has.
     sites: Vec<Site>,
-    /// The wakes, application events and faults within the SWO's coverage
-    /// that a handler dated by a delayed timestamp leaves to the adapter.
+    /// The wakes and application events within the SWO's coverage that a
+    /// handler dated by a delayed timestamp leaves to the adapter.
     pub uncertain: usize,
     /// By task: its activation open, since when, why and by what.
     ready: BTreeMap<usize, (Edge, Option<String>, Option<Cause>)>,
@@ -856,14 +876,24 @@ impl<'a> Meaning<'a> {
 
     /// Where `context` is, by name and value as `kymo decode --meaning`
     /// writes it: `task=<name>`, `task=idle`, `handler=<name>`,
-    /// `exception=<number>`, or `context=unknown`.
+    /// `exception=<number>`, or `context=unknown`; a handler as a cause
+    /// names it (`cause`).
     pub fn place(&self, context: Context) -> (&'static str, String) {
         match context {
             Context::Task(Some(task)) => ("task", self.tasks.list[task].name.clone()),
             Context::Task(None) => ("task", "idle".to_owned()),
-            Context::Handler(handler) => ("handler", self.handlers.list[handler].name.clone()),
+            Context::Handler(handler) => ("handler", self.handler_name(handler)),
             Context::Exception(exception) => ("exception", exception.to_string()),
             Context::Unknown => ("context", "unknown".to_owned()),
+        }
+    }
+
+    /// The name of `handler` in a cause or a context: its interrupt alone
+    /// for a handler the SWO traces, else the subject's.
+    fn handler_name(&self, handler: usize) -> String {
+        match self.handlers.exception_of(handler) {
+            Some(exception) => self.interrupts.name(exception),
+            None => self.handlers.list[handler].name.clone(),
         }
     }
 
@@ -927,11 +957,7 @@ impl<'a> Meaning<'a> {
         }
         let coverage = exceptions::coverage(watched);
         let nested = exceptions::nest(&watched.exceptions, &coverage);
-        let open: Vec<Open> = nested
-            .lines
-            .iter()
-            .map(|line| (line.from.cycles, line.to.cycles, line.exception, line.delayed))
-            .collect();
+        let lines = nested.lines.clone();
         // The events' cycles may step back where an event was preempted
         // between its timestamp and its slot: the latest cycles so far keep
         // the search in order.
@@ -991,11 +1017,14 @@ impl<'a> Meaning<'a> {
         for (&exception, &(handler, _)) in &self.traced {
             of_handler.entry(handler).or_insert(exception);
         }
+        // A handler at an address the adapter enters for several exceptions:
+        // the lowest of them, whichever was entered first.
         let mut of_address: BTreeMap<u64, u16> = BTreeMap::new();
         for (&handler, &exception) in &of_handler {
             if !self.handlers.is_named(handler) {
                 of_address
                     .entry(self.handlers.list[handler].address)
+                    .and_modify(|lowest| *lowest = (*lowest).min(exception))
                     .or_insert(exception);
             }
         }
@@ -1061,11 +1090,15 @@ impl<'a> Meaning<'a> {
             .into_iter()
             .map(|(handler, exception)| (handler, self.hardware(exception)))
             .collect();
-        self.attribute(open, &renamed);
+        self.attribute(&lines);
+        self.rename(&renamed);
     }
 
     /// The handler the SWO traces for `exception`.
     fn hardware(&mut self, exception: u16) -> usize {
+        if let Some(handler) = self.handlers.hardware(exception) {
+            return handler;
+        }
         let interrupt = self.interrupts.name(exception);
         let handler = match self.traced.get(&exception) {
             Some((_, handler)) => Some((handler.clone(), "")),
@@ -1077,73 +1110,39 @@ impl<'a> Meaning<'a> {
         })
     }
 
-    /// Gives the wakes, application events and faults that came in a handler
-    /// the SWO has `open` and the adapter does not to the SWO's handler; a
-    /// wake in the tick's to a delay that ran out; a fault in an exception
-    /// with no handler entered to the SWO's for it. A handler dated by a
-    /// delayed timestamp decides nothing: what it would have taken is
-    /// counted, `uncertain`. Then the adapter's handlers the SWO traces too
-    /// take their SWO subject, `renamed`, and the activations their wakes'
-    /// causes.
-    fn attribute(&mut self, mut open: Vec<Open>, renamed: &BTreeMap<usize, usize>) {
-        enum Found {
-            Elapsed,
-            Handler(u16),
-        }
-        let cycles_of = |meaning: &Self, target: Target| match target {
-            Target::Wake { n, .. } => meaning.wakes[n].edge.cycles,
-            Target::Instant(n) => meaning.instants[n].edge.cycles,
-            Target::Fault(n) => meaning.faults[n].edge.cycles,
-        };
-        open.sort_unstable_by_key(|&(from, ..)| from);
-        let mut sites: Vec<(i64, Site)> = self
-            .sites
-            .iter()
-            .map(|&site| (cycles_of(self, site.target), site))
+    /// Gives the wakes and application events that came in a handler the
+    /// SWO has open in `lines` and the adapter does not to the SWO's handler,
+    /// a wake in the tick's to a delay that ran out (`decide`); a handler
+    /// dated by a delayed timestamp decides nothing: what it would have taken
+    /// is counted, `uncertain`. A fault in an exception no handler was
+    /// entered for is in the SWO's handler for it. Swept by cycles: the
+    /// handlers open at each target, `lines` sorted by their earliest entry.
+    fn attribute(&mut self, lines: &[exceptions::Line]) {
+        let mut lines: Vec<&exceptions::Line> = lines.iter().collect();
+        lines.sort_unstable_by_key(|line| line.earliest);
+        let mut sites: Vec<(i64, Site)> = std::mem::take(&mut self.sites)
+            .into_iter()
+            .map(|site| {
+                let cycles = match site.target {
+                    Target::Wake { n, .. } => self.wakes[n].edge.cycles,
+                    Target::Instant(n) => self.instants[n].edge.cycles,
+                };
+                (cycles, site)
+            })
             .collect();
         sites.sort_by_key(|&(cycles, _)| cycles);
-        // The innermost entered last; at one entry, a stretch's start, the
-        // one that exits first.
-        let key = |&&(from, to, ..): &&Open| (from, std::cmp::Reverse(to));
         let mut found = Vec::new();
-        let mut active: Vec<Open> = Vec::new();
+        let mut active: Vec<&exceptions::Line> = Vec::new();
         let mut next = 0;
         for (cycles, site) in sites {
-            while next < open.len() && open[next].0 <= cycles {
-                active.push(open[next]);
+            while next < lines.len() && lines[next].earliest <= cycles {
+                active.push(lines[next]);
                 next += 1;
             }
-            active.retain(|&(_, to, ..)| to > cycles);
-            let after = |from: i64| site.handler.is_none_or(|entry| from > entry);
-            let decided = match site.target {
-                Target::Wake { fixed: true, .. } => None,
-                Target::Fault(n) => match self.faults[n].context {
-                    Context::Exception(exception) => active
-                        .iter()
-                        .filter(|&&(.., of, _)| of == exception)
-                        .max_by_key(key)
-                        .map(|&(.., delayed)| (Found::Handler(exception), delayed)),
-                    _ => None,
-                },
-                Target::Wake { .. } | Target::Instant(_) => {
-                    let innermost = active.iter().filter(|&&(from, ..)| after(from)).max_by_key(key);
-                    match innermost {
-                        Some(&(.., exception, delayed))
-                            if matches!(site.target, Target::Wake { .. }) && Some(exception) == self.tick =>
-                        {
-                            Some((Found::Elapsed, delayed))
-                        }
-                        _ => active
-                            .iter()
-                            .filter(|&&(from, _, exception, _)| after(from) && !self.kernel.contains(&exception))
-                            .max_by_key(key)
-                            .map(|&(.., exception, delayed)| (Found::Handler(exception), delayed)),
-                    }
-                }
-            };
-            match decided {
-                Some((_, true)) => self.uncertain += 1,
-                Some((found_here, false)) => found.push((site.target, found_here)),
+            active.retain(|line| line.to.cycles > cycles);
+            match self.decide(site, &active) {
+                Some(Found::Uncertain) => self.uncertain += 1,
+                Some(decided) => found.push((site.target, decided)),
                 None => {}
             }
         }
@@ -1151,14 +1150,52 @@ impl<'a> Meaning<'a> {
             let cause = match found {
                 Found::Elapsed => Cause::Elapsed,
                 Found::Handler(exception) => Cause::Handler(self.hardware(exception)),
+                Found::Uncertain => unreachable!("counted, not found"),
             };
             match (target, cause) {
                 (Target::Wake { n, .. }, cause) => self.wakes[n].cause = cause,
                 (Target::Instant(n), Cause::Handler(handler)) => self.instants[n].context = Context::Handler(handler),
-                (Target::Fault(n), Cause::Handler(handler)) => self.faults[n].context = Context::Handler(handler),
                 _ => {}
             }
         }
+        // The exception a fault interrupted is the frame's, certain.
+        for n in 0..self.faults.len() {
+            if let Context::Exception(exception) = self.faults[n].context {
+                self.faults[n].context = Context::Handler(self.hardware(exception));
+            }
+        }
+    }
+
+    /// What the SWO's handlers `active` at a target make of it, given where
+    /// the adapter was, `site`: the innermost entered after the adapter's
+    /// innermost handler, the tick's for a wake, else the innermost but the
+    /// kernel's; uncertain when a delayed timestamp dates it; nothing for a
+    /// wake whose cause its reason fixes.
+    fn decide(&self, site: Site, active: &[&exceptions::Line]) -> Option<Found> {
+        if let Target::Wake { fixed: true, .. } = site.target {
+            return None;
+        }
+        let after = |line: &&&exceptions::Line| site.handler.is_none_or(|entry| line.from.cycles > entry);
+        // The innermost entered last; at one entry, a stretch's start, the
+        // one that exits first.
+        let key = |line: &&&exceptions::Line| (line.from.cycles, std::cmp::Reverse(line.to.cycles));
+        let certain = |line: &exceptions::Line, found: Found| Some(if line.delayed { Found::Uncertain } else { found });
+        let innermost = active.iter().filter(after).max_by_key(key)?;
+        if matches!(site.target, Target::Wake { .. }) && Some(innermost.exception) == self.tick {
+            return certain(innermost, Found::Elapsed);
+        }
+        let handler = active
+            .iter()
+            .filter(after)
+            .filter(|line| !self.kernel.contains(&line.exception))
+            .max_by_key(key)?;
+        certain(handler, Found::Handler(handler.exception))
+    }
+
+    /// Gives the adapter's handlers the SWO traces too their SWO subject,
+    /// `renamed`, in the causes and contexts; then the activations take their
+    /// wakes' causes.
+    fn rename(&mut self, renamed: &BTreeMap<usize, usize>) {
         let rename = |handler: &mut usize| {
             if let Some(&hardware) = renamed.get(handler) {
                 *handler = hardware;
@@ -1200,13 +1237,14 @@ impl<'a> Meaning<'a> {
     }
 
     /// The warnings of the meaning: the handlers both channels trace, and
-    /// the targets a delayed timestamp left to the adapter.
+    /// the wakes and application events a delayed timestamp left to the
+    /// adapter.
     pub fn warnings(&self) -> Vec<String> {
         let mut warnings: Vec<String> = self.double_trace().into_iter().collect();
         if self.uncertain > 0 {
             warnings.push(format!(
-                "{} wakes, application events or faults in a handler SWO dates by a delayed timestamp keep the \
-                 adapter's context",
+                "wakes and application events in a handler SWO dates by a delayed timestamp, left to the \
+                 adapter's context: {}",
                 self.uncertain
             ));
         }
@@ -1759,7 +1797,6 @@ impl<'a> Meaning<'a> {
                 .map_or(Context::Exception(exception), |entered| Context::Handler(entered.0)),
         };
         self.faults.push(Faulted { fault, context, edge });
-        self.site(Target::Fault(self.faults.len() - 1));
     }
 
     fn run(&mut self, task: Option<usize>, edge: Edge) {
@@ -1964,9 +2001,11 @@ impl<'a> Meaning<'a> {
 
     /// `cause` as `kymo decode --meaning` prints it: `handler:<name>`,
     /// `task:<name>` (`task:idle` for the idle task), `elapsed` or `unknown`.
+    /// A handler the SWO traces is named by its interrupt alone, the same
+    /// whether the adapter traces it or not.
     pub fn cause(&self, cause: Cause) -> String {
         match cause {
-            Cause::Handler(handler) => format!("handler:{}", self.handlers.list[handler].name),
+            Cause::Handler(handler) => format!("handler:{}", self.handler_name(handler)),
             Cause::Task(task) => format!("task:{}", task.map_or("idle", |task| &self.tasks.list[task].name)),
             Cause::Elapsed => "elapsed".to_owned(),
             Cause::Unknown => "unknown".to_owned(),

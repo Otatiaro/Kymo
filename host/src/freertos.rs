@@ -22,17 +22,11 @@
 //!   follows them gives their context.
 
 use crate::events::Catalogue;
-use crate::meaning::{Dialect, Field, Hook, Precedence};
+use crate::meaning::{Dialect, Field, Hook, PENDSV, Precedence, SVCALL, SYSTICK};
 use crate::target::Result;
 use std::collections::HashMap;
 
 pub(crate) const PREFIX: &str = "kymo::freertos::";
-/// SysTick's exception number.
-const SYSTICK: u16 = 15;
-/// The kernel's handlers the adapter does not trace: the service call that
-/// starts the scheduler, and PendSV, where it switches.
-const SVCALL: u16 = 11;
-const PENDSV: u16 = 14;
 
 /// The hooks among the catalogue's events, by type id. An adapter event
 /// without a field the host reads is an error: host and adapter disagree.

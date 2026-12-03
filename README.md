@@ -284,15 +284,17 @@ The kernel's handlers (SVCall and PendSV, and SysTick on OpSy) are left out,
 as the adapter leaves them out: what they emit is the context's they
 interrupt. A wake in the kernel's tick, FreeRTOS's or Zephyr's SysTick, is by
 a delay that ran out; a fault in an exception no handler was entered for is
-in the SWO's handler for it. A handler both channels trace is named by its SWO
-subject in the causes too, so that a cause reads the same whether the ring
-traces the handler or not. Outside the coverage, before the first anchor and
+in the SWO's handler for it. In a cause or a context, a handler the SWO traces
+is named by its interrupt alone, `handler:TIM2`, whether the adapter traces it
+too or not: a cause reads the same in both configurations, and a `kymo check`
+rule on it holds for both. Outside the coverage, before the first anchor and
 in the gaps, a handler the adapter does not trace hides in the context it
-interrupts. An exception packet the ITM dates by a delayed timestamp (`delayed`
-in `kymo decode`) may be late by hundreds of cycles: its handler decides no
-cause, and `decode --meaning` and `stats` warn of how many it leaves to the
+interrupts. An exception packet the ITM dates by a delayed timestamp
+(`delayed <cycles>` in `kymo decode`, the timestamp before it) came between
+the two: its handler decides no cause, its entry perhaps before the cycles
+dated, and `decode --meaning` and `stats` warn of how many it leaves to the
 adapter. The MCP server's `context` lists the SWO's handlers open at the
-instant.
+instant, and `subject` finds a handler both channels trace by either name.
 
 An application that calls `exceptions()` may then leave the handlers to SWO:
 `kymo::disable(kymo::family::interrupts)` after it, and the adapter's

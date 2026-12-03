@@ -335,7 +335,7 @@ fn exception(number: u16, function: Function, cycles: i64) -> Exception {
         number,
         function,
         cycles,
-        delayed: false,
+        delayed: None,
     }
 }
 
@@ -372,7 +372,7 @@ fn exceptions_are_dated_between_anchors() {
 
 #[test]
 fn an_exception_dated_by_a_delayed_timestamp_says_so() {
-    // The exit's timestamp is delayed; shared by the return, the entry's is
+    // The exit's timestamp is delayed, shared by the return; the entry's is
     // not.
     let stream = Stream::default()
         .anchor(0x100)
@@ -385,8 +385,9 @@ fn an_exception_dated_by_a_delayed_timestamp_says_so() {
         .anchor(0x200)
         .stamp(700);
     let dated = date(&stream.0, 0, &[LEVEL], &expected(&[(1_000, 0x100), (2_000, 0x200)]));
-    let delayed: Vec<bool> = dated.exceptions.iter().map(|exception| exception.delayed).collect();
-    assert_eq!(delayed, [false, true, true]);
+    // The exit and the return came between the entry's timestamp and theirs.
+    let delayed: Vec<Option<i64>> = dated.exceptions.iter().map(|exception| exception.delayed).collect();
+    assert_eq!(delayed, [None, Some(1_100), Some(1_100)]);
 }
 
 #[test]
@@ -677,9 +678,24 @@ fn ticks_date_the_exception_packets() {
             number: 16,
             function: Function::Entered,
             cycles: 40,
-            delayed: false,
+            delayed: None,
         }]
     );
+    // Dated by a delayed timestamp: it came after the tick's, at 0.
+    let stream = Stream::default()
+        .tick()
+        .stamp(1)
+        .exception(16, 1)
+        .delayed(40)
+        .tick()
+        .stamp(984);
+    let ticked = tick(&stream.0, &[], &[], None, None);
+    let delayed: Vec<Option<i64>> = ticked.segments[0]
+        .exceptions
+        .iter()
+        .map(|packet| packet.delayed)
+        .collect();
+    assert_eq!(delayed, [Some(0)]);
 }
 
 #[test]
@@ -968,7 +984,7 @@ fn ticks_date_a_capture_of_swo_alone() {
             number: 16,
             function: Function::Entered,
             cycles: 2_078,
-            delayed: false,
+            delayed: None,
         }]
     );
     assert_eq!(watched.span, Some((0, 4_096)));

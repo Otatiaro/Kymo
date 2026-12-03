@@ -10,7 +10,7 @@ fn packets(list: &[(u16, Function, i64)]) -> Vec<Exception> {
             number,
             function,
             cycles,
-            delayed: false,
+            delayed: None,
         })
         .collect()
 }
@@ -30,7 +30,29 @@ fn line(exception: u16, depth: Option<usize>, from: At, to: At) -> Line {
         from,
         to,
         delayed: false,
+        earliest: from.cycles,
     }
+}
+
+#[test]
+fn a_span_with_a_delayed_bound_is_delayed_and_may_start_earlier() {
+    // TIM2's entry, dated 20, came after the timestamp at 12; IRQ46's exit
+    // is delayed.
+    let mut exceptions = packets(&[
+        (61, ENTERED, 20),
+        (61, EXITED, 30),
+        (62, ENTERED, 40),
+        (62, EXITED, 50),
+        (0, RETURNED, 50),
+    ]);
+    exceptions[0].delayed = Some(12);
+    exceptions[3].delayed = Some(45);
+    let lines = nest(&exceptions, &[(0, 100)]).lines;
+    let bounds: Vec<(u16, bool, i64)> = lines
+        .iter()
+        .map(|line| (line.exception, line.delayed, line.earliest))
+        .collect();
+    assert_eq!(bounds, [(61, true, 12), (62, true, 40)]);
 }
 
 #[test]

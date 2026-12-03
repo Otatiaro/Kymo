@@ -10,18 +10,13 @@
 //! A wake by `timed_out` or `sleep_elapsed` is by a delay that ran out.
 
 use crate::events::Catalogue;
-use crate::meaning::{Dialect, Field, Hook, Precedence};
+use crate::meaning::{Dialect, Field, Hook, PENDSV, Precedence, SVCALL, SYSTICK};
 use crate::target::Result;
 use std::collections::HashMap;
 
 pub(crate) const PREFIX: &str = "kymo::opsy::";
 /// OpSy's wake reasons for a delay that ran out, given in SysTick.
 const ELAPSED: [&str; 2] = ["timed_out", "sleep_elapsed"];
-
-/// The exceptions of the kernel's handlers.
-const SVCALL: u16 = 11;
-const PENDSV: u16 = 14;
-const SYSTICK: u16 = 15;
 
 /// The hooks among the catalogue's events, by type id. An adapter event
 /// without a field the host reads is an error: host and adapter disagree.

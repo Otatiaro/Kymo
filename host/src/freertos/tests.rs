@@ -699,6 +699,30 @@ fn the_swo_s_innermost_handler_decides_between_the_tick_and_another() {
 }
 
 #[test]
+fn a_tick_dated_by_a_delayed_timestamp_decides_nothing() {
+    use crate::opsy::tests::{ENTERED, EXITED, RETURNED, watched};
+    let steps = started(&[
+        ("task_delay", &[5]),
+        ("task_switched_in", &[B]),
+        ("moved_task_to_ready_state", &[A]),
+    ]);
+    let packets = [
+        (0, RETURNED, 60),
+        (15, ENTERED, 95),
+        (15, EXITED, 105),
+        (0, RETURNED, 105),
+    ];
+    let catalogue = catalogue();
+    let mut trace = trace(&catalogue, &steps);
+    let mut watched = watched((50, 200), &packets);
+    watched.exceptions[2].delayed = Some(95);
+    trace.watched = Some(watched);
+    let meaning = Meaning::of_trace(&catalogue, &trace).unwrap();
+    assert_eq!(meaning.cause(meaning.wakes[2].cause), "task:PONG");
+    assert_eq!(meaning.uncertain, 1);
+}
+
+#[test]
 fn an_image_with_both_adapters_is_refused() {
     let mut catalogue = catalogue();
     let mut opsy = catalogue.events[&1].clone();

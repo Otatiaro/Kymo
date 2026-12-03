@@ -136,7 +136,7 @@ pub(crate) fn catalogue() -> Catalogue {
 
 /// A trace of `steps`: `"lost"`, or a hook and its field values, at index
 /// `first` on, 10 cycles apart.
-fn trace<'a>(catalogue: &'a Catalogue, first: u32, steps: &[(&str, &[u32])]) -> Trace<'a> {
+pub(crate) fn trace<'a>(catalogue: &'a Catalogue, first: u32, steps: &[(&str, &[u32])]) -> Trace<'a> {
     let mut elements = Vec::new();
     let mut index = first;
     for (n, &(step, values)) in steps.iter().enumerate() {
@@ -1541,7 +1541,7 @@ pub(crate) fn watched(span: (i64, i64), packets: &[(u16, crate::itm::Function, i
                 number,
                 function,
                 cycles,
-                delayed: false,
+                delayed: None,
             })
             .collect(),
         ..Default::default()
@@ -1786,8 +1786,9 @@ fn the_swo_gives_a_wake_the_handler_the_adapter_does_not_trace() {
         [
             "wake at=1 task=0x20000200 reason=notified cause=handler:IRQ47",
             "wake at=3 task=0x20000400 reason=notified cause=task:0x20000100",
-            // Both channels trace TIM2: its SWO subject.
-            "wake at=5 task=0x20000500 reason=notified cause=handler:TIM2 (0x08000401)",
+            // Both channels trace TIM2: its SWO subject, named by its
+            // interrupt as if the adapter did not trace it.
+            "wake at=5 task=0x20000500 reason=notified cause=handler:TIM2",
             "wake at=6 task=0x20000600 reason=notified cause=handler:IRQ46",
             "wake at=8 task=0x20000700 reason=notified cause=task:0x20000100",
         ]
@@ -1803,7 +1804,7 @@ fn the_swo_gives_a_wake_the_handler_the_adapter_does_not_trace() {
         [
             "handler:IRQ47",
             "task:0x20000100",
-            "handler:TIM2 (0x08000401)",
+            "handler:TIM2",
             "handler:IRQ46",
             "task:0x20000100",
         ]
@@ -1811,7 +1812,7 @@ fn the_swo_gives_a_wake_the_handler_the_adapter_does_not_trace() {
     let instant = meaning.instants[0];
     assert_eq!(
         (instant.edge.element, meaning.place(instant.context)),
-        (2, ("handler", "TIM2 (0x08000401)".to_owned()))
+        (2, ("handler", "TIM2".to_owned()))
     );
     // The handlers the SWO has open at 60, outermost first; none at 75.
     let open: Vec<&str> = meaning
@@ -1922,10 +1923,7 @@ fn a_handler_of_the_swo_entered_with_the_adapter_s_is_not_within_it() {
         (61, EXITED, 32),
         (0, RETURNED, 32),
     ];
-    assert_eq!(
-        swo_causes(&steps, watched((0, 50), &packets)),
-        ["handler:TIM2 (0x08000401)"]
-    );
+    assert_eq!(swo_causes(&steps, watched((0, 50), &packets)), ["handler:TIM2"]);
 }
 
 #[test]
@@ -1973,19 +1971,93 @@ fn a_gap_of_the_swo_hides_its_handlers() {
 
 #[test]
 fn a_handler_dated_by_a_delayed_timestamp_decides_nothing() {
-    let packets = [(0, RETURNED, 1), (63, ENTERED, 5), (63, EXITED, 15), (0, RETURNED, 15)];
-    let mut watched = watched((0, 50), &packets);
-    watched.exceptions[2].delayed = true;
+    // The wake at 10: in IRQ47, whose exit at 15 is delayed; or before the
+    // entry, dated 15 but delayed after a timestamp at 5, so perhaps in it.
     let catalogue = catalogue();
+    for (entry, exit, delayed) in [(5, 15, 2), (15, 25, 1)] {
+        let packets = [
+            (0, RETURNED, 1),
+            (63, ENTERED, entry),
+            (63, EXITED, exit),
+            (0, RETURNED, exit),
+        ];
+        let mut watched = watched((0, 50), &packets);
+        watched.exceptions[delayed].delayed = Some(5);
+        let (_, meaning) = with_exceptions(&catalogue, &THREE_WAKES[..2], watched);
+        assert_eq!(meaning.cause(meaning.wakes[0].cause), "task:0x20000100", "{entry}");
+        assert_eq!(meaning.uncertain, 1, "{entry}");
+        assert_eq!(
+            meaning.warnings(),
+            [
+                "wakes and application events in a handler SWO dates by a delayed timestamp, left to the adapter's \
+              context: 1"
+            ]
+        );
+    }
+    // IRQ47's entry, dated 20, may have come at 5, before IRQ46 ran from 12
+    // to 14: the wake at 10 may be in IRQ47.
+    let packets = [
+        (0, RETURNED, 1),
+        (62, ENTERED, 12),
+        (62, EXITED, 14),
+        (0, RETURNED, 14),
+        (63, ENTERED, 20),
+        (63, EXITED, 30),
+        (0, RETURNED, 30),
+    ];
+    let mut watched = watched((0, 50), &packets);
+    watched.exceptions[4].delayed = Some(5);
     let (_, meaning) = with_exceptions(&catalogue, &THREE_WAKES[..2], watched);
-    assert_eq!(meaning.cause(meaning.wakes[0].cause), "task:0x20000100");
     assert_eq!(meaning.uncertain, 1);
+}
+
+#[test]
+fn a_handler_both_channels_trace_is_named_by_the_swo_outside_its_coverage_too() {
+    // The adapter traces TIM2 (H) from 10 to 50: a wake, an application
+    // event and a fault in it; the SWO covers 100 to 200 only, where it
+    // traces TIM2 too.
+    let interrupted = fault(0xffff_fff1, 61);
+    let steps: [(&str, &[u32]); 6] = [
+        ("task_started", &[A]),
+        ("isr_enter", &[H, 61]),
+        ("task_ready", &[B, NOTIFIED]),
+        ("tick", &[]),
+        ("fault", &interrupted),
+        ("isr_exit", &[H]),
+    ];
+    let packets = [
+        (0, RETURNED, 105),
+        (61, ENTERED, 120),
+        (61, EXITED, 130),
+        (0, RETURNED, 130),
+    ];
+    let catalogue = catalogue();
+    let (_, meaning) = with_exceptions(&catalogue, &steps, watched((100, 200), &packets));
+    assert_eq!(meaning.cause(meaning.wakes[0].cause), "handler:TIM2");
     assert_eq!(
-        meaning.warnings(),
-        [
-            "1 wakes, application events or faults in a handler SWO dates by a delayed timestamp keep the \
-          adapter's context"
-        ]
+        meaning.place(meaning.instants[0].context),
+        ("handler", "TIM2".to_owned())
+    );
+    assert_eq!(meaning.place(meaning.faults[0].context), ("handler", "TIM2".to_owned()));
+}
+
+#[test]
+fn a_fault_in_an_exception_only_the_swo_traces_is_in_its_handler_wherever_it_comes() {
+    // The frame gives the exception: the SWO's handler for it, even at 10,
+    // before the coverage.
+    let interrupted = fault(0xffff_fff1, 63);
+    let steps: [(&str, &[u32]); 2] = [("task_started", &[A]), ("fault", &interrupted)];
+    let packets = [
+        (0, RETURNED, 25),
+        (63, ENTERED, 30),
+        (63, EXITED, 40),
+        (0, RETURNED, 40),
+    ];
+    let catalogue = catalogue();
+    let (_, meaning) = with_exceptions(&catalogue, &steps, watched((20, 50), &packets));
+    assert_eq!(
+        meaning.place(meaning.faults[0].context),
+        ("handler", "IRQ47".to_owned())
     );
 }
 
