@@ -42,7 +42,8 @@ KYMO_BOARD_INTERRUPTS_ON_SWO, which disables the interrupts family: that the
 ring holds no event of it, the nesting and the timer's period read from the
 exception packets SWO dates, in cycles, and that every wake of the sampler
 within a span of the timer on SWO is caused by the timer's handler, which
-only SWO traces.
+only SWO traces; those within SWO's coverage outside the timer no more than
+the ones `decode --meaning` says a delayed timestamp left to the adapter.
 """
 
 import argparse
@@ -154,17 +155,19 @@ def check_board(output: str) -> list[str]:
     return errors
 
 
-def check_board_swo(decoded: str, meaning: str, timer_name: str) -> list[str]:
+def check_board_swo(decoded: str, meaning: str, uncertain: int, timer_name: str) -> list[str]:
     """Nesting and the timer's period from the exception packets SWO dates, in
-    cycles, within its coverage; and the sampler's wakes, each caused by the
-    timer's handler, SWO's subject named `timer_name`, where SWO covers them."""
+    cycles, within its coverage; and the sampler's wakes: each within a span
+    of the timer caused by the timer's handler, named `timer_name`, and those
+    left within the coverage, outside the timer, no more than the `uncertain`
+    ones a delayed timestamp left to the adapter."""
     errors = []
     covered, _, packets = swo(decoded)
     lines, contradictions = nest(covered, packets)
     if contradictions:
         errors.append(f"{len(contradictions)} exception packets contradict the nesting")
-    timers = sorted((since, to) for number, since, to, _ in lines if number == TIMER_EXCEPTION)
-    nested = sorted((since, to) for number, since, to, _ in lines if number == NESTED_EXCEPTION)
+    timers = sorted((since, to) for number, since, to, *_ in lines if number == TIMER_EXCEPTION)
+    nested = sorted((since, to) for number, since, to, *_ in lines if number == NESTED_EXCEPTION)
     # The nested spans whose entry falls within each timer span, found by entry.
     nested_entries = [since[0] for since, _ in nested]
 
@@ -193,10 +196,10 @@ def check_board_swo(decoded: str, meaning: str, timer_name: str) -> list[str]:
     # wake within a span of the timer SWO dates is caused by it.
     cycles = {int(words[1].split("-")[0]): int(words[2]) for words in (line.split() for line in decoded.splitlines())
               if words[:1] == ["event"]}
-    timer_spans = sorted((since[0], to[0]) for number, since, to, delayed in lines
+    timer_spans = sorted((since[0], to[0]) for number, since, to, delayed, _ in lines
                          if number == TIMER_EXCEPTION and not delayed)
     timer_entries = [low for low, _ in timer_spans]
-    causes = {}
+    causes, outside = {}, {}
     for line in meaning.splitlines():
         wake = WAKE.fullmatch(line)
         if wake and wake["task"] == SAMPLER and wake["reason"] == "notified" and wake["at"] != "lost":
@@ -204,11 +207,16 @@ def check_board_swo(decoded: str, meaning: str, timer_name: str) -> list[str]:
             holding = bisect.bisect_right(timer_entries, at)
             if holding and at < timer_spans[holding - 1][1]:
                 causes[wake["cause"]] = causes.get(wake["cause"], 0) + 1
-    timer = sum(count for cause, count in causes.items()
-                if cause == f"handler:{timer_name}" or cause.startswith(f"handler:{timer_name} ("))
-    print(f"the sampler's wakes within a span of the timer on SWO, by cause: {causes}")
+            elif any(low < at < high for low, high in covered):
+                outside[wake["cause"]] = outside.get(wake["cause"], 0) + 1
+    timer = causes.get(f"handler:{timer_name}", 0)
+    print(f"the sampler's wakes within a span of the timer on SWO, by cause: {causes}; "
+          f"within the coverage, outside the timer: {outside}; {uncertain} left by a delayed timestamp")
     if timer == 0 or timer != sum(causes.values()):
         errors.append(f"the sampler's wakes within the timer's spans are not all {timer_name}'s: {causes}")
+    if sum(outside.values()) > uncertain:
+        errors.append(f"the sampler's wakes within the coverage, outside the timer's spans: {outside}, "
+                      f"more than the {uncertain} a delayed timestamp left to the adapter")
     return errors
 
 
@@ -353,8 +361,9 @@ def main() -> int:
                 print("kymo decode --meaning failed")
                 return 1
             timer_name = interrupt_name(TIMER_EXCEPTION, interrupt_names(args.host, args.image))
+            left = re.search(r"left to the adapter's context: (\d+)", meaning.stderr)
             board = (check(decode.stdout, DEFAULT_FAMILIES - {"interrupts"})
-                     + check_board_swo(decode.stdout, meaning.stdout, timer_name))
+                     + check_board_swo(decode.stdout, meaning.stdout, int(left[1]) if left else 0, timer_name))
         else:
             board = check(decode.stdout) + check_board(decode.stdout)
         errors = (dwt_errors + board

@@ -210,4 +210,7 @@ if(KYMO_OPSY_BOARD)
 			--image $<TARGET_FILE:opsy_board_controller> --host ${KYMO_HOST}
 			--probe-rs ${KYMO_PROBE_RS} --probe-id ${KYMO_OPSY_BOARD})
 	set_tests_properties(opsy_board_controller_h563 PROPERTIES TIMEOUT 120)
+	# One board and one probe: the tests take them one at a time, even under ctest -j.
+	set_tests_properties(opsy_board_h563 opsy_board_swo_h563 opsy_board_fault_h563 opsy_board_controller_h563
+		PROPERTIES RESOURCE_LOCK nucleo_h563)
 endif()
