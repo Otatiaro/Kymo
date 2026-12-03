@@ -25,6 +25,16 @@ pub enum Mode {
 const SPAN: f64 = 4.0;
 
 impl Mode {
+    pub(super) const ALL: [Self; 3] = [Mode::Auto, Mode::Bars, Mode::Load];
+
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Mode::Auto => "Auto",
+            Mode::Bars => "Bars",
+            Mode::Load => "Load",
+        }
+    }
+
     /// Whether the rows show their load in a view `width` pixels wide whose
     /// busiest row shows `busiest` spans: in Auto, when they are more than
     /// one per `SPAN` pixels. Auto decides for all rows at once.
@@ -47,6 +57,8 @@ pub enum Statistic {
 }
 
 impl Statistic {
+    pub(super) const ALL: [Self; 4] = [Statistic::Mean, Statistic::Median, Statistic::Min, Statistic::Max];
+
     pub(super) fn name(self) -> &'static str {
         match self {
             Statistic::Mean => "mean",

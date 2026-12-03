@@ -69,21 +69,38 @@ impl Timeline {
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                 theme_menu(ui);
                 if self.meaning.is_some() {
-                    ui.separator();
-                    mode_choice(ui, &mut self.mode);
-                    ui.separator();
-                    statistic_choice(ui, &mut self.binning.statistic);
-                    ui.separator();
-                    ui.add(
-                        egui::DragValue::new(&mut self.binning.pixels)
-                            .range(1..=256)
-                            .suffix(" px"),
-                    )
-                    .on_hover_text("The narrowest a bin of the load is drawn");
-                    ui.label("Bin");
+                    let title = format!("Rows: {}", self.mode.name());
+                    ui.menu_button(title, |ui| self.display(ui))
+                        .response
+                        .on_hover_text("How the kernel's rows are drawn: spans, or their load per bin");
                 }
             });
         });
+    }
+
+    /// The menu of how the kernel's rows are drawn: the mode, then, for the
+    /// load, the statistic of a bin and its width.
+    fn display(&mut self, ui: &mut egui::Ui) {
+        ui.label(egui::RichText::new("Drawn as").weak());
+        mode_choice(ui, &mut self.mode);
+        ui.separator();
+        let loaded = self.mode != Mode::Bars;
+        ui.add_enabled_ui(loaded, |ui| {
+            ui.label(egui::RichText::new("Each bin of the load shows").weak());
+            statistic_choice(ui, &mut self.binning.statistic);
+            ui.separator();
+            ui.horizontal(|ui| {
+                ui.label("Bin, at least");
+                ui.add(
+                    egui::DragValue::new(&mut self.binning.pixels)
+                        .range(1..=256)
+                        .suffix(" px"),
+                )
+                .on_hover_text("The narrowest a bin of the load is drawn");
+            });
+        })
+        .response
+        .on_disabled_hover_text("Bars draws every span: no load to bin");
     }
 }
 
@@ -142,22 +159,29 @@ pub fn theme_menu(ui: &mut egui::Ui) {
     });
 }
 
-/// The modes of the kernel's rows, right to left.
+/// The modes of the kernel's rows, a line each.
 fn mode_choice(ui: &mut egui::Ui, mode: &mut Mode) {
-    for (choice, name) in [(Mode::Load, "Load"), (Mode::Bars, "Bars"), (Mode::Auto, "Auto")] {
-        ui.selectable_value(mode, choice, name);
+    for (choice, meaning) in [
+        (
+            Mode::Auto,
+            "bars zoomed in, the load once a row shows more than a span per 4 pixels",
+        ),
+        (Mode::Bars, "every span, at any zoom"),
+        (Mode::Load, "the share of each bin, at any zoom"),
+    ] {
+        ui.radio_value(mode, choice, choice.name()).on_hover_text(meaning);
     }
 }
 
-/// The statistic each bin of the load shows, right to left.
+/// The statistic each bin of the load shows, a line each.
 fn statistic_choice(ui: &mut egui::Ui, chosen: &mut Statistic) {
-    for (statistic, title, meaning) in [
-        (Statistic::Max, "Max", "the sub-bin of the largest share"),
-        (Statistic::Min, "Min", "the sub-bin of the smallest share"),
-        (Statistic::Median, "Median", "the sub-bin of the median share"),
-        (Statistic::Mean, "Mean", "its share of the whole bin"),
+    for (statistic, meaning) in [
+        (Statistic::Mean, "its share of the whole bin"),
+        (Statistic::Median, "the sub-bin of the median share"),
+        (Statistic::Min, "the sub-bin of the smallest share"),
+        (Statistic::Max, "the sub-bin of the largest share"),
     ] {
-        ui.selectable_value(chosen, statistic, title)
+        ui.radio_value(chosen, statistic, statistic.name())
             .on_hover_text(format!("Each bin of the load shows {meaning}"));
     }
 }

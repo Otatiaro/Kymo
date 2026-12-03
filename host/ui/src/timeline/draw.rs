@@ -4,7 +4,7 @@ use super::load::{self, Drawn};
 use super::rows;
 use super::rows::Line;
 use super::view::{View, edged, ticks};
-use super::{LABELS, RULER, Timeline};
+use super::{LABELS_RANGE, RULER, Timeline};
 use crate::band::Layer;
 use crate::durations::Durations;
 use crate::palette::{BAND, Palette};
@@ -21,13 +21,31 @@ impl Timeline {
         let began = Instant::now();
         let rect = ui.available_rect_before_wrap();
         let response = ui.allocate_rect(rect, Sense::click_and_drag());
-        let area = Rect::from_min_max(egui::pos2(rect.left() + LABELS, rect.top() + RULER), rect.max);
+        // The edge of the column of names, dragged, widens or narrows it.
+        let edge = Rect::from_center_size(
+            egui::pos2(rect.left() + self.labels, rect.center().y),
+            egui::vec2(EDGE, rect.height()),
+        );
+        let resize = ui.interact(edge, ui.scope_id().with("names edge"), Sense::drag());
+        if resize.hovered() || resize.dragged() {
+            ui.ctx().set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+        }
+        if resize.dragged() {
+            self.labels = (self.labels + resize.drag_delta().x).clamp(*LABELS_RANGE.start(), *LABELS_RANGE.end());
+        }
+        let area = Rect::from_min_max(egui::pos2(rect.left() + self.labels, rect.top() + RULER), rect.max);
         let width = f64::from(area.width().max(1.0));
         let dt = f64::from(ui.input(|input| input.unstable_dt));
         if self.glide(dt, width, response.is_pointer_button_down_on()) {
             ui.ctx().request_repaint();
         }
-        if response.double_clicked() {
+        // Double clicked over the data or the ruler, not the column of names
+        // whose headings fold at a click.
+        if response.double_clicked()
+            && response
+                .interact_pointer_pos()
+                .is_some_and(|pointer| pointer.x >= area.left())
+        {
             self.whole();
         }
         // Dragged with shift held, a range is selected; else the view scrolls.
@@ -55,16 +73,36 @@ impl Timeline {
             self.selection = None;
             self.picked = None;
         }
+        // The wheel over the column of names scrolls the lines, a line per
+        // step; over the data, it zooms.
+        let names_pointed = response.hover_pos().is_some_and(|pointer| pointer.x < area.left());
         if response.hovered() {
             let (scroll, zoom) = ui.input(|input| (input.smooth_scroll_delta, input.zoom_delta()));
-            self.moving |= scroll != egui::Vec2::ZERO || zoom != 1.0;
-            if (scroll.y != 0.0 || zoom != 1.0)
-                && let Some(pointer) = response.hover_pos()
-            {
-                let at = (f64::from(pointer.x - area.left()) / width).clamp(0.0, 1.0);
-                self.zoom(at, (-f64::from(scroll.y) * 0.002).exp() / f64::from(zoom));
+            if names_pointed {
+                // The steps of the wheel as they come, not smoothed over frames.
+                let steps: Vec<f32> = ui.input(|input| {
+                    input
+                        .events
+                        .iter()
+                        .filter_map(|event| match event {
+                            egui::Event::MouseWheel { delta, .. } if delta.y != 0.0 => Some(delta.y),
+                            _ => None,
+                        })
+                        .collect()
+                });
+                for step in steps {
+                    self.scroll_lines(if step < 0.0 { LINES } else { -LINES });
+                }
+            } else {
+                self.moving |= scroll != egui::Vec2::ZERO || zoom != 1.0;
+                if (scroll.y != 0.0 || zoom != 1.0)
+                    && let Some(pointer) = response.hover_pos()
+                {
+                    let at = (f64::from(pointer.x - area.left()) / width).clamp(0.0, 1.0);
+                    self.zoom(at, (-f64::from(scroll.y) * ZOOM).exp() / f64::from(zoom));
+                }
+                self.start -= f64::from(scroll.x) * self.span / width;
             }
-            self.start -= f64::from(scroll.x) * self.span / width;
         }
         self.clamp();
         // Let go during a scroll, the view glides on, from the view as this
@@ -74,9 +112,46 @@ impl Timeline {
             ui.ctx().request_repaint();
         }
         self.moving |= self.glide.is_some();
-        let (lines, names) = self.layout();
+        // The lines that fit, those pinned first, then those scrolled to.
+        let (all, names) = self.layout();
+        let (shown_lines, scroll, furthest) = rows::visible(&all, area.height(), self.scroll);
+        self.scroll = scroll;
+        let lines: Vec<rows::Line> = shown_lines.iter().map(|&n| all[n]).collect();
+        let names: Vec<rows::Name> = names
+            .into_iter()
+            .enumerate()
+            .filter(|(n, _)| shown_lines.binary_search(n).is_ok())
+            .map(|(_, name)| name)
+            .collect();
+        let pinned = rows::pinned(&lines);
         let tops = rows::tops(&lines, area.height());
         let line_at = |y: f32| rows::at(&tops, y - area.top());
+        // The scroll bar, at the right of the lines that scroll, when some
+        // do not fit: clicked or dragged, it scrolls to the line at the
+        // pointer.
+        let scrolled = all.len() - rows::pinned(&all);
+        let track = Rect::from_min_max(
+            egui::pos2(area.right() - SCROLLBAR, area.top() + tops[pinned]),
+            area.max,
+        );
+        let thumb = (furthest > 0).then(|| {
+            let line = track.height() / scrolled as f32;
+            let top = track.top() + line * scroll as f32;
+            Rect::from_min_max(
+                egui::pos2(track.left(), top),
+                egui::pos2(track.right(), top + line * (scrolled - furthest) as f32),
+            )
+        });
+        if let Some(thumb) = thumb {
+            let bar = ui.interact(track, ui.scope_id().with("scroll bar"), Sense::click_and_drag());
+            if let Some(pointer) = bar.interact_pointer_pos()
+                && (bar.dragged() || bar.clicked())
+            {
+                let at = (pointer.y - track.top() - thumb.height() / 2.0) / track.height() * scrolled as f32;
+                self.scroll = (at.round().max(0.0) as usize).min(furthest);
+                ui.ctx().request_repaint();
+            }
+        }
         let open = self
             .meaning
             .as_ref()
@@ -112,6 +187,7 @@ impl Timeline {
         let heading = FontId::proportional(11.0);
         let strong = visuals.strong_text_color();
         let shown = lines.len().min(tops.partition_point(|&top| top < area.height()).max(1));
+        self.page = shown.saturating_sub(pinned + 1).max(1);
         let bottom = (area.top() + tops[lines.len()]).min(area.bottom());
 
         // The backgrounds first: the column of names and the headers on the
@@ -124,7 +200,9 @@ impl Timeline {
         for (n, &line) in lines.iter().enumerate().take(shown) {
             let (top, height) = (area.top() + tops[n], tops[n + 1] - tops[n]);
             let header = matches!(line, Line::Section(_));
-            if header || n % 2 == 1 {
+            // Striped by its place among all the lines, so that the stripes
+            // scroll with them.
+            if header || shown_lines[n] % 2 == 1 {
                 painter.rect_filled(
                     Rect::from_min_max(egui::pos2(area.left(), top), egui::pos2(area.right(), top + height)),
                     0.0,
@@ -186,6 +264,8 @@ impl Timeline {
         // its top and height, its highest and lowest value.
         let mut marks: Vec<egui::Pos2> = Vec::new();
         let mut edges: Vec<(f32, f32, String, String)> = Vec::new();
+        // The waits for a mutex, hatched.
+        let mut hatched: Vec<Rect> = Vec::new();
         for (n, &line) in lines.iter().enumerate() {
             let (top, height) = (area.top() + tops[n], tops[n + 1] - tops[n]);
             if top > area.bottom() {
@@ -225,11 +305,11 @@ impl Timeline {
                 }
                 x += MARK;
             }
-            // Cut with an ellipsis at the column's edge.
-            let mut job = egui::text::LayoutJob::simple_singleline(name.text.clone(), font, color);
-            job.wrap = egui::text::TextWrapping::truncate_at_width(area.left() - 8.0 - x);
-            let galley = labels.layout_job(job);
-            elided.push(galley.elided);
+            // Cut in the middle to fit the column, the end kept: a name's
+            // last scopes tell it apart.
+            let room = area.left() - 8.0 - x;
+            let (galley, cut) = middle_cut(&labels, &name.text, font, color, room);
+            elided.push(cut);
             labels.galley(egui::pos2(x, top + (height - galley.size().y) / 2.0), galley, color);
             let (high, low) = (top + 4.0, top + height - 4.0);
             let middle = top + height / 2.0;
@@ -366,12 +446,14 @@ impl Timeline {
                 Line::Mutex(mutex) => {
                     let Some(meaning) = meaning else { continue };
                     let holders = open.holds.iter().filter(|hold| hold.mutex == mutex);
+                    // The waits, hatched over the row once its holds are drawn.
                     for (task, waits) in meaning.waits.get(mutex).into_iter().flatten() {
                         let open = holders
                             .clone()
                             .filter(|hold| hold.waiting && hold.task == *task)
                             .map(|hold| hold.span);
-                        bars.paint(Some(waits), open, high, low, palette.wait);
+                        let (_, columns) = bars.columns(Some(waits), open);
+                        hatched.extend(columns.into_iter().map(|columns| bars.rect(columns, high, low)));
                     }
                     // Waiters not yet in a row: their waits are all open.
                     for hold in holders.clone().filter(|hold| {
@@ -381,7 +463,8 @@ impl Timeline {
                                 .get(mutex)
                                 .is_some_and(|waits| waits.iter().any(|wait| wait.0 == hold.task))
                     }) {
-                        bars.paint(None, std::iter::once(hold.span), high, low, palette.wait);
+                        let (_, columns) = bars.columns(None, std::iter::once(hold.span));
+                        hatched.extend(columns.into_iter().map(|columns| bars.rect(columns, high, low)));
                     }
                     let open: Vec<_> = holders.filter(|hold| !hold.waiting).collect();
                     let closed = meaning.holds.get(mutex);
@@ -405,6 +488,9 @@ impl Timeline {
             }
         }
         painter.add(egui::Shape::mesh(mesh));
+        for rect in hatched {
+            hatch(&painter, rect, palette.wait);
+        }
         for mark in marks {
             painter.circle_filled(mark, DOT, palette.event);
         }
@@ -444,16 +530,33 @@ impl Timeline {
             }
         }
         // An application event: a flag pointing down at the head of the row
-        // of the context that emitted it, as wide as the columns of the
-        // events it stands for.
+        // of the context that emitted it. Events closer than a flag's width,
+        // zoomed out, are a thin rule across their columns instead, ticked
+        // at its ends: a density, not a band that reads as data.
+        let data = ui.painter_at(Rect::from_min_max(egui::pos2(area.left(), area.top()), rect.max));
         if let Some(meaning) = &self.meaning {
             for (context, levels, _) in &meaning.instants {
-                let Some(n) = rows::context_row(&lines[..shown], *context) else {
+                let Some(n) = rows::context_row(&lines[..shown], &all, *context) else {
                     continue;
                 };
                 let top = area.top() + tops[n] + 1.0;
                 for (from, to) in levels.columns(&view) {
                     if to <= area.left() || from >= area.right() {
+                        continue;
+                    }
+                    if to - from > 2.0 * INSTANT {
+                        data.rect_filled(
+                            Rect::from_min_max(egui::pos2(from, top), egui::pos2(to, top + RULE)),
+                            0.0,
+                            palette.instant,
+                        );
+                        for x in [from, to - 1.0] {
+                            data.rect_filled(
+                                Rect::from_min_max(egui::pos2(x, top), egui::pos2(x + 1.0, top + 2.0 * INSTANT)),
+                                0.0,
+                                palette.instant,
+                            );
+                        }
                         continue;
                     }
                     let points = vec![
@@ -462,9 +565,9 @@ impl Timeline {
                         egui::pos2(to, top + 2.0 * INSTANT),
                         egui::pos2(from, top + 2.0 * INSTANT),
                     ];
-                    painter.add(egui::Shape::convex_polygon(
+                    data.add(egui::Shape::convex_polygon(
                         points,
-                        palette.event,
+                        palette.instant,
                         Stroke::new(1.0, palette.surface),
                     ));
                 }
@@ -473,7 +576,7 @@ impl Timeline {
         // A fault: a red diamond, outlined, on the row it came in.
         if let Some(meaning) = &self.meaning {
             for faulted in &meaning.kernel.faults {
-                let Some(n) = rows::context_row(&lines[..shown], faulted.context) else {
+                let Some(n) = rows::context_row(&lines[..shown], &all, faulted.context) else {
                     continue;
                 };
                 let x = view.column(faulted.edge.cycles) + 0.5;
@@ -484,7 +587,7 @@ impl Timeline {
                 let points = [(0.0, -FAULT), (FAULT, 0.0), (0.0, FAULT), (-FAULT, 0.0)]
                     .map(|(dx, dy)| centre + egui::vec2(dx, dy))
                     .to_vec();
-                painter.add(egui::Shape::convex_polygon(
+                data.add(egui::Shape::convex_polygon(
                     points,
                     palette.loss,
                     Stroke::new(1.0, palette.surface),
@@ -572,6 +675,17 @@ impl Timeline {
             ];
             painter.add(egui::Shape::convex_polygon(points, color, Stroke::NONE));
         }
+        // Under the lines pinned while the others scroll, a rule; at the
+        // right, the scroll bar's thumb over its track.
+        if let Some(thumb) = thumb {
+            let y = track.top() - 0.5;
+            painter.line_segment(
+                [egui::pos2(rect.left(), y), egui::pos2(area.right(), y)],
+                Stroke::new(1.0, visuals.weak_text_color()),
+            );
+            painter.rect_filled(track, 0.0, faint);
+            painter.rect_filled(thumb.shrink2(egui::vec2(1.0, 0.0)), 2.0, visuals.weak_text_color());
+        }
         self.painted = began.elapsed().as_secs_f64() * 1e3;
         // A label cut or shortened, in full; a heading folded or unfolded
         // by a click.
@@ -600,7 +714,7 @@ impl Timeline {
         if !response.dragged()
             && self.glide.is_none()
             && let Some(pointer) = response.hover_pos()
-            && let Some((hovered, arrow)) = self.hovered(&view, area, pointer, &lines, &open, &drawn_rows)
+            && let Some((hovered, arrow)) = self.hovered(&view, area, pointer, (&lines, &all), &open, &drawn_rows)
         {
             // The wake, from the line of what woke the task to the task's
             // line, both shown; at the wake's column.
@@ -625,6 +739,76 @@ impl Timeline {
 
 /// How far each heading indents the names under it, in pixels.
 const GUIDE: f32 = 16.0;
+
+/// The thickness of the rule of application events too close for a flag
+/// each, in pixels.
+const RULE: f32 = 2.0;
+
+/// The width of the grip on the edge of the column of names, in pixels.
+const EDGE: f32 = 6.0;
+
+/// `text` laid out in `room` pixels at most: whole when it fits, else its
+/// start and its end around an ellipsis, a third of the room for the start;
+/// and whether it was cut.
+fn middle_cut(
+    painter: &egui::Painter,
+    text: &str,
+    font: FontId,
+    color: Color32,
+    room: f32,
+) -> (std::sync::Arc<egui::Galley>, bool) {
+    let whole = painter.layout_no_wrap(text.to_owned(), font.clone(), color);
+    if whole.size().x <= room {
+        return (whole, false);
+    }
+    let chars: Vec<char> = text.chars().collect();
+    let width = |text: String| painter.layout_no_wrap(text, font.clone(), color).size().x;
+    let (head, tail) = middle_cut_counts(chars.len(), |head, tail| {
+        let text: String = chars[..head]
+            .iter()
+            .chain(['…'].iter())
+            .chain(&chars[chars.len() - tail..])
+            .collect();
+        width(text) <= room
+    });
+    let text: String = chars[..head]
+        .iter()
+        .chain(['…'].iter())
+        .chain(&chars[chars.len() - tail..])
+        .collect();
+    (painter.layout_no_wrap(text, font, color), true)
+}
+
+/// How many characters of a text `count` long to keep at its start and at
+/// its end, the most that `fits`, a third of them at the start.
+fn middle_cut_counts(count: usize, fits: impl Fn(usize, usize) -> bool) -> (usize, usize) {
+    let split = |kept: usize| {
+        let head = kept / 3;
+        (head, kept - head)
+    };
+    // The most characters kept that fit, by bisection.
+    let (mut low, mut high) = (0, count.saturating_sub(1));
+    while low < high {
+        let middle = (low + high).div_ceil(2);
+        let (head, tail) = split(middle);
+        if fits(head, tail) {
+            low = middle;
+        } else {
+            high = middle - 1;
+        }
+    }
+    split(low)
+}
+
+/// The width of the scroll bar of the lines, in pixels.
+const SCROLLBAR: f32 = 8.0;
+
+/// How many lines a step of the wheel scrolls.
+const LINES: isize = 3;
+
+/// How much a step of the wheel zooms, by pixel it scrolls: about a quarter
+/// for a notch of 40 pixels.
+const ZOOM: f64 = 0.0055;
 
 /// Half the width and height of a fault's diamond, in pixels.
 pub(super) const FAULT: f32 = 6.0;
@@ -699,6 +883,16 @@ impl Bars<'_> {
         low: f32,
         color: Color32,
     ) -> Vec<Band> {
+        let (bands, painted) = self.columns(closed, open);
+        for rect in painted {
+            self.mesh.add_colored_rect(self.rect(rect, high, low), color);
+        }
+        bands
+    }
+
+    /// A row's closed spans' bands, and the columns they and its `open`
+    /// ones, which start after them, cover.
+    fn columns(&self, closed: Option<&Spans>, open: impl Iterator<Item = Span>) -> (Vec<Band>, Vec<(f32, f32)>) {
         let view = self.view;
         let bands = closed.map(|spans| spans.bands(view)).unwrap_or_default();
         let mut painted: Vec<(f32, f32)> = bands.iter().map(|band| (band.from, band.to)).collect();
@@ -713,15 +907,48 @@ impl Bars<'_> {
                 _ => painted.push((from, to)),
             }
         }
-        for (from, to) in painted {
-            self.mesh.add_colored_rect(
-                Rect::from_min_max(
-                    egui::pos2(from.max(self.area.left()), high),
-                    egui::pos2(to.min(self.area.right()), low),
-                ),
-                color,
-            );
-        }
-        bands
+        (bands, painted)
+    }
+
+    /// The columns `from..to`, within the data, from `high` to `low`.
+    fn rect(&self, (from, to): (f32, f32), high: f32, low: f32) -> Rect {
+        Rect::from_min_max(
+            egui::pos2(from.max(self.area.left()), high),
+            egui::pos2(to.min(self.area.right()), low),
+        )
+    }
+}
+
+/// The gap between the stripes of a hatched span, in pixels.
+const HATCH: f32 = 5.0;
+
+/// `rect` hatched in `color`: outlined, and striped across at 45°.
+fn hatch(painter: &egui::Painter, rect: Rect, color: Color32) {
+    let painter = painter.with_clip_rect(rect.intersect(painter.clip_rect()));
+    painter.rect_stroke(rect, 0.0, Stroke::new(1.0, color), egui::StrokeKind::Inside);
+    let height = rect.height();
+    let mut x = (rect.left() / HATCH).floor() * HATCH - height;
+    while x < rect.right() {
+        painter.line_segment(
+            [egui::pos2(x, rect.bottom()), egui::pos2(x + height, rect.top())],
+            Stroke::new(1.0, color),
+        );
+        x += HATCH;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A name too long keeps the most characters that fit, a third at its
+    /// start and the rest at its end; one that fits nothing keeps none.
+    #[test]
+    fn a_name_cut_in_the_middle_keeps_its_end() {
+        // Each character a unit wide, the ellipsis too, in 10 units.
+        let fits = |head: usize, tail: usize| head + 1 + tail <= 10;
+        assert_eq!(middle_cut_counts(30, fits), (3, 6));
+        assert_eq!(middle_cut_counts(30, |_, _| false), (0, 0));
+        assert_eq!(middle_cut_counts(11, fits), (3, 6));
     }
 }

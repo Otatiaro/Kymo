@@ -10,6 +10,7 @@
 //! the bottom panel leaves.
 
 mod draw;
+mod history;
 mod hover;
 mod inertia;
 mod jump;
@@ -42,15 +43,17 @@ use kymo::model::Trace;
 use kymo::stats;
 use kymo::target::Result;
 use list::Tab;
-use load::{Binning, Mode};
+use load::{Binning, Mode, Statistic};
 use measure::Measure;
 use rows::{Mark, Row};
 use std::collections::{BTreeSet, HashMap};
 use view::{clamped, whole, widest};
 use words::Words;
 
-/// The width of the column of row names.
+/// The width of the column of row names at first, and the narrowest and
+/// widest it is dragged to.
 const LABELS: f32 = 260.0;
+const LABELS_RANGE: std::ops::RangeInclusive<f32> = 120.0..=640.0;
 const RULER: f32 = 22.0;
 /// The height of a line, in pixels; of a task's, and of the CPU's load.
 const ROW: f32 = 22.0;
@@ -150,6 +153,14 @@ pub struct Timeline {
     shortcuts: bool,
     /// The view let go during a drag, while it glides.
     glide: Option<inertia::Glide>,
+    /// The views left behind, to go back to.
+    history: history::History,
+    /// The first line shown under those pinned at the top, and how many
+    /// lines the last frame showed: a page.
+    scroll: usize,
+    page: usize,
+    /// The width of the column of row names, as dragged.
+    labels: f32,
 }
 
 /// The namespaces the filter reads (names.rs).
@@ -237,6 +248,10 @@ impl Timeline {
             jumped: None,
             shortcuts: false,
             glide: None,
+            history: history::History::default(),
+            scroll: 0,
+            page: 0,
+            labels: LABELS,
         };
         timeline.add(0);
         timeline.exceptions();
@@ -267,8 +282,9 @@ impl Timeline {
     }
 
     /// Restores the namespaces unticked, those this image has, the headings
-    /// folded and the curves chosen, those this image has, from what saved
-    /// gives by key.
+    /// folded, the curves chosen, those this image has, how the kernel's
+    /// rows are drawn and the bottom panel's tab, from what saved gives by
+    /// key.
     pub fn restore(&mut self, saved: impl Fn(&str) -> Option<String>) {
         if let Some(filter) = saved(FILTER) {
             self.filter.restore(&filter);
@@ -278,6 +294,26 @@ impl Timeline {
         }
         if let (Some(chosen), Some(values)) = (saved(CHOSEN), &mut self.values) {
             values.restore(&chosen);
+        }
+        if let Some(mode) = saved(MODE).and_then(|name| Mode::ALL.into_iter().find(|mode| mode.name() == name)) {
+            self.mode = mode;
+        }
+        let statistic = saved(STATISTIC).and_then(|name| Statistic::ALL.into_iter().find(|s| s.name() == name));
+        if let Some(statistic) = statistic {
+            self.binning.statistic = statistic;
+        }
+        if let Some(pixels) = saved(PIXELS).and_then(|pixels| pixels.parse().ok()) {
+            self.binning.pixels = u32::clamp(pixels, 1, 256);
+        }
+        if let Some(tab) = saved(TAB) {
+            self.tab = if tab == "statistics" {
+                Tab::Statistics
+            } else {
+                Tab::Events
+            };
+        }
+        if let Some(width) = saved(NAMES).and_then(|width| width.parse::<f32>().ok()) {
+            self.labels = width.clamp(*LABELS_RANGE.start(), *LABELS_RANGE.end());
         }
     }
 
@@ -337,6 +373,12 @@ impl Timeline {
         self.start = clamped(self.start, self.span, self.first(), self.last());
     }
 
+    /// Scrolls the lines under those pinned by `by` lines, down when
+    /// positive; the next frame keeps the last line in sight.
+    fn scroll_lines(&mut self, by: isize) {
+        self.scroll = self.scroll.saturating_add_signed(by);
+    }
+
     fn frequency(&self) -> Option<f64> {
         self.trace.frequency
     }
@@ -380,6 +422,14 @@ const FILTER: &str = "namespaces unticked";
 const FOLDED: &str = "namespaces folded";
 /// The key the curves chosen are saved under.
 const CHOSEN: &str = "values chosen";
+/// The keys how the kernel's rows are drawn is saved under: the mode, the
+/// statistic of a bin and its width; and the bottom panel's tab.
+const MODE: &str = "rows drawn";
+const STATISTIC: &str = "bin statistic";
+const PIXELS: &str = "bin pixels";
+const TAB: &str = "bottom tab";
+/// The key the width of the column of row names is saved under.
+const NAMES: &str = "names width";
 
 impl Timeline {
     /// The capture's file name.
@@ -387,14 +437,24 @@ impl Timeline {
         &self.capture
     }
 
-    /// Saves the namespaces unticked, the headings folded and, with an image
-    /// that declares curves, the curves chosen.
+    /// Saves the namespaces unticked, the headings folded, with an image
+    /// that declares curves the curves chosen, how the kernel's rows are
+    /// drawn and the bottom panel's tab.
     pub fn save(&self, storage: &mut dyn eframe::Storage) {
         storage.set_string(FILTER, self.filter.saved());
         storage.set_string(FOLDED, self.folded.iter().cloned().collect::<Vec<_>>().join("\n"));
         if let Some(values) = &self.values {
             storage.set_string(CHOSEN, values.saved());
         }
+        storage.set_string(MODE, self.mode.name().to_owned());
+        storage.set_string(STATISTIC, self.binning.statistic.name().to_owned());
+        storage.set_string(PIXELS, self.binning.pixels.to_string());
+        let tab = match self.tab {
+            Tab::Events => "events",
+            Tab::Statistics => "statistics",
+        };
+        storage.set_string(TAB, tab.to_owned());
+        storage.set_string(NAMES, self.labels.to_string());
     }
 
     /// The timeline in `ui`, the window's controls `files` draws first in
@@ -423,6 +483,8 @@ impl Timeline {
             .show(ui, |ui| self.bottom(ui));
         egui::CentralPanel::default().show(ui, |ui| self.timeline(ui));
         self.show_shortcuts(ui.ctx());
+        self.history
+            .settle((self.start, self.span), self.moving || self.glide.is_some());
         // The panel came before the view moved: it shows the new range next frame.
         if self.behind() {
             ui.ctx().request_repaint();

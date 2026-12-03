@@ -17,16 +17,34 @@ use kymo::meaning::Spans as Open;
 use kymo::model::Element;
 
 /// The shortcuts, as `?` lists them: keys and what they do.
-pub(super) const SHORTCUTS: [(&str, &str); 8] = [
+pub(super) const SHORTCUTS: [(&str, &str); 14] = [
+    ("Wheel", "zoom at the pointer"),
+    ("Drag, horizontal wheel", "scroll in time"),
+    ("Wheel over the names, Page Up / Down", "scroll the lines"),
+    ("+ / -", "zoom in / out at the middle"),
+    ("Home, double click", "show the whole capture"),
+    ("Alt + ← / →", "previous / next view"),
     ("→ / ←", "next / previous activity of the line under the pointer"),
     ("Shift + → / ←", "next / previous loss"),
-    ("F", "frame the range selected"),
     ("Shift + drag", "select a range"),
+    ("F", "frame the range selected"),
     ("Esc", "clear the selection"),
-    ("Double click", "show the whole capture"),
-    ("Wheel / Ctrl + wheel", "scroll / zoom"),
+    ("Ctrl + F", "search the events listed"),
+    ("Ctrl + C", "copy the event chosen in the list"),
     ("?", "show or hide this list"),
 ];
+
+/// How much `+` or `-` zooms.
+const STEP: f64 = 1.5;
+
+/// Whether `text` was typed this frame: a key that types a character, as the
+/// keyboard's layout makes it.
+fn typed(input: &egui::InputState, text: &str) -> bool {
+    input
+        .events
+        .iter()
+        .any(|event| matches!(event, egui::Event::Text(typed) if typed == text))
+}
 
 /// The first of `starts`, sorted, strictly after `from`, or strictly before
 /// it backward.
@@ -65,10 +83,7 @@ impl Timeline {
                 plain && input.key_pressed(egui::Key::ArrowLeft),
                 input.modifiers.shift,
                 plain && !input.modifiers.shift && input.key_pressed(egui::Key::F),
-                input
-                    .events
-                    .iter()
-                    .any(|event| matches!(event, egui::Event::Text(text) if text == "?")),
+                typed(input, "?"),
             )
         });
         if help {
@@ -76,6 +91,41 @@ impl Timeline {
         }
         if frame && let Some((from, to)) = self.selection {
             self.frame(from, to);
+        }
+        let (zoom_in, zoom_out, home, back, forward, page) = ui.input(|input| {
+            let alt = input.modifiers.alt && !input.modifiers.ctrl && !input.modifiers.command;
+            let page = match (
+                input.key_pressed(egui::Key::PageDown),
+                input.key_pressed(egui::Key::PageUp),
+            ) {
+                (true, false) => 1,
+                (false, true) => -1,
+                _ => 0,
+            };
+            (
+                typed(input, "+") || typed(input, "="),
+                typed(input, "-"),
+                input.key_pressed(egui::Key::Home),
+                alt && input.key_pressed(egui::Key::ArrowLeft),
+                alt && input.key_pressed(egui::Key::ArrowRight),
+                page,
+            )
+        });
+        if zoom_in != zoom_out {
+            self.zoom(0.5, if zoom_in { 1.0 / STEP } else { STEP });
+            self.clamp();
+        }
+        if home {
+            self.whole();
+        }
+        if back {
+            self.back();
+        }
+        if forward {
+            self.forward();
+        }
+        if page != 0 {
+            self.scroll_lines(page * self.page.max(1) as isize);
         }
         if right == left {
             return;
@@ -112,11 +162,38 @@ impl Timeline {
     }
 
     /// The starts of the losses, sorted: a loss starts at the event before it.
-    fn losses(&self) -> Vec<i64> {
+    pub(super) fn losses(&self) -> Vec<i64> {
+        self.mark_starts(false)
+    }
+
+    /// The starts of the overrun writes, sorted, as those of the losses.
+    pub(super) fn suspect_starts(&self) -> Vec<i64> {
+        self.mark_starts(true)
+    }
+
+    fn mark_starts(&self, suspect: bool) -> Vec<i64> {
         let mut starts: Vec<i64> = self
             .marks()
-            .filter(|mark| matches!(self.trace.elements[mark.element], Element::Lost { .. }))
+            .filter(|mark| matches!(self.trace.elements[mark.element], Element::Suspect { .. }) == suspect)
             .map(|mark| mark.from)
+            .collect();
+        starts.sort_unstable();
+        starts
+    }
+
+    /// The cycles of the events against the kernel's order, sorted.
+    pub(super) fn contradictions(&self) -> Vec<i64> {
+        let Some(meaning) = &self.meaning else {
+            return Vec::new();
+        };
+        let mut starts: Vec<i64> = meaning
+            .kernel
+            .contradictions
+            .iter()
+            .filter_map(|&element| match self.trace.elements.get(element) {
+                Some(Element::Event { cycles, .. }) => Some(*cycles),
+                _ => None,
+            })
             .collect();
         starts.sort_unstable();
         starts

@@ -19,12 +19,20 @@ impl Timeline {
 
     /// The status bar's segments: the counts in weak text, what may be wrong
     /// in the colour of its mark, then the frame's cost.
-    pub(super) fn status(&self, ui: &mut egui::Ui) {
+    pub(super) fn status(&mut self, ui: &mut egui::Ui) {
         let palette = Palette::of(ui.visuals());
-        // `text` in `color` when `warn`, weak otherwise.
-        let segment = |ui: &mut egui::Ui, text: String, warn: bool, color| {
+        // `text` in `color` when `warn`, weak otherwise; when `warn`, a
+        // button that goes to the next one, `hint` saying so.
+        let segment = |ui: &mut egui::Ui, text: String, warn: bool, color, hint: &str| {
             let text = egui::RichText::new(text);
-            ui.label(if warn { text.color(color) } else { text.weak() });
+            if warn {
+                ui.add(egui::Button::new(text.color(color)).frame(false))
+                    .on_hover_text(hint)
+                    .clicked()
+            } else {
+                ui.label(text.weak());
+                false
+            }
         };
         ui.label(counted(self.events as u64, "event", "events"));
         ui.separator();
@@ -33,26 +41,28 @@ impl Timeline {
             counted(self.losses as u64, "gap", "gaps"),
             counted(self.lost, "slot", "slots")
         );
-        segment(ui, gaps, self.losses > 0, palette.loss);
+        let next = "Go to the next one after the middle of the view";
+        if segment(ui, gaps, self.losses > 0, palette.loss, next) {
+            let starts = self.losses();
+            self.jump(&starts, true);
+        }
         if self.suspects > 0 {
             ui.separator();
             let writes = counted(self.suspects, "write", "writes");
-            segment(
-                ui,
-                format!("{writes} overrun: nearby events may be wrong"),
-                true,
-                palette.suspect,
-            );
+            let text = format!("{writes} overrun: nearby events may be wrong");
+            if segment(ui, text, true, palette.suspect, next) {
+                let starts = self.suspect_starts();
+                self.jump(&starts, true);
+            }
         }
         if let Some(meaning) = &self.meaning {
             ui.separator();
             let against = meaning.kernel.contradictions.len();
-            segment(
-                ui,
-                format!("{against} against the kernel's order"),
-                against > 0,
-                palette.suspect,
-            );
+            let text = format!("{against} against the kernel's order");
+            if segment(ui, text, against > 0, palette.suspect, next) {
+                let starts = self.contradictions();
+                self.jump(&starts, true);
+            }
         }
         ui.separator();
         let frequency = match (self.frequency(), self.trace.measured) {
@@ -60,11 +70,21 @@ impl Timeline {
             (Some(hz), _) => format!("{} Hz", hz.round()),
             (None, _) => "no frequency: in cycles".to_owned(),
         };
-        segment(ui, frequency, false, palette.loss);
-        ui.separator();
-        segment(ui, format!("laid out in {:.2} ms", self.painted), false, palette.loss);
-        ui.separator();
-        segment(ui, "? shortcuts".to_owned(), false, palette.loss);
+        segment(ui, frequency, false, palette.loss, "");
+        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+            if ui
+                .add(egui::Button::new("? Shortcuts").frame(false))
+                .on_hover_text("The keys and gestures of the timeline (?)")
+                .clicked()
+            {
+                self.shortcuts = !self.shortcuts;
+            }
+            // The frame's cost, measured only.
+            if self.measure.is_some() {
+                ui.separator();
+                ui.weak(format!("laid out in {:.2} ms", self.painted));
+            }
+        });
     }
 
     /// `cycles` from the origin, as seconds when the frequency is known.

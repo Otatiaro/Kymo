@@ -84,18 +84,52 @@ impl Swatch {
     }
 }
 
+/// The most cards a hover shows in full; the others are counted, by title.
+const CARDS: usize = 3;
+
 impl Hover {
-    /// The cards, a separator between them, at most `WIDTH` wide.
+    /// The first `CARDS` cards, a separator between them, at most `WIDTH`
+    /// wide; then how many others there are and what.
     pub(super) fn show(&self, ui: &mut egui::Ui) {
         let palette = Palette::of(ui.visuals());
         ui.set_max_width(WIDTH);
-        for (n, card) in self.cards.iter().enumerate() {
+        for (n, card) in self.cards.iter().enumerate().take(CARDS) {
             if n > 0 {
                 ui.separator();
             }
             card.show(ui, &palette, n);
         }
+        if let Some(more) = more(&self.cards) {
+            ui.separator();
+            ui.label(egui::RichText::new(more).weak());
+        }
     }
+}
+
+/// The cards past the first `CARDS`, counted by title, most first: none when
+/// there are not more.
+fn more(cards: &[Card]) -> Option<String> {
+    let rest = cards.get(CARDS..).filter(|rest| !rest.is_empty())?;
+    let mut titles: Vec<(&str, usize)> = Vec::new();
+    for card in rest {
+        match titles.iter_mut().find(|(title, _)| *title == card.title) {
+            Some((_, count)) => *count += 1,
+            None => titles.push((&card.title, 1)),
+        }
+    }
+    titles.sort_by_key(|&(_, count)| std::cmp::Reverse(count));
+    let names: Vec<String> = titles
+        .iter()
+        .map(|(title, count)| match count {
+            1 => (*title).to_owned(),
+            _ => format!("{title} ×{count}"),
+        })
+        .collect();
+    Some(format!(
+        "+ {} more: {}. Zoom in to see them apart.",
+        rest.len(),
+        names.join(", ")
+    ))
 }
 
 impl Card {
@@ -145,7 +179,7 @@ impl Timeline {
         view: &View,
         area: Rect,
         pointer: Pos2,
-        lines: &[Line],
+        (lines, all): (&[Line], &[Line]),
         open: &kymo::meaning::Spans,
         drawn: &[(usize, Vec<Drawn>)],
     ) -> Option<(Hover, Option<Arrow>)> {
@@ -209,7 +243,7 @@ impl Timeline {
                     .faults
                     .iter()
                     .filter(|faulted| (wide..=far).contains(&faulted.edge.cycles))
-                    .filter(|faulted| super::rows::context_row(lines, faulted.context) == Some(n))
+                    .filter(|faulted| super::rows::context_row(lines, all, faulted.context) == Some(n))
                     .take(8)
                     .map(|faulted| {
                         let mut card = Card::new("Fault".to_owned(), "", Swatch::Fault);
@@ -226,7 +260,7 @@ impl Timeline {
             );
         }
         if let (Some(meaning), Some(n)) = (&self.meaning, n) {
-            cards.extend(self.instant_cards(meaning, lines, n, view, pointer.x));
+            cards.extend(self.instant_cards(meaning, (lines, all), n, view, pointer.x));
         }
         cards.extend(
             self.marks()
@@ -239,12 +273,19 @@ impl Timeline {
 
     /// The application events flagged on line `n` within a flag's half
     /// width of pixel `x`, a card each, the first 8 of each context.
-    fn instant_cards(&self, meaning: &Meaning, lines: &[Line], n: usize, view: &View, x: f32) -> Vec<Card> {
+    fn instant_cards(
+        &self,
+        meaning: &Meaning,
+        (lines, all): (&[Line], &[Line]),
+        n: usize,
+        view: &View,
+        x: f32,
+    ) -> Vec<Card> {
         let low = view.cycles(x - super::draw::INSTANT);
         let high = view.cycles(x + super::draw::INSTANT);
         let mut cards = Vec::new();
         for (context, levels, elements) in &meaning.instants {
-            if super::rows::context_row(lines, *context) != Some(n) {
+            if super::rows::context_row(lines, all, *context) != Some(n) {
                 continue;
             }
             let cycles = levels.cycles();
@@ -848,6 +889,24 @@ mod tests {
         assert_eq!(bounded(duration(), true, false).as_deref(), Some("at most 5 ms"));
         assert_eq!(bounded(duration(), false, true).as_deref(), Some("at least 5 ms"));
         assert_eq!(bounded(duration(), true, true), None);
+    }
+
+    /// Past the cards shown, the others are counted by title, most first.
+    #[test]
+    fn the_cards_past_those_shown_are_counted_by_title() {
+        let card = |title: &str| Card {
+            title: title.to_owned(),
+            ..Card::default()
+        };
+        let cards: Vec<Card> = ["a", "b", "c", "app::log", "Gap", "app::log"]
+            .into_iter()
+            .map(card)
+            .collect();
+        assert_eq!(
+            more(&cards).as_deref(),
+            Some("+ 3 more: app::log ×2, Gap. Zoom in to see them apart.")
+        );
+        assert_eq!(more(&cards[..3]), None);
     }
 
     #[test]

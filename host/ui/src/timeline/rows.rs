@@ -172,16 +172,20 @@ pub(super) fn wake_rows(lines: &[Line], from: Line, to: Line) -> Option<(usize, 
 }
 
 /// The line what happened in `context` is marked on, a fault or an
-/// application event: the task's or the handler's, else the CPU's; none when
-/// neither is shown.
-pub(super) fn context_row(lines: &[Line], context: Context) -> Option<usize> {
+/// application event, among the `lines` shown of `all` those laid out: the
+/// task's or the handler's, else, when it has none, the CPU's; none when the
+/// line it goes on is not shown, scrolled away.
+pub(super) fn context_row(lines: &[Line], all: &[Line], context: Context) -> Option<usize> {
     let row = |line: Line| lines.iter().position(|&other| other == line);
     let own = match context {
-        Context::Task(task) => row(Line::Task(task)),
-        Context::Handler(handler) => row(Line::Handler(handler)),
+        Context::Task(task) => Some(Line::Task(task)),
+        Context::Handler(handler) => Some(Line::Handler(handler)),
         Context::Exception(_) | Context::Unknown => None,
     };
-    own.or_else(|| row(Line::Cpu))
+    match own {
+        Some(own) if all.contains(&own) => row(own),
+        _ => row(Line::Cpu),
+    }
 }
 
 /// The top of each of `lines` below the top of the first, then the bottom of
@@ -208,8 +212,41 @@ pub(super) fn tops(lines: &[Line], room: f32) -> Vec<f32> {
         .collect()
 }
 
-/// The line `y` pixels below the top of the first, of those whose `tops`
-/// are given.
+/// How many of `lines` stay pinned at the top while the others scroll: the
+/// CPU's load, when it leads.
+pub(super) fn pinned(lines: &[Line]) -> usize {
+    usize::from(lines.first() == Some(&Line::Cpu))
+}
+
+/// The lines shown in `room` pixels, by their place in `lines`, scrolled
+/// `scroll` lines down: all of them when they fit; else those pinned, then
+/// those from the `scroll`th after them, the scroll no further than to show
+/// the last line at the foot. Returns them, the scroll kept and the
+/// furthest one.
+pub(super) fn visible(lines: &[Line], room: f32, scroll: usize) -> (Vec<usize>, usize, usize) {
+    let total: f32 = lines.iter().map(|line| line.height()).sum();
+    if total <= room {
+        return ((0..lines.len()).collect(), 0, 0);
+    }
+    let pinned = pinned(lines);
+    let left = room - lines[..pinned].iter().map(|line| line.height()).sum::<f32>();
+    let rest = &lines[pinned..];
+    // The furthest scroll: as many lines from the end as fit.
+    let mut fit = 0.0;
+    let mut furthest = rest.len();
+    for (n, line) in rest.iter().enumerate().rev() {
+        fit += line.height();
+        if fit > left {
+            break;
+        }
+        furthest = n;
+    }
+    let furthest = furthest.min(rest.len().saturating_sub(1));
+    let scroll = scroll.min(furthest);
+    let shown = (0..pinned).chain(pinned + scroll..lines.len()).collect();
+    (shown, scroll, furthest)
+}
+
 /// The bar of lane `lane` of `lanes`, from the top, in a line's bars from
 /// `high` to `low`: the lanes share them evenly, `GAP` apart.
 pub(super) fn lane((high, low): (f32, f32), lane: usize, lanes: usize) -> (f32, f32) {
@@ -224,6 +261,8 @@ pub(super) fn lane_at((high, low): (f32, f32), y: f32, lanes: usize) -> usize {
     (((y - high) / step).max(0.0) as usize).min(lanes.saturating_sub(1))
 }
 
+/// The line `y` pixels below the top of the first, of those whose `tops`
+/// are given.
 pub(super) fn at(tops: &[f32], y: f32) -> Option<usize> {
     let n = tops.partition_point(|&top| top <= y);
     (y >= 0.0 && n > 0 && n < tops.len()).then(|| n - 1)
