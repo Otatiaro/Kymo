@@ -229,7 +229,7 @@ def check(output: str, enabled: set[str] = DEFAULT_FAMILIES) -> list[str]:
           f"{counts['priority_raised']} and dropped {counts['priority_dropped']} times")
     for family in sorted(enabled - families):
         errors.append(f"never recorded: family {family}")
-    for family in sorted(DEFAULT_FAMILIES - enabled & families):
+    for family in sorted((DEFAULT_FAMILIES - enabled) & families):
         errors.append(f"recorded, though disabled: family {family}")
     if "interrupts" not in enabled:
         del counts["isr_exit"]

@@ -41,10 +41,12 @@ With --interrupts-on-swo, for the image built with
 KYMO_BOARD_INTERRUPTS_ON_SWO, which disables the interrupts family: that the
 ring holds no event of it, the nesting and the timer's period read from the
 exception packets SWO dates, in cycles, and that every wake of the sampler
-that SWO covers is caused by the timer's handler, which only SWO traces.
+within a span of the timer on SWO is caused by the timer's handler, which
+only SWO traces.
 """
 
 import argparse
+import bisect
 import json
 import os
 import re
@@ -161,10 +163,16 @@ def check_board_swo(decoded: str, meaning: str, timer_name: str) -> list[str]:
     lines, contradictions = nest(covered, packets)
     if contradictions:
         errors.append(f"{len(contradictions)} exception packets contradict the nesting")
-    timers = sorted((since, to) for number, since, to in lines if number == TIMER_EXCEPTION)
-    nested = [(since, to) for number, since, to in lines if number == NESTED_EXCEPTION]
-    unnested = sum(1 for since, to in timers if not since[1] and not to[1]
-                   and sum(since[0] < low[0] and high[0] < to[0] for low, high in nested) != 1)
+    timers = sorted((since, to) for number, since, to, _ in lines if number == TIMER_EXCEPTION)
+    nested = sorted((since, to) for number, since, to, _ in lines if number == NESTED_EXCEPTION)
+    # The nested spans whose entry falls within each timer span, found by entry.
+    nested_entries = [since[0] for since, _ in nested]
+
+    def nested_in(since, to):
+        first, last = bisect.bisect_right(nested_entries, since[0]), bisect.bisect_left(nested_entries, to[0])
+        return sum(1 for _, high in nested[first:last] if high[0] < to[0])
+
+    unnested = sum(1 for since, to in timers if not since[1] and not to[1] and nested_in(since, to) != 1)
     if unnested:
         errors.append(f"{unnested} timer periods without exactly one nested interrupt")
     entries = [since[0] for since, _ in timers if not since[1]]
@@ -181,22 +189,26 @@ def check_board_swo(decoded: str, meaning: str, timer_name: str) -> list[str]:
     if abs(sum(intervals) / len(intervals) - PERIOD_CYCLES) > 0.1:
         errors.append(f"the timer's intervals average {sum(intervals) / len(intervals):.4f} cycles, "
                       f"not {PERIOD_CYCLES}")
-    # The sampler is woken by the timer, through the condition variable:
-    # within the coverage, by the handler SWO traces.
+    # The sampler is woken by the timer, through the condition variable: a
+    # wake within a span of the timer SWO dates is caused by it.
     cycles = {int(words[1].split("-")[0]): int(words[2]) for words in (line.split() for line in decoded.splitlines())
               if words[:1] == ["event"]}
+    timer_spans = sorted((since[0], to[0]) for number, since, to, delayed in lines
+                         if number == TIMER_EXCEPTION and not delayed)
+    timer_entries = [low for low, _ in timer_spans]
     causes = {}
     for line in meaning.splitlines():
         wake = WAKE.fullmatch(line)
         if wake and wake["task"] == SAMPLER and wake["reason"] == "notified" and wake["at"] != "lost":
             at = cycles[int(wake["at"])]
-            if any(low < at < high for low, high in covered):
+            holding = bisect.bisect_right(timer_entries, at)
+            if holding and at < timer_spans[holding - 1][1]:
                 causes[wake["cause"]] = causes.get(wake["cause"], 0) + 1
     timer = sum(count for cause, count in causes.items()
                 if cause == f"handler:{timer_name}" or cause.startswith(f"handler:{timer_name} ("))
-    print(f"the sampler's wakes within SWO's coverage, by cause: {causes}")
+    print(f"the sampler's wakes within a span of the timer on SWO, by cause: {causes}")
     if timer == 0 or timer != sum(causes.values()):
-        errors.append(f"the sampler's wakes within SWO's coverage are not all {timer_name}'s: {causes}")
+        errors.append(f"the sampler's wakes within the timer's spans are not all {timer_name}'s: {causes}")
     return errors
 
 

@@ -43,7 +43,9 @@ What makes an instance, from OpSy's events (ADR-062):
   coverage, a task_ready's cause is the SWO's innermost handler open at its
   cycles, entered after the adapter's innermost one but the kernel's, when
   there is one: SVCall, PendSV and SysTick left out, which are the kernel's;
-  a delay that ran out stays `elapsed`;
+  a handler a delayed timestamp dates decides nothing; a delay that ran out
+  stays `elapsed`. A cause that is a handler the SWO traces too takes its
+  SWO subject;
 - a mutex's hold runs from mutex_taken to mutex_released, its wait from
   mutex_blocked to the waiter's mutex_taken or task_terminated; each in total
   and by task.
@@ -65,6 +67,7 @@ or open, is cut; one outside is left out.
 """
 
 import bisect
+import itertools
 import math
 import re
 import struct
@@ -264,10 +267,12 @@ def spans(first: int, items: list[dict], names: dict[int, str]) -> dict:
             ready[task] = (edge, values["reason"], cause_of(values["reason"]))
             seen.add(task)
             found["wakes"].append((task, edge))
-            # For the SWO: the entry of the adapter's innermost handler but
-            # the kernel's, and whether a delay that ran out is the cause.
-            handlers = [since for _, since, handler in entered if handler not in KERNEL.values()]
-            found["sites"][n] = (handlers[-1][1] if handlers else None, values["reason"] in ELAPSED)
+            # For the SWO: the adapter's innermost handler but the kernel's,
+            # its entry's cycles, subject and handler; and whether a delay
+            # that ran out is the cause.
+            handlers = [(since[1], subject, handler) for subject, since, handler in entered
+                        if handler not in KERNEL.values()]
+            found["sites"][n] = (handlers[-1] if handlers else None, values["reason"] in ELAPSED)
         elif name in ENDS:
             end_activation(values["task"], edge)
         elif name == "task_terminated":
@@ -328,7 +333,8 @@ def spans(first: int, items: list[dict], names: dict[int, str]) -> dict:
 def swo(decoded: str) -> tuple[list[tuple], list[tuple], list[tuple]]:
     """The stretches of the SWO's coverage, (from, to) in cycles: from its
     first anchor to its last, less its gaps; the gaps; and its exception
-    packets, (cycles, number, function), in the order of the stream."""
+    packets, (cycles, number, function, delayed), in the order of the
+    stream, `delayed` when a delayed timestamp dates the packet."""
     span, gaps, packets = None, [], []
     for words in (line.split() for line in decoded.splitlines()):
         if words[:1] == ["swo"]:
@@ -336,7 +342,7 @@ def swo(decoded: str) -> tuple[list[tuple], list[tuple], list[tuple]]:
         elif words[:1] == ["gap"]:
             gaps.append((int(words[1]), int(words[2])))
         elif words[:1] == ["exception"]:
-            packets.append((int(words[1]), int(words[2]), words[3]))
+            packets.append((int(words[1]), int(words[2]), words[3], words[4:] == ["delayed"]))
     covered = []
     if span is not None:
         start = span[0]
@@ -350,25 +356,29 @@ def swo(decoded: str) -> tuple[list[tuple], list[tuple], list[tuple]]:
 
 
 def nest(covered: list[tuple], packets: list[tuple]) -> tuple[list[tuple], list[int]]:
-    """The handlers' spans the packets give, (number, from, to), each bound
-    (cycles, lost), and the cycles of the packets that contradict them. Within
+    """The handlers' spans the packets give, (number, from, to, delayed), each
+    bound (cycles, lost), `delayed` when a delayed timestamp dates a packet of
+    its bounds; and the cycles of the packets that contradict them. Within
     each stretch apart: an entry opens a handler, an exit closes the innermost
     one, or one entered before the stretch while none is known open; a return
     to thread mode with handlers open contradicts them and makes the open ones
     known from then on; a return to another names the innermost one. What is
-    open at a stretch's end ends there, lost."""
+    open at a stretch's end ends there, lost. A packet without its `delayed`
+    is not."""
     lines, contradictions = [], []
     cycles = [packet[0] for packet in packets]
     for start, end in covered:
         opened, known = [], False
-        for at, number, function in packets[bisect.bisect_left(cycles, start):bisect.bisect_right(cycles, end)]:
+        for at, number, function, *late in packets[bisect.bisect_left(cycles, start):bisect.bisect_right(cycles, end)]:
+            delayed = bool(late and late[0])
             if function == "entered":
-                opened.append((number, (at, False)))
+                opened.append((number, (at, False), delayed))
             elif function == "exited":
                 if opened and opened[-1][0] == number:
-                    lines.append((number, opened.pop()[1], (at, False)))
+                    _, since, entry_delayed = opened.pop()
+                    lines.append((number, since, (at, False), entry_delayed or delayed))
                 elif not opened and not known:
-                    lines.append((number, (start, True), (at, False)))
+                    lines.append((number, (start, True), (at, False), delayed))
                 else:
                     contradictions.append(at)
             elif number == 0:
@@ -377,7 +387,7 @@ def nest(covered: list[tuple], packets: list[tuple]) -> tuple[list[tuple], list[
                 opened, known = [], True
             elif opened[-1][0] != number if opened else known:
                 contradictions.append(at)
-        lines += [(number, since, (end, True)) for number, since in reversed(opened)]
+        lines += [(number, since, (end, True), delayed) for number, since, delayed in reversed(opened)]
     return lines, contradictions
 
 
@@ -389,7 +399,8 @@ def take_swo(found: dict, items: list[dict], decoded: str, names: dict[int, str]
     others under the SWO's subject; the SWO's span with no lost bound that
     holds such a span lost gives the adapter's costs, the SWO's entry to the
     adapter's, and the adapter's exit to the SWO's. An SWO edge falls after
-    the last event at or before its cycles, or at element 0."""
+    the last event at or before its cycles, each event at the latest cycles
+    up to it, or at element 0. Then the wakes' causes (attribute)."""
     covered, gaps, packets = swo(decoded)
     found["costs"], found["swo"] = [], {"subjects": set(), "gaps": [low for low, _ in gaps]}
     interrupts, found["interrupts"] = found["interrupts"], []
@@ -397,10 +408,11 @@ def take_swo(found: dict, items: list[dict], decoded: str, names: dict[int, str]
         found["interrupts"] = [interrupt[:5] for interrupt in interrupts]
         return
     events = [(item["cycles"], n) for n, item in enumerate(items) if item["kind"] == "event"]
-    event_cycles = [cycles for cycles, _ in events]
+    # An event preempted between its timestamp and its slot steps back.
+    reach = list(itertools.accumulate((cycles for cycles, _ in events), max))
 
     def edge(at):
-        before = bisect.bisect_right(event_cycles, at[0])
+        before = bisect.bisect_right(reach, at[0])
         return (events[before - 1][1] if before else 0, at[0], at[1])
 
     traced = found["traced"]
@@ -421,20 +433,6 @@ def take_swo(found: dict, items: list[dict], decoded: str, names: dict[int, str]
 
     lines, contradictions = nest(covered, packets)
     found["contradictions"] += [edge((at, False))[0] for at in contradictions]
-
-    def cause(since, cause):
-        """A wake's cause: the SWO's innermost handler open at it, entered
-        after the adapter's innermost one, the kernel's left out."""
-        site = found.get("sites", {}).get(since[0])
-        if site is None or since[2] or site[1]:
-            return cause
-        after, at = site[0], since[1]
-        handlers = [(start[0], -end[0], number) for number, start, end in lines
-                    if start[0] <= at < end[0] and (after is None or start[0] > after) and number not in KERNEL_SWO]
-        return "handler:" + subject_of(max(handlers)[2]) if handlers else cause
-
-    found["activations"] = [(task, reason, cause(since, of), since, to, is_open)
-                            for task, reason, of, since, to, is_open in found.get("activations", [])]
     replaced = []
     for subject, depth, since, to, is_open, handler in interrupts:
         if handler in doubly and any(since[1] <= high and to[1] >= low for low, high in covered):
@@ -442,8 +440,8 @@ def take_swo(found: dict, items: list[dict], decoded: str, names: dict[int, str]
             continue
         number = exception_of(subject, handler) if handler in doubly else None
         found["interrupts"].append((subject if number is None else subject_of(number), depth, since, to, is_open))
-    found["interrupts"] += [(subject_of(number), None, edge(since), edge(to), False) for number, since, to in lines]
-    whole = sorted((number, since[0], since, to) for number, since, to in lines if not since[1] and not to[1])
+    found["interrupts"] += [(subject_of(number), None, edge(since), edge(to), False) for number, since, to, _ in lines]
+    whole = sorted((number, since[0], since, to) for number, since, to, _ in lines if not since[1] and not to[1])
     keys = [(number, at) for number, at, _, _ in whole]
     for subject, since, to, is_open, handler in replaced:
         number = exception_of(subject, handler)
@@ -453,6 +451,41 @@ def take_swo(found: dict, items: list[dict], decoded: str, names: dict[int, str]
         if holding and keys[holding - 1][0] == number and whole[holding - 1][3][0] >= to[1]:
             _, _, swo_from, swo_to = whole[holding - 1]
             found["costs"].append((subject_of(number), edge(swo_from), since, to, edge(swo_to)))
+    attribute(found, lines, subject_of, exception_of, doubly)
+
+
+def attribute(found: dict, lines: list[tuple], subject_of, exception_of, doubly: set):
+    """Each wake's cause, in the activations of `found`: within the SWO's
+    `lines`, the innermost handler open at its cycles, entered after the
+    adapter's innermost one, the kernel's left out (KERNEL_SWO), unless a
+    delayed timestamp dates it, or a delay that ran out is the cause; else a
+    handler the SWO traces too takes its SWO subject. Swept by cycles: the
+    handlers open at each wake, the spans sorted by entry."""
+    sites = found.get("sites", {})
+    activations = found.get("activations", [])
+    spans = sorted((since[0], to[0], number, delayed) for number, since, to, delayed in lines)
+    active, following = [], 0
+    for n in sorted(range(len(activations)), key=lambda n: activations[n][3][1]):
+        task, reason, cause, since, to, is_open = activations[n]
+        site = None if since[2] else sites.get(since[0])
+        if site is None:
+            continue
+        adapter, fixed = site
+        at = since[1]
+        while following < len(spans) and spans[following][0] <= at:
+            active.append(spans[following])
+            following += 1
+        active = [span for span in active if span[1] > at]
+        candidates = [span for span in active
+                      if (adapter is None or span[0] > adapter[0]) and span[2] not in KERNEL_SWO]
+        innermost = max(candidates, key=lambda span: (span[0], -span[1])) if candidates else None
+        if not fixed and innermost is not None and not innermost[3]:
+            cause = "handler:" + subject_of(innermost[2])
+        elif adapter is not None and adapter[2] in doubly and cause == "handler:" + adapter[1]:
+            number = exception_of(adapter[1], adapter[2])
+            if number is not None:
+                cause = "handler:" + subject_of(number)
+        activations[n] = (task, reason, cause, since, to, is_open)
 
 
 def at(edge) -> tuple[int, int]:
