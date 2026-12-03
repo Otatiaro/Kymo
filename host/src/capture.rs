@@ -42,7 +42,7 @@ use std::time::Duration;
 const MAGIC: &[u8; 8] = b"KYMOCAP\0";
 /// The version of the capture format: a capture of another is refused.
 pub const VERSION: u32 = 1;
-const SLOT_BYTES: usize = 16;
+const SLOT_BYTES: usize = crate::wire::SLOT_BYTES as usize;
 
 pub struct Header {
     pub first: u32,

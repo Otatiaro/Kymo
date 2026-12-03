@@ -9,13 +9,12 @@ set -euo pipefail
 platform=$1
 exe=$2
 
-for manifest in host/Cargo.toml host/ui/Cargo.toml; do
-  version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$manifest" | head -1)
-  if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-    echo "tag $GITHUB_REF_NAME, $manifest at $version" >&2
-    exit 1
-  fi
-done
+# The version of kymo and kymo-ui, the workspace's (host/Cargo.toml).
+version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' host/Cargo.toml)
+if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+  echo "tag $GITHUB_REF_NAME, host/Cargo.toml's workspace at $version" >&2
+  exit 1
+fi
 
 cargo test --release --locked --manifest-path host/Cargo.toml -p kymo -p kymo-ui
 cargo build --release --locked --manifest-path host/Cargo.toml -p kymo -p kymo-ui

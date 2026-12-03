@@ -42,7 +42,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-const SLOT_BYTES: u32 = 16;
+use crate::wire::{self, SLOT_BYTES};
 
 /// How long an unpublished first slot, with an event published after it, may
 /// hold the settling back: then its writer is taken for stopped. A writer
@@ -197,7 +197,7 @@ impl<'a> Recorder<'a> {
         // The last lap, its writers given up on: a ring not yet filled once has
         // nothing before index 0.
         recorder.read_end = write_index;
-        let mut index = write_index.wrapping_sub(write_index.min(ring.slots));
+        let mut index = ring.last_lap(write_index);
         recorder.unpublished = recorder.unpublished_from(index);
         while index != write_index {
             index = recorder.give_up(index, after)?;
@@ -636,7 +636,7 @@ impl<'a> Recorder<'a> {
     /// Whether the copy holds, at `index`'s position, a slot of an older lap:
     /// not yet reserved again when it was read.
     fn older(&self, index: u32) -> bool {
-        let behind = decode::lap(index, self.ring).wrapping_sub(self.word(index) >> 17) & 0x7fff;
+        let behind = decode::lap(index, self.ring).wrapping_sub(wire::lap_of(self.word(index))) & wire::LAP_MASK;
         behind != 0 && behind < 0x4000
     }
 
@@ -647,7 +647,7 @@ impl<'a> Recorder<'a> {
 
     /// The slots of the event at `index` whose first slot's header is `word`.
     fn slots_of(&self, index: u32, word: u32) -> Result<u32> {
-        let type_id = (word & 0xffff) as u16;
+        let type_id = wire::type_id(word);
         let event = self
             .catalogue
             .events

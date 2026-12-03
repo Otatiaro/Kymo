@@ -18,13 +18,9 @@ use crate::time::Timeline;
 use gimli::DwAte;
 use std::fmt::Write;
 
-const SLOT_BYTES: u64 = 16;
-const HEAD_PAYLOAD: u64 = 8;
-const TAIL_PAYLOAD: u64 = 12;
-const TYPE_MASK: u32 = 0xffff;
-const HEAD_BIT: u32 = 1 << 16;
-const LAP_SHIFT: u32 = 17;
-const LAP_MASK: u32 = 0x7fff;
+use crate::wire::{HEAD_BIT, HEAD_PAYLOAD, LAP_MASK, LAP_SHIFT, TAIL_PAYLOAD, TYPE_MASK};
+
+const SLOT_BYTES: u64 = crate::wire::SLOT_BYTES as u64;
 
 /// One event read back from the ring.
 pub struct Decoded<'a> {
@@ -152,7 +148,7 @@ pub fn decode<'a>(catalogue: &'a Catalogue, ring: &Ring, bytes: &[u8]) -> Result
     if bytes.len() as u64 != ring.size {
         return Err(format!("the copy has {} bytes, {} {}", bytes.len(), ring.name, ring.size).into());
     }
-    let slots = &bytes[ring.slots_offset as usize..(ring.slots_offset + u64::from(ring.slots) * SLOT_BYTES) as usize];
+    let slots = ring.slots_of(bytes);
     let write_index = word(bytes, ring.write_index_offset);
 
     let mut decoded = Vec::new();

@@ -213,6 +213,99 @@ impl Window {
     }
 }
 
+/// The options record and snapshot share: the probe, the image, and the
+/// capture they write.
+struct Capturing {
+    backend: Option<Backend>,
+    probe: Option<String>,
+    chip: Option<String>,
+    speed_khz: u32,
+    elf: Option<PathBuf>,
+    elf_ref: Option<String>,
+    out: Option<PathBuf>,
+    clock: Option<u64>,
+    channel: Option<String>,
+}
+
+impl Default for Capturing {
+    fn default() -> Self {
+        Self {
+            backend: None,
+            probe: None,
+            chip: None,
+            speed_khz: 24_000,
+            elf: None,
+            elf_ref: None,
+            out: None,
+            clock: None,
+            channel: None,
+        }
+    }
+}
+
+impl Capturing {
+    /// Takes `option` and its value if it is one of these.
+    fn take(&mut self, option: &str, arguments: &mut impl Iterator<Item = String>) -> Result<bool> {
+        const OPTIONS: [&str; 9] = [
+            "--probe",
+            "--probe-id",
+            "--chip",
+            "--speed",
+            "--elf",
+            "--elf-ref",
+            "--out",
+            "--clock",
+            "--channel",
+        ];
+        if !OPTIONS.contains(&option) {
+            return Ok(false);
+        }
+        let value = arguments.next();
+        match option {
+            "--probe" => {
+                let name: String = parsed(option, value)?;
+                self.backend = Some(Backend::parse(&name).ok_or_else(|| usage(format!("unknown probe {name}")))?);
+            }
+            "--probe-id" => self.probe = Some(parsed(option, value)?),
+            "--chip" => self.chip = Some(parsed(option, value)?),
+            "--speed" => self.speed_khz = parsed(option, value)?,
+            "--elf" => self.elf = Some(parsed(option, value)?),
+            "--elf-ref" => self.elf_ref = Some(parsed(option, value)?),
+            "--out" => self.out = Some(parsed(option, value)?),
+            "--clock" => self.clock = Some(parsed(option, value)?),
+            _ => self.channel = Some(parsed(option, value)?),
+        }
+        Ok(true)
+    }
+
+    /// The probe's connection, when --probe names one.
+    fn connection(&self) -> Option<Connection> {
+        self.backend.map(|backend| Connection {
+            backend,
+            probe: self.probe.clone(),
+            chip: self.chip.clone(),
+            speed_khz: self.speed_khz,
+        })
+    }
+
+    /// The image's ELF, which --elf names.
+    fn elf_path(&self) -> Result<&Path> {
+        self.elf.as_deref().ok_or_else(|| usage("--elf names the image's ELF"))
+    }
+
+    /// The ELF as the capture keeps it: the file --elf names, or the place
+    /// --elf-ref gives.
+    fn kept_elf(&self) -> Result<capture::Elf> {
+        Ok(match &self.elf_ref {
+            Some(place) => capture::Elf::Reference(capture::reference(place)?),
+            None => {
+                let path = self.elf_path()?;
+                capture::Elf::Embedded(std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?)
+            }
+        })
+    }
+}
+
 /// The kernel's statistics of the capture `copy`.
 fn stats(copy: &str, mut arguments: impl Iterator<Item = String>) -> Result<()> {
     let mut window = Window::default();
@@ -241,50 +334,32 @@ fn stats(copy: &str, mut arguments: impl Iterator<Item = String>) -> Result<()> 
 
 /// `kymo snapshot`: the ring of a target, or of a copy of it, as a capture.
 fn snapshot(mut arguments: impl Iterator<Item = String>) -> Result<()> {
-    let (mut backend, mut probe, mut chip, mut speed_khz) = (None, None, None, 24_000);
-    let (mut copy, mut elf, mut elf_ref, mut out, mut clock, mut channel) = (None, None, None, None, None, None);
+    let mut capturing = Capturing::default();
+    let mut copy = None;
     while let Some(option) = arguments.next() {
-        let value = arguments.next();
-        let given = || -> Result<String> { parsed(&option, value.clone()) };
+        if capturing.take(&option, &mut arguments)? {
+            continue;
+        }
         match option.as_str() {
-            "--probe" => {
-                let name = given()?;
-                backend = Some(Backend::parse(&name).ok_or_else(|| usage(format!("unknown probe {name}")))?);
-            }
-            "--probe-id" => probe = Some(given()?),
-            "--chip" => chip = Some(given()?),
-            "--speed" => speed_khz = parsed(&option, value)?,
-            "--copy" => copy = Some(PathBuf::from(given()?)),
-            "--elf" => elf = Some(PathBuf::from(given()?)),
-            "--elf-ref" => elf_ref = Some(given()?),
-            "--out" => out = Some(PathBuf::from(given()?)),
-            "--clock" => clock = Some(parsed(&option, value)?),
-            "--channel" => channel = Some(given()?),
+            "--copy" => copy = Some(parsed::<PathBuf>(&option, arguments.next())?),
             _ => return Err(usage(format!("unknown option {option}\n\n{USAGE}"))),
         }
     }
-    let (elf_path, out) = match (elf, out) {
-        (Some(elf), Some(out)) => (elf, out),
-        _ => return Err(usage("snapshot needs --elf and --out")),
-    };
-    let catalogue = catalogue(&elf_path, None)?;
-    let ring = catalogue.ring(channel.as_deref())?;
-    let (bytes, after) = match (copy, backend) {
+    let out = capturing
+        .out
+        .clone()
+        .ok_or_else(|| usage("snapshot writes a capture: give --out"))?;
+    let clock = capturing.clock;
+    let catalogue = catalogue(capturing.elf_path()?, None)?;
+    let ring = catalogue.ring(capturing.channel.as_deref())?;
+    let (bytes, after) = match (copy, capturing.connection()) {
         (Some(copy), None) => {
             let bytes = std::fs::read(&copy).map_err(|error| format!("{}: {error}", copy.display()))?;
             let after = snapshot::counters(ring, &bytes)
                 .ok_or_else(|| format!("{}: not a copy of {}", copy.display(), ring.name))?;
             (bytes, after)
         }
-        (None, Some(backend)) => {
-            let connection = Connection {
-                backend,
-                probe,
-                chip,
-                speed_khz,
-            };
-            snapshot::read(target::open(&connection)?.as_mut(), ring)?
-        }
+        (None, Some(connection)) => snapshot::read(target::open(&connection)?.as_mut(), ring)?,
         _ => {
             return Err(usage(
                 "snapshot reads a target through --probe, or a copy of its ring with --copy",
@@ -305,13 +380,7 @@ fn snapshot(mut arguments: impl Iterator<Item = String>) -> Result<()> {
         );
     }
     let taken = snapshot::of_copy(&catalogue, ring, &bytes, after)?;
-    let elf = match elf_ref {
-        Some(place) => capture::Elf::Reference(capture::reference(&place)?),
-        None => capture::Elf::Embedded(
-            std::fs::read(&elf_path).map_err(|error| format!("{}: {error}", elf_path.display()))?,
-        ),
-    };
-    snapshot::write(&taken, ring, &out, elf, clock)?;
+    snapshot::write(&taken, ring, &out, capturing.kept_elf()?, clock)?;
     let (events, lost) = taken.items.iter().fold((0, 0), |(events, lost), item| match item {
         snapshot::Item::Event(..) => (events + 1, lost),
         snapshot::Item::Lost { from, to } => (events, lost + to.wrapping_sub(*from)),
@@ -544,44 +613,19 @@ fn run() -> Result<ExitCode> {
         }
         _ => return Err(usage(USAGE)),
     }
-    let mut backend = None;
-    let mut probe = None;
-    let mut chip = None;
-    let mut elf = None;
-    let mut elf_ref = None;
-    let mut speed_khz = 24_000;
+    let mut capturing = Capturing::default();
     let mut duration = None;
-    let mut out = None;
-    let mut clock = None;
-    let mut channel = None;
     let mut swo_only = false;
     let mut quiet = false;
     while let Some(option) = arguments.next() {
-        match option.as_str() {
-            "--swo-only" => {
-                swo_only = true;
-                continue;
-            }
-            "--quiet" => {
-                quiet = true;
-                continue;
-            }
-            _ => {}
+        if capturing.take(&option, &mut arguments)? {
+            continue;
         }
-        let value = arguments.next();
-        let given = || -> Result<String> { parsed(&option, value.clone()) };
         match option.as_str() {
-            "--probe" => {
-                let name = given()?;
-                backend = Some(Backend::parse(&name).ok_or_else(|| usage(format!("unknown probe {name}")))?);
-            }
-            "--probe-id" => probe = Some(given()?),
-            "--chip" => chip = Some(given()?),
-            "--elf" => elf = Some(PathBuf::from(given()?)),
-            "--elf-ref" => elf_ref = Some(given()?),
-            "--speed" => speed_khz = parsed(&option, value)?,
+            "--swo-only" => swo_only = true,
+            "--quiet" => quiet = true,
             "--duration" => {
-                let seconds: f64 = parsed(&option, value)?;
+                let seconds: f64 = parsed(&option, arguments.next())?;
                 duration = Some(
                     Duration::try_from_secs_f64(seconds)
                         .ok()
@@ -589,32 +633,22 @@ fn run() -> Result<ExitCode> {
                         .ok_or_else(|| usage(format!("--duration: {seconds} is not a length of time")))?,
                 );
             }
-            "--out" => out = Some(PathBuf::from(given()?)),
-            "--clock" => clock = Some(parsed(&option, value)?),
-            "--channel" => channel = Some(given()?),
             _ => return Err(usage(format!("unknown option {option}\n\n{USAGE}"))),
         }
     }
-    let connection = Connection {
-        backend: backend.ok_or_else(|| usage(USAGE))?,
-        probe,
-        chip,
-        speed_khz,
-    };
-    let elf_path = elf.ok_or_else(|| usage(USAGE))?;
-    let catalogue = catalogue(&elf_path, None)?;
-    if swo_only && channel.is_some() {
+    let connection = capturing.connection().ok_or_else(|| usage(USAGE))?;
+    let clock = capturing.clock;
+    let catalogue = catalogue(capturing.elf_path()?, None)?;
+    if swo_only && capturing.channel.is_some() {
         return Err(usage("--channel names the ring to drain; --swo-only drains none"));
     }
-    let ring = (!swo_only).then(|| catalogue.ring(channel.as_deref())).transpose()?;
-    let out = match (out, elf_ref) {
+    let ring = (!swo_only)
+        .then(|| catalogue.ring(capturing.channel.as_deref()))
+        .transpose()?;
+    let out = match (&capturing.out, &capturing.elf_ref) {
         (None, None) => None,
         (None, Some(_)) => return Err(usage("--elf-ref names the ELF in the capture --out writes")),
-        (Some(out), Some(place)) => Some((out, capture::Elf::Reference(capture::reference(&place)?))),
-        (Some(out), None) => {
-            let elf = std::fs::read(&elf_path).map_err(|error| format!("{}: {error}", elf_path.display()))?;
-            Some((out, capture::Elf::Embedded(elf)))
-        }
+        (Some(out), _) => Some((out.clone(), capturing.kept_elf()?)),
     };
     if quiet && out.is_none() {
         return Err(usage(

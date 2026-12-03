@@ -180,7 +180,10 @@ kymo_freertos_adapter(app)                                     # the adapter's u
 
 `kymo_freertos_adapter` compiles the adapter's unit once, in the
 application, with its include paths: FreeRTOS's headers, its
-`FreeRTOSConfig.h` and the application's `kymo_freertos_trace.hpp`. For
+`FreeRTOSConfig.h` and the application's `kymo_freertos_trace.hpp`.
+`examples/freertos-cmake` is a whole application built so, with
+FreeRTOS-Kernel's own CMake, which CI builds; its `CMakeLists.txt` says how
+to run it under QEMU and record it. For
 Zephyr, the repository is a module (`zephyr/module.yml`), which a west
 manifest imports, at the release whose `kymo` reads its captures: the
 target and the host change their format together.
@@ -367,6 +370,7 @@ more with SWO.
 | `target/` | the target side, C++17: core and one adapter per RTOS ([OpSy](https://github.com/Otatiaro/OpSy), [FreeRTOS](https://github.com/FreeRTOS/FreeRTOS-Kernel), [Zephyr](https://github.com/zephyrproject-rtos/zephyr)), with their tests under QEMU |
 | `host/` | the host side, Rust: acquisition (probe-rs, J-Link and ST-Link libraries, QEMU), model, the `kymo` CLI |
 | `host/ui/` | `kymo-ui`, the timeline of a capture (egui on wgpu), apart so the CLI pulls no graphics |
+| `examples/` | applications that take Kymo as one's own does: `freertos-cmake`, with FreeRTOS-Kernel's CMake |
 
 Both sides evolve in the same commit: the event format is the contract between
 them.

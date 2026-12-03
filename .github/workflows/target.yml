@@ -436,6 +436,18 @@ jobs:
       - name: Test
         run: ctest --test-dir build --output-on-failure
 
+      # The README's recipe, built as an application takes Kymo, with
+      # FreeRTOS-Kernel's own CMake: the example must build, and its event's
+      # text must read.
+      - name: The FreeRTOS example
+        run: |
+          set -euo pipefail
+          cmake -S examples/freertos-cmake -B build-example -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE=${{ github.workspace }}/target/cmake/arm-none-eabi.cmake \
+            -DKYMO_FREERTOS_DIR=${{ github.workspace }}/freertos
+          cmake --build build-example
+          host/target/release/kymo events build-example/example.elf | grep -F 'text pressure {kpa} kPa'
+
       # profile.py, which counts the instructions between the bench's markers.
       - uses: actions/checkout@v5
         with:

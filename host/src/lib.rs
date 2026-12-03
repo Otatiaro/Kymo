@@ -34,5 +34,6 @@ pub mod target;
 pub mod text;
 pub mod time;
 pub mod values;
+pub mod wire;
 pub mod words;
 mod zephyr;

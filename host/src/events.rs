@@ -741,7 +741,7 @@ fn ring_layout(
     if ring.slots < 2
         || !ring.slots.is_power_of_two()
         || ring.lapped_offset != ring.write_index_offset + 4
-        || ring.size < ring.slots_offset + u64::from(ring.slots) * 16
+        || ring.size < ring.slots_offset + u64::from(ring.slots * crate::wire::SLOT_BYTES)
     {
         return Err(format!("{}: unexpected geometry {ring:?}", ring.name).into());
     }

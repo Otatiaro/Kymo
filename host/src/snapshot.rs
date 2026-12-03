@@ -17,8 +17,6 @@ use crate::events::{Catalogue, Ring};
 use crate::target::{Result, Target};
 use std::path::Path;
 
-const SLOT_BYTES: u64 = 16;
-
 /// The items of a snapshot, in index order: an event and its slots, or the
 /// indexes `from..to` no event holds. And where they end.
 pub struct Snapshot<'a> {
@@ -59,8 +57,8 @@ pub fn of_copy<'a>(catalogue: &'a Catalogue, ring: &Ring, bytes: &[u8], after: A
     let before = counters(ring, bytes).ok_or("the copy holds no counters")?;
     let (write_index, events) = decode::decode(catalogue, ring, bytes)?;
     let after_index = after.write_index;
-    let slots = &bytes[ring.slots_offset as usize..(ring.slots_offset + u64::from(ring.slots) * SLOT_BYTES) as usize];
-    let first = write_index.wrapping_sub(write_index.min(ring.slots));
+    let slots = ring.slots_of(bytes);
+    let first = ring.last_lap(write_index);
     let mut items = Vec::new();
     let mut next = first;
     let lost = |items: &mut Vec<Item<'a>>, from: u32, to: u32| {

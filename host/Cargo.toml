@@ -1,13 +1,19 @@
 [package]
 name = "kymo"
-version = "0.0.0"
-edition = "2024"
-license = "MIT"
-description = "Kymo host: drains the trace ring of a running Cortex-M target through a debug probe"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Kymo host: records the trace ring of a Cortex-M target through a debug probe, and reads its captures"
 publish = false
 
 [workspace]
 members = [".", "ui"]
+
+# The version of kymo and kymo-ui, which a release's tag gives (release.yml).
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+license = "MIT"
 
 [features]
 # The local HTTP server of the tests that fetch URLs.
