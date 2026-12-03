@@ -218,6 +218,31 @@ impl Card {
 }
 
 impl Timeline {
+    /// What a click kept, in a window that can be moved, copied from and
+    /// closed.
+    pub(super) fn show_pinned(&mut self, ctx: &egui::Context) {
+        let Some(pinned) = &self.pinned else {
+            return;
+        };
+        let mut open = true;
+        egui::Window::new("Details")
+            .open(&mut open)
+            .collapsible(true)
+            .resizable(true)
+            .default_width(560.0)
+            .default_pos(ctx.content_rect().right_top() + egui::vec2(-520.0, 90.0))
+            .show(ctx, |ui| {
+                if ui.button("Copy").on_hover_text("Copy these details as text").clicked() {
+                    ui.ctx().copy_text(pinned.text());
+                }
+                ui.separator();
+                pinned.show_all(ui);
+            });
+        if !open {
+            self.pinned = None;
+        }
+    }
+
     /// What the pointer is over: the nearest event of its row, or the span,
     /// and the marks at its column; over a task's span, the wake to draw.
     pub(super) fn hovered(

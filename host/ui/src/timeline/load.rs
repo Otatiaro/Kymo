@@ -399,22 +399,28 @@ pub(super) fn scaled(peak: Option<f64>) -> f64 {
 /// to tell is not blown up.
 const LOWEST: f64 = 0.01;
 
-/// Paints `bins` in `mesh` within `area`, bars from `high` to `low` on whole
-/// pixels, `gap` of them left empty at the right of each bin wide enough:
-/// the layers of their stack in `colors`, one each, then the time unknown in
-/// `unknown`, on the CPU's line alone. A row's bar stands for the share
+/// How a line's bins are drawn: bars from `rows.0` to `rows.1` on whole
+/// pixels, `gap` of them left empty at the right of each bin wide enough;
+/// the layers of their stack in `colors`, one each, then the time unknown
+/// in `unknown`, on the CPU's line alone. A row's bar stands for the share
 /// `full` of the time known.
-#[allow(clippy::too_many_arguments)]
-pub(super) fn paint(
-    mesh: &mut egui::Mesh,
-    bins: &[Drawn],
-    area: Rect,
-    (high, low): (f32, f32),
-    gap: f32,
-    colors: &[Color32],
-    unknown: Option<Color32>,
-    full: f64,
-) {
+pub(super) struct Bar<'a> {
+    pub rows: (f32, f32),
+    pub gap: f32,
+    pub colors: &'a [Color32],
+    pub unknown: Option<Color32>,
+    pub full: f64,
+}
+
+/// Paints `bins` in `mesh` within `area`, as `bar` says.
+pub(super) fn paint(mesh: &mut egui::Mesh, bins: &[Drawn], area: Rect, bar: &Bar) {
+    let Bar {
+        rows: (high, low),
+        gap,
+        colors,
+        unknown,
+        full,
+    } = *bar;
     let height = low - high;
     for bin in bins {
         let (left, right) = (bin.left.round(), bin.right.round());

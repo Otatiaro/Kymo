@@ -73,10 +73,16 @@ pub(super) fn sorted<'a>(closed: impl IntoIterator<Item = &'a Spans>, open: impl
 
 impl Timeline {
     /// Reads the shortcuts of this frame: `line` is the line under the
-    /// pointer, `open` the kernel's spans still open.
-    pub(super) fn keys(&mut self, ui: &egui::Ui, line: Option<Line>, open: &Open) {
+    /// pointer, `at` the cycles under it over the data, `open` the kernel's
+    /// spans still open.
+    pub(super) fn keys(&mut self, ui: &egui::Ui, line: Option<Line>, at: Option<i64>, open: &Open) {
         if ui.ctx().egui_wants_keyboard_input() {
             return;
+        }
+        // M bookmarks the instant under the pointer, or the view's middle.
+        if ui.input(|input| input.modifiers.is_none() && input.key_pressed(egui::Key::M)) {
+            let middle = self.origin() + (self.start + self.span / 2.0).round() as i64;
+            self.bookmark(at.unwrap_or(middle));
         }
         let (right, left, shift, frame, help) = ui.input(|input| {
             let plain = !input.modifiers.ctrl && !input.modifiers.alt && !input.modifiers.command;
@@ -226,31 +232,6 @@ impl Timeline {
                 sorted(meaning.holds.get(mutex), open.map(|hold| hold.span.from.cycles))
             }
             _ => Vec::new(),
-        }
-    }
-
-    /// What a click kept, in a window that can be moved, copied from and
-    /// closed.
-    pub(super) fn show_pinned(&mut self, ctx: &egui::Context) {
-        let Some(pinned) = &self.pinned else {
-            return;
-        };
-        let mut open = true;
-        egui::Window::new("Details")
-            .open(&mut open)
-            .collapsible(true)
-            .resizable(true)
-            .default_width(560.0)
-            .default_pos(ctx.content_rect().right_top() + egui::vec2(-520.0, 90.0))
-            .show(ctx, |ui| {
-                if ui.button("Copy").on_hover_text("Copy these details as text").clicked() {
-                    ui.ctx().copy_text(pinned.text());
-                }
-                ui.separator();
-                pinned.show_all(ui);
-            });
-        if !open {
-            self.pinned = None;
         }
     }
 

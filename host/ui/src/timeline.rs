@@ -155,6 +155,8 @@ pub struct Timeline {
     exporting: bool,
     /// The headings of the column of names folded, by section and path.
     folded: BTreeSet<String>,
+    /// The lines last laid out.
+    laid: rows::Cache,
     /// The last jump's target, in cycles, and the view it left: its start
     /// and width.
     jumped: Option<(i64, f64, f64)>,
@@ -274,6 +276,7 @@ impl Timeline {
             typed: None,
             exporting: false,
             folded: BTreeSet::new(),
+            laid: Default::default(),
             jumped: None,
             shortcuts: false,
             glide: None,

@@ -7,6 +7,9 @@ use crate::meaning::Meaning;
 use crate::names;
 use kymo::meaning::Context;
 use kymo::model::Element;
+use std::cell::RefCell;
+use std::collections::BTreeSet;
+use std::sync::Arc;
 
 /// The tasks other than idle in the order of their lines: by namespace, then
 /// highest priority first, as the kernel ranks them, those without one last,
@@ -129,6 +132,25 @@ pub(super) struct Name {
     /// A heading's key in the headings folded, and whether it is.
     pub(super) heading: Option<(String, bool)>,
 }
+
+/// The lines laid out, top to bottom, and their names in the column.
+pub(super) struct Laid {
+    pub lines: Vec<Line>,
+    pub names: Vec<Name>,
+}
+
+/// What the lines laid out depend on, besides the capture.
+#[derive(PartialEq)]
+pub(super) struct Keyed {
+    generation: u64,
+    folded: BTreeSet<String>,
+    empty: bool,
+    chosen: BTreeSet<usize>,
+    events: usize,
+}
+
+/// The lines last laid out, and what they were laid out for.
+pub(super) type Cache = RefCell<Option<(Keyed, Arc<Laid>)>>;
 
 /// The lines of an image with a kernel adapter, of the `tasks`, `handlers`
 /// and `mutexes` in order, those `shown` keeps: the CPU's load first and
@@ -480,6 +502,33 @@ impl Timeline {
             Line::Section(_) | Line::Cpu | Line::Task(None) | Line::Group(_) => None,
         };
         space.is_none_or(|space| self.filter.shown(space))
+    }
+
+    /// The lines laid out, as `layout` gives them, computed again only when
+    /// what they depend on changed: the filters, the headings folded, the
+    /// curves chosen, or the events taken in.
+    pub(super) fn laid(&self) -> Arc<Laid> {
+        let key = Keyed {
+            generation: self.filter.generation(),
+            folded: self.folded.clone(),
+            empty: self.empty,
+            chosen: self
+                .values
+                .as_ref()
+                .map(|values| values.chosen.clone())
+                .unwrap_or_default(),
+            events: self.events,
+        };
+        let mut cache = self.laid.borrow_mut();
+        if let Some((kept, laid)) = cache.as_ref()
+            && *kept == key
+        {
+            return laid.clone();
+        }
+        let (lines, names) = self.layout();
+        let laid = Arc::new(Laid { lines, names });
+        *cache = Some((key, laid.clone()));
+        laid
     }
 
     /// The lines the filter shows, the tree's headings among them, those

@@ -412,7 +412,14 @@ fn a_rows_bar_is_its_share_of_the_time_known() {
 fn painted(bins: &[Drawn], gap: f32, unknown: Option<Color32>) -> Vec<(Color32, Rect)> {
     let mut mesh = egui::Mesh::default();
     let area = Rect::from_min_max(pos2(0.0, 0.0), pos2(100.0, 16.0));
-    paint(&mut mesh, bins, area, (2.0, 14.0), gap, &[Color32::RED], unknown, 1.0);
+    let bar = Bar {
+        rows: (2.0, 14.0),
+        gap,
+        colors: &[Color32::RED],
+        unknown,
+        full: 1.0,
+    };
+    paint(&mut mesh, bins, area, &bar);
     mesh.vertices
         .chunks(4)
         .map(|quad| {
