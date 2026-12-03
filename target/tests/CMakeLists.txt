@@ -21,10 +21,13 @@ find_program(KYMO_READELF arm-none-eabi-readelf HINTS "${bin}" REQUIRED)
 find_program(KYMO_NM arm-none-eabi-nm HINTS "${bin}" REQUIRED)
 find_program(KYMO_SIZE arm-none-eabi-size HINTS "${bin}" REQUIRED)
 
+# The cores every test runs on.
+set(KYMO_CPUS cortex-m33 cortex-m4 cortex-m7)
+
 # Type ids, at each optimisation level and with link-time optimisation: two
 # translation units sharing a type, linked with --gc-sections and no linker
 # script, where any linker warning fails the build.
-foreach(cpu cortex-m33 cortex-m4)
+foreach(cpu ${KYMO_CPUS})
 	foreach(variant Og Os O2 Os-lto)
 		set(target type-id-${cpu}-${variant})
 		string(REPLACE "-lto" "" level ${variant})
@@ -71,6 +74,8 @@ set(machine_cortex-m33 mps2-an505)
 set(script_cortex-m33 ${CMAKE_CURRENT_SOURCE_DIR}/qemu/armv8m.ld)
 set(machine_cortex-m4 mps2-an386)
 set(script_cortex-m4 ${CMAKE_CURRENT_SOURCE_DIR}/qemu/armv7m.ld)
+set(machine_cortex-m7 mps2-an500)
+set(script_cortex-m7 ${CMAKE_CURRENT_SOURCE_DIR}/qemu/armv7m.ld)
 
 # An image for QEMU, at an optimisation level, with link-time optimisation
 # when it ends in -lto (Os-lto):
@@ -125,7 +130,7 @@ function(kymo_qemu_test name cpu level)
 		--qemu ${KYMO_QEMU} --machine ${machine_${cpu}} --image $<TARGET_FILE:${name}> ${icount})
 endfunction()
 
-foreach(cpu cortex-m33 cortex-m4)
+foreach(cpu ${KYMO_CPUS})
 	foreach(level Og Os O2)
 		# Lock-free writes: an interrupt that emits, at every instruction of an emit.
 		kymo_qemu_test(emit-preemption-${cpu}-${level} ${cpu} ${level} ICOUNT
@@ -170,7 +175,7 @@ foreach(test layout decode record symbols text text-bad durations values)
 		set(definitions KYMO_TEST_BAD_TEXT)
 		set(option --bad)
 	endif()
-	foreach(cpu cortex-m33 cortex-m4)
+	foreach(cpu ${KYMO_CPUS})
 		foreach(level Og Os Os-lto)
 			set(name ${test}-${cpu}-${level})
 			kymo_qemu_image(${name} ${cpu} ${level} SOURCES ${source}/${source}.cpp DEFINITIONS ${definitions})
@@ -189,7 +194,7 @@ endforeach()
 # - no-text: the texts of the durations image, an application that only emits
 #   its events, are in its DWARF, never in what the target loads
 #   (objcopy -O binary). The text image prints its texts, so holds them.
-foreach(cpu cortex-m33 cortex-m4)
+foreach(cpu ${KYMO_CPUS})
 	foreach(level Og Os Os-lto)
 		set(name no-text-${cpu}-${level})
 		if(KYMO_HOST AND Python3_EXECUTABLE)
@@ -216,7 +221,7 @@ foreach(convention svdgenerator cmsis both)
 		list(APPEND sources interrupts/cmsis.c)
 		list(APPEND definitions KYMO_TEST_CMSIS)
 	endif()
-	foreach(cpu cortex-m33 cortex-m4)
+	foreach(cpu ${KYMO_CPUS})
 		foreach(level Og Os Os-lto)
 			set(image interrupts-${convention}-${cpu}-${level})
 			kymo_qemu_image(${image} ${cpu} ${level} SOURCES ${sources} DEFINITIONS ${definitions})
@@ -242,7 +247,7 @@ endforeach()
 
 # - record-killed: the host killed while it records, amid the traffic or
 #   once the target is stopped, its capture read back up to where it was cut.
-foreach(cpu cortex-m33 cortex-m4)
+foreach(cpu ${KYMO_CPUS})
 	kymo_qemu_image(record-killed-${cpu}-Os ${cpu} Os SOURCES record/record.cpp)
 	foreach(when running paused)
 		set(name record-killed-${when}-${cpu}-Os)
@@ -259,7 +264,7 @@ endforeach()
 
 # - channels: two rings in one image, each event in the ring of its family,
 #   each ring read by its name; without a name, the host lists both.
-foreach(cpu cortex-m33 cortex-m4)
+foreach(cpu ${KYMO_CPUS})
 	set(name channels-${cpu}-Os)
 	kymo_qemu_image(${name} ${cpu} Os SOURCES channels/channels.cpp)
 	if(KYMO_HOST)
@@ -290,7 +295,7 @@ set_tests_properties(channels-unrouted PROPERTIES
 # - record-lap: writers held for more than a lap while the host records,
 #   which follows (it reads each held writer before the lap) or falls behind
 #   (the lap comes between two of its reads).
-foreach(cpu cortex-m33 cortex-m4)
+foreach(cpu ${KYMO_CPUS})
 	foreach(lap follows behind)
 		if(lap STREQUAL follows)
 			set(hold_pause 1000000)
@@ -321,7 +326,7 @@ endforeach()
 # (cmake/arm-none-eabi-clang.cmake) have no record: they hold the
 # application's events at the cost of the plain emit, nothing more.
 set(KYMO_COST_TOLERANCE 2 CACHE STRING "Instructions a case may cost over its record")
-foreach(cpu cortex-m33 cortex-m4)
+foreach(cpu ${KYMO_CPUS})
 	foreach(level Os O2)
 		set(record --expected ${CMAKE_CURRENT_SOURCE_DIR}/cost/cost-${cpu}-${level}.json)
 		if(CMAKE_CXX_COMPILER_ID STREQUAL "Clang")
