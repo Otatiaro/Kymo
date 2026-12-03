@@ -88,6 +88,41 @@ fn a_capture_dropped_or_at_an_url_shows_as_one_opened_from_the_command_line() {
     }
 }
 
+/// Loading on a thread of its own, the capture shows once read, as one
+/// opened at once does; an error shows the same.
+#[test]
+fn a_capture_loaded_on_a_thread_shows_once_read() {
+    let directory = directory("thread");
+    let path = directory.join("run.kcap");
+    capture(&path, Elf::Embedded(b"elf".to_vec()));
+    let other = directory.join("notes.txt");
+    std::fs::write(&other, b"not a capture").unwrap();
+    let mut app = App::new(
+        Options {
+            background: true,
+            ..Options::default()
+        },
+        parse,
+    );
+    let settle = |app: &mut App| {
+        let began = Instant::now();
+        while app.loading.is_some() {
+            assert!(began.elapsed().as_secs() < 10, "still loading");
+            app.poll(None);
+            std::thread::yield_now();
+        }
+    };
+    app.open_later(&at(&path), None, None).unwrap();
+    assert!(app.loading.is_some());
+    settle(&mut app);
+    assert_eq!(shown(&app), "timeline of run.kcap");
+    assert_eq!(app.error, None);
+    app.open_later(&at(&other), None, None).unwrap();
+    settle(&mut app);
+    assert_eq!(shown(&app), "timeline of run.kcap");
+    assert_eq!(app.error, Some(format!("{} is not a Kymo capture", at(&other))));
+}
+
 #[test]
 fn a_capture_whose_elf_is_missing_waits_for_it_dropped() {
     let directory = directory("missing");

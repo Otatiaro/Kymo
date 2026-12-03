@@ -78,18 +78,13 @@ impl Timeline {
         }
     }
 
-    /// The range's title: the selection's or the view's, from and to.
+    /// The range's title: the selection's or the view's, whose times the
+    /// toolbar gives.
     pub(super) fn range_title(&self, from: i64, to: i64) -> String {
-        format!(
-            "{} {} to {}",
-            if self.selection == Some((from, to)) {
-                "Selection"
-            } else {
-                "View (shift-drag to select, Esc to clear)"
-            },
-            self.time((from - self.origin()) as f64),
-            self.time((to - self.origin()) as f64)
-        )
+        match self.selection == Some((from, to)) {
+            true => "Of the selection (Esc to clear)".to_owned(),
+            false => "Of the view (shift-drag to select a range)".to_owned(),
+        }
     }
 
     /// The elements of the range the view had when it last stood still, a
@@ -205,6 +200,8 @@ impl Timeline {
             .resizable(true)
             .sense(egui::Sense::click())
             .auto_shrink(false)
+            // As short as the panel: by default a table takes 200 pixels at least.
+            .min_scrolled_height(0.0)
             .cell_layout(left)
             .column(Column::initial(time).at_least(CELL))
             .column(Column::initial(index).at_least(CELL))

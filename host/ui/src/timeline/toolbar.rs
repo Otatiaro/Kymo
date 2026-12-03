@@ -7,8 +7,10 @@ use crate::values::Values;
 use eframe::egui;
 
 impl Timeline {
+    /// The toolbar's controls in a row, wrapped onto a second one in a
+    /// narrow window rather than drawn over each other.
     pub(super) fn toolbar(&mut self, ui: &mut egui::Ui, files: &mut dyn FnMut(&mut egui::Ui)) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             files(ui);
             ui.separator();
             ui.strong(&self.capture);
@@ -66,15 +68,15 @@ impl Timeline {
                     .response
                     .on_hover_text("The numeric fields of the application's events, and the variables the DWT watched, to show as curves");
             }
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                theme_menu(ui);
-                if self.meaning.is_some() {
-                    let title = format!("Rows: {}", self.mode.name());
-                    ui.menu_button(title, |ui| self.display(ui))
-                        .response
-                        .on_hover_text("How the kernel's rows are drawn: spans, or their load per bin");
-                }
-            });
+            if self.meaning.is_some() {
+                ui.separator();
+                let title = format!("Rows: {}", self.mode.name());
+                ui.menu_button(title, |ui| self.display(ui))
+                    .response
+                    .on_hover_text("How the kernel's rows are drawn: spans, or their load per bin");
+            }
+            ui.separator();
+            theme_menu(ui);
         });
     }
 

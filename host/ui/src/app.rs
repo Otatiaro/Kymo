@@ -11,6 +11,7 @@ use kymo::events::Catalogue;
 use kymo::model::Trace;
 use kymo::target::Result;
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, Mutex, mpsc};
 use std::time::Instant;
 
 /// How many recent captures are kept.
@@ -26,17 +27,24 @@ pub type Parse = fn(&[u8], &str, Option<&Path>) -> Result<Catalogue>;
 pub type Store<'a> = Option<&'a mut (dyn eframe::Storage + 'static)>;
 
 /// What the command line sets for every capture opened.
-#[derive(Default)]
+#[derive(Clone, Default)]
 pub struct Options {
     pub clock: Option<u64>,
     pub svd: Option<PathBuf>,
     pub measure: bool,
+    /// Whether a capture opened from the window loads on a thread of its
+    /// own, the window still drawn; else it loads at once.
+    pub background: bool,
 }
 
 pub struct App {
     options: Options,
     parse: Parse,
     shown: Shown,
+    /// The capture loading on a thread of its own, while it does.
+    loading: Option<Loading>,
+    /// The curves to show once the capture loading is shown.
+    values: Vec<String>,
     /// The last error, until dismissed or another capture opens.
     error: Option<String>,
     /// The captures opened, paths or URLs, the latest first.
@@ -86,12 +94,87 @@ enum Image {
     Missing(String),
 }
 
+/// A capture read: its timeline, or the capture waiting for its ELF.
+enum Loaded {
+    Timeline(Box<Timeline>),
+    Waiting(Waiting),
+}
+
+/// A capture loading on a thread of its own: what it is, what the thread is
+/// at, since when, and what it gives once done.
+struct Loading {
+    place: String,
+    step: Arc<Mutex<&'static str>>,
+    began: Instant,
+    done: mpsc::Receiver<std::result::Result<Loaded, String>>,
+}
+
+/// What `prepare` and `build` read a capture with, on any thread.
+#[derive(Clone)]
+struct Reader {
+    options: Options,
+    parse: Parse,
+    step: Arc<Mutex<&'static str>>,
+}
+
+impl Reader {
+    fn step(&self, step: &'static str) {
+        if let Ok(mut current) = self.step.lock() {
+            *current = step;
+        }
+    }
+
+    /// Reads the capture at `place` with the ELF at `elf`, else the one it
+    /// holds or names: its timeline, or the capture waiting for its ELF.
+    fn prepare(&self, place: &str, elf: Option<&str>) -> Result<Loaded> {
+        self.step("fetching the capture");
+        let bytes = capture::fetch(place)?;
+        self.step("fetching its ELF");
+        let image = match elf {
+            Some(elf) => Image::Found(capture::fetch(elf)?, elf.to_owned()),
+            None => image(place, &bytes)?,
+        };
+        Ok(match image {
+            Image::Found(elf, name) => Loaded::Timeline(Box::new(self.build(place, &bytes, &elf, &name)?)),
+            Image::Missing(why) => Loaded::Waiting(Waiting {
+                capture: place.to_owned(),
+                bytes,
+                why,
+            }),
+        })
+    }
+
+    fn build(&self, place: &str, bytes: &[u8], elf: &[u8], elf_name: &str) -> Result<Timeline> {
+        self.step("reading the ELF");
+        // The trace borrows the catalogue: each capture opened keeps its
+        // catalogue until the window closes.
+        let catalogue: &'static Catalogue =
+            Box::leak(Box::new((self.parse)(elf, elf_name, self.options.svd.as_deref())?));
+        self.step("decoding the trace");
+        let began = Instant::now();
+        let trace = Trace::read(catalogue, bytes, self.options.clock)?;
+        let read = began.elapsed();
+        self.step("building the timeline");
+        let timeline = Timeline::new(last(place).to_owned(), catalogue, trace, self.options.measure)?;
+        if self.options.measure {
+            println!(
+                "capture read in {:.0} ms, timeline built in {:.0} ms",
+                read.as_secs_f64() * 1e3,
+                (began.elapsed() - read).as_secs_f64() * 1e3
+            );
+        }
+        Ok(timeline)
+    }
+}
+
 impl App {
     pub fn new(options: Options, parse: Parse) -> Self {
         Self {
             options,
             parse,
             shown: Shown::Nothing,
+            loading: None,
+            values: Vec::new(),
             error: None,
             recent: Vec::new(),
             url: String::new(),
@@ -117,13 +200,25 @@ impl App {
         }
     }
 
-    /// Shows the curves `names` on the timeline shown; an error names the
-    /// first its image does not declare.
+    /// Shows the curves `names` on the timeline shown, or on the one loading
+    /// once it shows; an error names the first its image does not declare.
     pub fn choose(&mut self, names: &[String]) -> Result<()> {
         match &mut self.shown {
+            _ if self.loading.is_some() => {
+                self.values = names.to_vec();
+                Ok(())
+            }
             Shown::Timeline(timeline) => timeline.choose(names),
             _ if names.is_empty() => Ok(()),
             _ => Err("--value needs a capture read with its ELF".into()),
+        }
+    }
+
+    fn reader(&self) -> Reader {
+        Reader {
+            options: self.options.clone(),
+            parse: self.parse,
+            step: Arc::new(Mutex::new("")),
         }
     }
 
@@ -132,60 +227,102 @@ impl App {
     /// waits for it. The timeline shown is saved to and the new one restored
     /// from `storage`.
     pub fn open(&mut self, place: &str, elf: Option<&str>, storage: Store<'_>) -> Result<()> {
-        let bytes = capture::fetch(place)?;
-        let image = match elf {
-            Some(elf) => Image::Found(capture::fetch(elf)?, elf.to_owned()),
-            None => image(place, &bytes)?,
-        };
-        self.remember(place);
-        match image {
-            Image::Found(elf, name) => {
-                let timeline = self.load(place, &bytes, &elf, &name)?;
-                self.show(timeline, storage);
-            }
-            Image::Missing(why) => {
-                self.leave(storage);
-                self.shown = Shown::Waiting(Waiting {
-                    capture: place.to_owned(),
-                    bytes,
-                    why,
-                });
-            }
-        }
-        self.error = None;
+        let loaded = self.reader().prepare(place, elf)?;
+        self.loaded(place, loaded, storage);
         Ok(())
     }
 
+    /// Opens the capture at `place` as `open` does, on a thread of its own
+    /// when the options say so: the window shows its progress meanwhile, and
+    /// the capture once read.
+    pub fn open_later(&mut self, place: &str, elf: Option<&str>, storage: Store<'_>) -> Result<()> {
+        if !self.options.background {
+            return self.open(place, elf, storage);
+        }
+        let (place, elf) = (place.to_owned(), elf.map(str::to_owned));
+        self.later(place.clone(), move |reader| reader.prepare(&place, elf.as_deref()));
+        Ok(())
+    }
+
+    /// Runs `work` on a thread of its own for the capture at `place`, in
+    /// place of any capture loading.
+    fn later(&mut self, place: String, work: impl FnOnce(&Reader) -> Result<Loaded> + Send + 'static) {
+        let reader = self.reader();
+        let step = reader.step.clone();
+        let (done, receiver) = mpsc::channel();
+        std::thread::spawn(move || {
+            // The error as text: it crosses threads. The window gone, nobody
+            // waits for the result.
+            let _ = done.send(work(&reader).map_err(|error| error.to_string()));
+        });
+        self.loading = Some(Loading {
+            place,
+            step,
+            began: Instant::now(),
+            done: receiver,
+        });
+    }
+
+    /// Takes in the capture loading, once read; an error shows.
+    fn poll(&mut self, storage: Store<'_>) {
+        let Some(loading) = &self.loading else {
+            return;
+        };
+        let result: Result<Loaded> = match loading.done.try_recv() {
+            Ok(result) => result.map_err(Into::into),
+            Err(mpsc::TryRecvError::Empty) => return,
+            Err(mpsc::TryRecvError::Disconnected) => Err("the capture's loading stopped".into()),
+        };
+        let place = loading.place.clone();
+        self.loading = None;
+        let result = result.map(|loaded| self.loaded(&place, loaded, storage));
+        self.attempt(result);
+        let values = std::mem::take(&mut self.values);
+        let result = self.choose(&values);
+        self.attempt(result);
+    }
+
+    /// Shows what was read of the capture at `place`, and remembers it.
+    fn loaded(&mut self, place: &str, loaded: Loaded, storage: Store<'_>) {
+        match loaded {
+            Loaded::Timeline(timeline) => {
+                // An ELF given to a capture waiting: the capture is the one remembered.
+                if !matches!(self.shown, Shown::Waiting(ref waiting) if waiting.capture == place) {
+                    self.remember(place);
+                }
+                self.show(*timeline, storage);
+            }
+            Loaded::Waiting(waiting) => {
+                self.remember(place);
+                self.leave(storage);
+                self.shown = Shown::Waiting(waiting);
+            }
+        }
+        self.error = None;
+    }
+
     /// Reads the capture waiting for its ELF with the one at `place`, a file
-    /// or an URL.
+    /// or an URL; on a thread of its own when the options say so.
     fn give(&mut self, place: &str, storage: Store<'_>) -> Result<()> {
         let Shown::Waiting(waiting) = &self.shown else {
             return Err("no capture waits for an ELF".into());
         };
-        let elf = capture::fetch(place)?;
-        let timeline = self.load(&waiting.capture, &waiting.bytes, &elf, place)?;
-        self.show(timeline, storage);
-        self.error = None;
-        Ok(())
-    }
-
-    fn load(&self, place: &str, bytes: &[u8], elf: &[u8], elf_name: &str) -> Result<Timeline> {
-        // The trace borrows the catalogue: each capture opened keeps its
-        // catalogue until the window closes.
-        let catalogue: &'static Catalogue =
-            Box::leak(Box::new((self.parse)(elf, elf_name, self.options.svd.as_deref())?));
-        let began = Instant::now();
-        let trace = Trace::read(catalogue, bytes, self.options.clock)?;
-        let read = began.elapsed();
-        let timeline = Timeline::new(last(place).to_owned(), catalogue, trace, self.options.measure)?;
-        if self.options.measure {
-            println!(
-                "capture read in {:.0} ms, timeline built in {:.0} ms",
-                read.as_secs_f64() * 1e3,
-                (began.elapsed() - read).as_secs_f64() * 1e3
-            );
+        let (capture, bytes, elf_place) = (waiting.capture.clone(), waiting.bytes.clone(), place.to_owned());
+        let work = move |reader: &Reader| -> Result<Loaded> {
+            reader.step("fetching the ELF");
+            let elf = capture::fetch(&elf_place)?;
+            Ok(Loaded::Timeline(Box::new(
+                reader.build(&capture, &bytes, &elf, &elf_place)?,
+            )))
+        };
+        let capture = waiting.capture.clone();
+        if self.options.background {
+            self.later(capture, work);
+            return Ok(());
         }
-        Ok(timeline)
+        let loaded = work(&self.reader())?;
+        self.loaded(&capture, loaded, storage);
+        Ok(())
     }
 
     /// Shows `timeline` in place of what is shown.
@@ -230,14 +367,14 @@ impl App {
             let result = if waiting && !starts_as_capture(&path) {
                 self.give(&place, storage.as_deref_mut())
             } else {
-                self.open(&place, None, storage.as_deref_mut())
+                self.open_later(&place, None, storage.as_deref_mut())
             };
             self.attempt(result);
         }
     }
 
     /// Shows the error of `result`, if any.
-    pub fn attempt(&mut self, result: Result<()>) {
+    pub fn attempt<T>(&mut self, result: Result<T>) {
         if let Err(error) = result {
             self.error = Some(error.to_string());
         }
@@ -266,7 +403,7 @@ impl App {
         };
         let place = path.display().to_string();
         let result = match pick {
-            Pick::Capture => self.open(&place, None, storage),
+            Pick::Capture => self.open_later(&place, None, storage),
             Pick::Elf => self.give(&place, storage),
         };
         self.attempt(result);
@@ -312,6 +449,7 @@ impl eframe::App for App {
 
     fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame) {
         let ctx = ui.ctx().clone();
+        self.poll(frame.storage_mut());
         let dropped = ctx.input(|input| {
             input
                 .raw
@@ -368,7 +506,7 @@ impl eframe::App for App {
                 self.pick = Some(pick);
                 Ok(())
             }
-            Some(Request::Open(place)) => self.open(&place, None, frame.storage_mut()),
+            Some(Request::Open(place)) => self.open_later(&place, None, frame.storage_mut()),
             Some(Request::Give(place)) => self.give(&place, frame.storage_mut()),
             None => Ok(()),
         };
@@ -377,7 +515,43 @@ impl eframe::App for App {
         if hovering {
             drop_hint(&ctx, matches!(self.shown, Shown::Waiting(_)));
         }
+        if let Some(loading) = &self.loading {
+            if progress(&ctx, loading) {
+                // The thread finishes on its own; its result is let go.
+                self.loading = None;
+                self.values.clear();
+            } else {
+                ctx.request_repaint_after(std::time::Duration::from_millis(100));
+            }
+        }
     }
+}
+
+/// Over the window while a capture loads: what, the step it is at, for how
+/// long, and a button to stop waiting for it; whether it was clicked.
+fn progress(ctx: &egui::Context, loading: &Loading) -> bool {
+    let step = loading.step.lock().map(|step| *step).unwrap_or_default();
+    let mut cancelled = false;
+    let layer = egui::LayerId::new(egui::Order::Foreground, egui::Id::unique("loading veil"));
+    ctx.layer_painter(layer)
+        .rect_filled(ctx.content_rect(), 0.0, egui::Color32::from_black_alpha(120));
+    egui::Window::new("Loading")
+        .title_bar(false)
+        .collapsible(false)
+        .resizable(false)
+        .order(egui::Order::Tooltip)
+        .anchor(egui::Align2::CENTER_CENTER, egui::Vec2::ZERO)
+        .show(ctx, |ui| {
+            ui.horizontal(|ui| {
+                ui.spinner();
+                ui.strong(format!("Opening {}", last(&loading.place)));
+            });
+            ui.label(format!("{step}… {:.1} s", loading.began.elapsed().as_secs_f64()));
+            if ui.button("Cancel").clicked() {
+                cancelled = true;
+            }
+        });
+    cancelled
 }
 
 /// The toolbar's file controls: Open, the URL of a capture, and the recent

@@ -252,6 +252,8 @@ impl Panel {
             .striped(true)
             .resizable(true)
             .auto_shrink(false)
+            // As short as the panel: by default a table takes 200 pixels at least.
+            .min_scrolled_height(0.0)
             .column(Size::auto().at_least(80.0).clip(true))
             .column(Size::auto().at_least(80.0).clip(true));
         for _ in &Column::ALL[2..] {

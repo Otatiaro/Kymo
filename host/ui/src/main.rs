@@ -190,7 +190,15 @@ fn run() -> Result<()> {
     if capture.is_none() && !values.is_empty() {
         return Err("--value needs a capture".into());
     }
-    let mut app = App::new(Options { clock, svd, measure }, events::parse_with_svd);
+    // Measured, the capture loads before the window and at once; else on a
+    // thread of its own, the window drawn meanwhile.
+    let options = Options {
+        clock,
+        svd,
+        measure,
+        background: !measure,
+    };
+    let mut app = App::new(options, events::parse_with_svd);
     // Measured, the capture opens before the window, which an error does not open.
     if measure && let Some(capture) = &capture {
         app.open(capture, elf.as_deref(), None)?;
@@ -230,15 +238,14 @@ fn run() -> Result<()> {
             background::set(context, ctx.global_style().visuals.panel_fill);
             if !measure {
                 // An error opening the capture shows in the window.
-                if let Some(capture) = &capture {
-                    let result = app.open(capture, elf.as_deref(), None);
-                    app.attempt(result);
-                }
                 if let Some(storage) = context.storage {
                     app.restore(|key| storage.get_string(key));
                 }
-                // The curves named show with those kept from the last runs.
-                if capture.is_some() {
+                // The timeline restores what the last runs kept once read,
+                // then shows the curves named with those.
+                if let Some(capture) = &capture {
+                    let result = app.open_later(capture, elf.as_deref(), None);
+                    app.attempt(result);
                     let result = app.choose(&values);
                     app.attempt(result);
                 }

@@ -68,6 +68,9 @@ const LANE: f32 = 16.0;
 const GAP: f32 = 2.0;
 /// The bottom panel's height at first, a share of the window's.
 const BOTTOM: f32 = 1.0 / 3.0;
+/// The least height the bottom panel leaves the timeline, while the window
+/// is tall enough for both.
+const TIMELINE: f32 = 260.0;
 /// The narrowest view, in cycles.
 const NARROWEST: f64 = 100.0;
 /// How near the pointer, in pixels, an event or a mark is hovered.
@@ -476,10 +479,14 @@ impl Timeline {
                 .default_size(220.0)
                 .show(ui, |ui| self.filter.show(ui));
         }
-        // A third of the window at first; the timeline's lines fill the rest.
+        // A third of the window at first, never so tall that the timeline
+        // shows less than its CPU's line and a few others; the timeline's
+        // lines fill the rest.
+        let height = ui.available_height();
         egui::Panel::bottom("lower")
             .resizable(true)
-            .default_size(ui.available_height() * BOTTOM)
+            .default_size(height * BOTTOM)
+            .max_size((height - TIMELINE).max(height * BOTTOM))
             .show(ui, |ui| self.bottom(ui));
         egui::CentralPanel::default().show(ui, |ui| self.timeline(ui));
         self.show_shortcuts(ui.ctx());
