@@ -22,6 +22,10 @@
  * 8 MBd), dated by the anchor on the ring's slot 0. The DWT also sends every
  * exception's entry and exit on SWO, and a tick every 16384 cycles.
  *
+ * Built with KYMO_BOARD_INTERRUPTS_ON_SWO, the program leaves the handlers
+ * to SWO alone: it disables the interrupts family once SWO traces the
+ * exceptions, and the ring holds no isr_enter or isr_exit.
+ *
  * Built without NDEBUG: the idle task spins on NOP, and the probe can read
  * the ring while nothing runs.
  */
@@ -303,6 +307,9 @@ void start_swo()
 	if (!early && kymo::dwt::anchor(trace_ring) && kymo::dwt::watch(g_position))
 	{
 		kymo::dwt::exceptions();
+#ifdef KYMO_BOARD_INTERRUPTS_ON_SWO
+		kymo::disable(kymo::family::interrupts);
+#endif
 		kymo::dwt::ticks();
 		g_dwt_started = 1;
 	}

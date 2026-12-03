@@ -139,7 +139,10 @@ def parse(output: str) -> list:
     return items
 
 
-def check(output: str) -> list[str]:
+def check(output: str, enabled: set[str] = DEFAULT_FAMILIES) -> list[str]:
+    """The checks above, on the event lines `kymo decode` prints; the families
+    recorded `enabled`, the default ones, or fewer where the program disables
+    some: none of the others recorded."""
     errors = []
     items = parse(output)
     families = set()
@@ -224,8 +227,12 @@ def check(output: str) -> list[str]:
           f"{counts['running']} running and {counts['waiting']} waiting tasks checked, "
           f"{counts['isr_exit']} interrupt exits checked, priority raised "
           f"{counts['priority_raised']} and dropped {counts['priority_dropped']} times")
-    for family in sorted(DEFAULT_FAMILIES - families):
+    for family in sorted(enabled - families):
         errors.append(f"never recorded: family {family}")
+    for family in sorted(DEFAULT_FAMILIES - enabled & families):
+        errors.append(f"recorded, though disabled: family {family}")
+    if "interrupts" not in enabled:
+        del counts["isr_exit"]
     if 0 in counts.values():
         errors.append(f"the recording left a check unexercised: {counts}")
     return errors
