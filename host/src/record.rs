@@ -44,6 +44,11 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const SLOT_BYTES: u32 = 16;
 
+/// The passes an unpublished first slot, with an event published after it,
+/// may hold the settling back: then its writer is taken for stopped. A
+/// writer preempted that long, the ring standing still, loses its event.
+pub const STALLED_PASSES: u32 = 1000;
+
 /// What a recording yields, in index order.
 pub enum Item<'a> {
     /// An event, and its slots as read.
@@ -105,6 +110,9 @@ pub struct Recorder<'a> {
     /// Whether the core slept since the last pass settled: a read lapped
     /// then says nothing of the probe's pace.
     slept: bool,
+    /// The unpublished first slot holding the settling back, and for how
+    /// many passes (stalled).
+    stall: Option<(u32, u32)>,
 }
 
 /// The events `start..end`, read unpublished then lapped by the ring: their
@@ -166,6 +174,7 @@ impl<'a> Recorder<'a> {
             zeros: 0,
             window: ring.slots,
             slept: false,
+            stall: None,
         };
         let (lapped, write_index) = recorder.counters(target)?;
         recorder.lapped = lapped;
@@ -262,7 +271,7 @@ impl<'a> Recorder<'a> {
         if self.read_as_zeros(lapped, write_index) {
             return Ok(None);
         }
-        self.settle(write_index, items)?;
+        self.settle(write_index, false, items)?;
         self.account(lapped, write_index, items);
         self.lift(target, write_index)?;
         let slots = self.ring.slots;
@@ -321,7 +330,7 @@ impl<'a> Recorder<'a> {
             self.flush(items);
             return Ok(None);
         }
-        self.settle(write_index, items)?;
+        self.settle(write_index, true, items)?;
         self.account(lapped, write_index, items);
         self.flush(items);
         Ok(Some(write_index))
@@ -384,7 +393,7 @@ impl<'a> Recorder<'a> {
     /// Settles the indexes the last pass read against `write_index`, read
     /// after them. An event is lost if the ring went past it, if its slots do
     /// not hold it whole, or if a writer may still write to them.
-    fn settle(&mut self, write_index: u32, items: &mut Vec<Item<'a>>) -> Result<()> {
+    fn settle(&mut self, write_index: u32, last: bool, items: &mut Vec<Item<'a>>) -> Result<()> {
         for index in std::mem::take(&mut self.skipped) {
             if write_index.wrapping_sub(index) > self.ring.slots {
                 self.raise(index, write_index);
@@ -413,6 +422,14 @@ impl<'a> Recorder<'a> {
                     // Its first slot may have been overwritten by a writer the
                     // ring lapped; or its own writer is under way, and is
                     // watched until the ring laps it.
+                    self.lost(items, index, index.wrapping_add(1));
+                    self.skipped.push(index);
+                    index = index.wrapping_add(1);
+                }
+                Header::Unwritten if self.stalled(index, last) => {
+                    // A writer that does not finish, events published after
+                    // it: lost, and watched as a writer under way, so that
+                    // what follows is not held back behind it.
                     self.lost(items, index, index.wrapping_add(1));
                     self.skipped.push(index);
                     index = index.wrapping_add(1);
@@ -451,6 +468,34 @@ impl<'a> Recorder<'a> {
             self.slept = false;
         }
         Ok(())
+    }
+
+    /// Whether the unpublished first slot at `index`, with an event published
+    /// after it in the last read, is given up on: at the last settling, or
+    /// once it has held the settling back for STALLED_PASSES passes. Its
+    /// writer may be preempted, and finish; or stopped for good, a fault
+    /// handler that froze the trace, whose event comes after it.
+    fn stalled(&mut self, index: u32, last: bool) -> bool {
+        let mut after = index.wrapping_add(1);
+        let published = loop {
+            if (self.read_end.wrapping_sub(after) as i32) <= 0 {
+                break false;
+            }
+            if matches!(self.header(after), Header::Head) {
+                break true;
+            }
+            after = after.wrapping_add(1);
+        };
+        if !published {
+            self.stall = None;
+            return false;
+        }
+        let passes = match self.stall {
+            Some((stalled, passes)) if stalled == index => passes + 1,
+            _ => 1,
+        };
+        self.stall = Some((index, passes));
+        last || passes > STALLED_PASSES
     }
 
     /// The indexes `from..read_end` read unpublished, of an older lap, by this

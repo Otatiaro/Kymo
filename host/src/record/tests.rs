@@ -346,6 +346,68 @@ fn records_what_was_written_or_reports_it_lost() {
     records_with(false, true, 20);
 }
 
+/// A writer that reserved its slots and stopped before its first slot's
+/// header, for good (a fault handler froze the trace), and an event written
+/// after it: the settling waits for the writer up to STALLED_PASSES passes,
+/// then gives its index up as lost and yields the event; `finish` does so at
+/// once. With nothing published after it, the writer is waited for.
+#[test]
+fn gives_up_a_writer_that_never_publishes_and_yields_what_follows() {
+    let catalogue = catalogue();
+    let ring = &catalogue.rings[0];
+    for live in [true, false] {
+        let mut target = Simulated::new(7);
+        target.stopped = true;
+        let mut recorder = Recorder::start(&mut target, &catalogue, ring).unwrap();
+        let mut items = Vec::new();
+        // One event written whole, one stopped before its first slot's
+        // header and its read-back, and nothing after it yet.
+        let write = |target: &mut Simulated, stalled: bool| {
+            let index = target.write_index;
+            target.emit();
+            let mut stores = std::mem::take(&mut target.stores);
+            if stalled {
+                stores.truncate(stores.len() - 2);
+            }
+            for (word, value) in stores {
+                target.store(word, value);
+            }
+            index
+        };
+        let first = write(&mut target, false);
+        let stalled = write(&mut target, true);
+        for _ in 0..=super::STALLED_PASSES + 1 {
+            recorder.pass(&mut target, &mut items).unwrap();
+        }
+        assert_eq!(recorder.next(), stalled, "nothing after it: waited for");
+        let after = write(&mut target, false);
+        let passes = if live { super::STALLED_PASSES + 2 } else { 1 };
+        for _ in 0..passes {
+            recorder.pass(&mut target, &mut items).unwrap();
+        }
+        if !live {
+            recorder.finish(&mut target, &mut items).unwrap();
+        }
+        let events: Vec<u32> = items
+            .iter()
+            .filter_map(|item| match item {
+                Item::Event(event, _) => Some(event.index),
+                _ => None,
+            })
+            .collect();
+        let lost: Vec<(u32, u32)> = items
+            .iter()
+            .filter_map(|item| match *item {
+                Item::Lost { from, to } => Some((from, to)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(events, [first, after], "live {live}: {}", recorder.state());
+        assert_eq!(lost, [(stalled, after)], "live {live}");
+        assert_eq!(recorder.next(), target.write_index, "live {live}");
+    }
+}
+
 /// The same, with writers preempted for more than a full lap: the slots they
 /// reserved are reserved again by newer events before they write them. The
 /// host keeps up, so every lapped writer it reports suspect is one it never
