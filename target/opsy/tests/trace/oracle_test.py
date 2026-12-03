@@ -16,26 +16,26 @@ import oracle  # noqa: E402
 class Nest(unittest.TestCase):
     def test_a_handler_open_at_the_end_of_a_stretch_ends_there_lost(self):
         lines, contradictions = oracle.nest([(0, 100)], [(10, 61, "entered")])
-        self.assertEqual(lines, [(61, (10, False), (100, True), False, 10)])
+        self.assertEqual(lines, [(61, (10, False), (100, True), False, 10, 100)])
         self.assertEqual(contradictions, [])
 
     def test_an_exit_of_a_handler_entered_before_the_stretch_starts_it_lost(self):
         lines, contradictions = oracle.nest([(0, 100)], [(10, 61, "exited")])
-        self.assertEqual(lines, [(61, (0, True), (10, False), False, 0)])
+        self.assertEqual(lines, [(61, (0, True), (10, False), False, 0, 10)])
         self.assertEqual(contradictions, [])
 
     def test_an_exit_that_is_not_the_innermost_contradicts(self):
         packets = [(10, 15, "entered"), (20, 61, "entered"), (30, 15, "exited")]
         lines, contradictions = oracle.nest([(0, 100)], packets)
         self.assertEqual(contradictions, [30])
-        self.assertNotIn((61, (20, False), (30, False), False, 20), lines)
+        self.assertNotIn((61, (20, False), (30, False), False, 20, 30), lines)
 
     def test_a_span_with_a_bound_a_delayed_timestamp_dates_is_delayed(self):
-        # TIM2's entry came after the timestamp at 5; IRQ46's exit is delayed.
+        # TIM2's entry came after the timestamp at 5; IRQ46's exit after the one at 35.
         packets = [(10, 61, "entered", 5), (20, 61, "exited", None), (30, 62, "entered", None),
                    (40, 62, "exited", 35)]
         lines, _ = oracle.nest([(0, 100)], packets)
-        self.assertEqual([(delayed, earliest) for *_, delayed, earliest in lines], [(True, 5), (True, 30)])
+        self.assertEqual([line[3:] for line in lines], [(True, 5, 20), (True, 30, 35)])
 
     def test_the_decoded_lines_say_which_packets_are_delayed(self):
         _, _, packets = oracle.swo("swo 0 100\nexception 10 61 entered\nexception 20 61 exited delayed 12\n")
@@ -99,16 +99,32 @@ class TakeSwo(unittest.TestCase):
         self.assertEqual(self.causes([("handler:other", self.WAKE_15)], {1: ((12, "other", "other"), False)}, decoded),
                          ["handler:other"])
 
-    def test_a_delay_that_ran_out_or_a_delayed_timestamp_keeps_the_cause(self):
+    def test_a_wake_where_a_handler_only_may_run_is_the_one_that_surely_runs(self):
         decoded = "swo 0 100\nexception 10 62 entered\nexception 20 62 exited\n"
         self.assertEqual(self.causes([("elapsed", self.WAKE_15)], {1: (None, True)}, decoded), ["elapsed"])
+        # IRQ46's exit, dated 20, came after the timestamp at 10: it may
+        # have ended before the wake at 15, and nothing surely runs there.
         delayed = "swo 0 100\nexception 10 62 entered\nexception 20 62 exited delayed 10\n"
         self.assertEqual(self.causes([("task:main", self.WAKE_15)], {1: (None, False)}, delayed), ["task:main"])
         # IRQ46's entry, dated 18 within IRQ47, may have come after the
-        # timestamp at 12, before the wake at 15: IRQ47 does not decide.
+        # timestamp at 12, before the wake at 15: IRQ47 surely runs there.
         late = "swo 0 100\nexception 5 63 entered\nexception 18 62 entered delayed 12\n" \
                "exception 25 62 exited\nexception 25 63 returned\nexception 30 63 exited\n"
-        self.assertEqual(self.causes([("task:main", self.WAKE_15)], {1: (None, False)}, late), ["task:main"])
+        self.assertEqual(self.causes([("task:main", self.WAKE_15)], {1: (None, False)}, late), ["handler:IRQ47"])
+
+    def test_a_handler_holds_a_wake_from_its_entry_to_before_its_exit(self):
+        at_entry = "swo 0 100\nexception 15 62 entered\nexception 25 62 exited\n"
+        at_exit = "swo 0 100\nexception 5 62 entered\nexception 15 62 exited\n"
+        self.assertEqual(self.causes([("task:main", self.WAKE_15)], {1: (None, False)}, at_entry), ["handler:IRQ46"])
+        self.assertEqual(self.causes([("task:main", self.WAKE_15)], {1: (None, False)}, at_exit), ["task:main"])
+
+    def test_the_adapter_s_own_handler_is_no_other(self):
+        # The adapter's isr, entered at 12 for IRQ45 (61); the SWO's entry of
+        # the same run, dated 13, came after the timestamp at 3.
+        decoded = "swo 0 100\nexception 13 61 entered delayed 3\nexception 20 61 exited\n"
+        self.assertEqual(self.causes([("handler:isr (IRQ45)", self.WAKE_15)],
+                                     {1: ((12, "isr (IRQ45)", "isr"), False)}, decoded),
+                         ["handler:IRQ45"])
 
     def test_a_wake_after_a_loss_is_left_alone(self):
         decoded = "swo 0 100\nexception 10 62 entered\nexception 20 62 exited\n"
