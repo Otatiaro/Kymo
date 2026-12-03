@@ -372,10 +372,11 @@ rule on it holds for both. Outside the coverage, before the first anchor and
 in the gaps, a handler the adapter does not trace hides in the context it
 interrupts. An exception packet the ITM dates by a delayed timestamp
 (`delayed <cycles>` in `kymo decode`, the timestamp before it) came between
-the two: its handler decides no cause, its entry perhaps before the cycles
-dated, and `decode --meaning` and `stats` warn of how many it leaves to the
-adapter. The MCP server's `context` lists the SWO's handlers open at the
-instant, and `subject` finds a handler both channels trace by either name.
+the two: its handler only may run there, and what comes there is the
+innermost handler's that surely runs, or else the adapter's context;
+`decode --meaning` and `stats` warn of how many it leaves uncertain. The MCP
+server's `context` lists the SWO's handlers open at the instant, and
+`subject` finds a handler both channels trace by any of its names.
 
 An application that calls `exceptions()` may then leave the handlers to SWO:
 `kymo::disable(kymo::family::interrupts)` after it, and the adapter's

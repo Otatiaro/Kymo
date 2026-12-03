@@ -23,8 +23,10 @@ pub struct At {
 /// An exception's handler running, `depth` exceptions below it: `None`
 /// where the start of a stretch hides which ones were open. `delayed` when
 /// a packet of its bounds is dated by a delayed timestamp: a bound may be
-/// late by up to hundreds of cycles. `earliest`, the cycles the entry may
-/// have come at: `from`'s, or before them when its timestamp is delayed.
+/// late by up to hundreds of cycles. The handler surely runs from `from` to
+/// `sure`, and perhaps from `earliest`, the timestamp before its entry when
+/// that one is delayed, and up to `to`, from `sure`, the timestamp before
+/// its exit when that one is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Line {
     pub exception: u16,
@@ -33,6 +35,19 @@ pub struct Line {
     pub to: At,
     pub delayed: bool,
     pub earliest: i64,
+    pub sure: i64,
+}
+
+impl Line {
+    /// Whether the handler may run at `cycles`.
+    pub fn may_hold(&self, cycles: i64) -> bool {
+        self.earliest <= cycles && cycles < self.to.cycles
+    }
+
+    /// Whether the handler surely runs at `cycles`.
+    pub fn holds(&self, cycles: i64) -> bool {
+        self.from.cycles <= cycles && cycles < self.sure
+    }
 }
 
 /// The exceptions' spans, in the order they end, and the cycles of the
@@ -125,6 +140,7 @@ impl Nesting {
                 to,
                 delayed: before.is_some(),
                 earliest: before.unwrap_or(from.cycles),
+                sure: cycles,
             });
         }
     }
@@ -156,6 +172,8 @@ impl Nesting {
                     to: at,
                     delayed: before.is_some() || packet.delayed.is_some(),
                     earliest: before.unwrap_or(from.cycles),
+                    // The timestamp before the exit is the entry's or later.
+                    sure: packet.delayed.map_or(at.cycles, |before| before.max(from.cycles)),
                 });
             }
             Function::Returned if number == 0 => {

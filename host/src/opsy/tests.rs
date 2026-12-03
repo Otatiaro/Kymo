@@ -1821,6 +1821,7 @@ fn the_swo_gives_a_wake_the_handler_the_adapter_does_not_trace() {
         .map(|interrupt| meaning.handlers.list[interrupt.handler].name.as_str())
         .collect();
     assert_eq!(open, ["TIM2 (0x08000401)", "IRQ46"]);
+    assert_eq!(meaning.swo_open_at(72), [], "TIM2 exits at 72");
     assert_eq!(meaning.swo_open_at(75), []);
     // Without the SWO, the handlers the adapter does not trace hide in A.
     let mut alone = Meaning::new(&catalogue, 0).unwrap();
@@ -1988,14 +1989,13 @@ fn a_handler_dated_by_a_delayed_timestamp_decides_nothing() {
         assert_eq!(meaning.uncertain, 1, "{entry}");
         assert_eq!(
             meaning.warnings(),
-            [
-                "wakes and application events in a handler SWO dates by a delayed timestamp, left to the adapter's \
-              context: 1"
-            ]
+            ["wakes and application events a delayed timestamp of the SWO leaves uncertain: 1"]
         );
     }
     // IRQ47's entry, dated 20, may have come at 5, before IRQ46 ran from 12
-    // to 14: the wake at 10 may be in IRQ47.
+    // to 14: the wake at 10 may be in IRQ47. No stream gives a timestamp
+    // before IRQ47's at 5, earlier than IRQ46's packets: the case orders the
+    // spans by their earliest entry, not by their entry dated.
     let packets = [
         (0, RETURNED, 1),
         (62, ENTERED, 12),
@@ -2009,6 +2009,116 @@ fn a_handler_dated_by_a_delayed_timestamp_decides_nothing() {
     watched.exceptions[4].delayed = Some(5);
     let (_, meaning) = with_exceptions(&catalogue, &THREE_WAKES[..2], watched);
     assert_eq!(meaning.uncertain, 1);
+}
+
+#[test]
+fn a_handler_that_only_may_run_leaves_the_wake_to_the_one_that_surely_does() {
+    // TIM2 surely runs from 5 to 40; IRQ46, nested, entered at 25 after a
+    // timestamp at 5, may run at 10: the wake there is TIM2's, uncertain,
+    // whether the adapter traces TIM2 or not.
+    let packets = [
+        (0, RETURNED, 1),
+        (61, ENTERED, 5),
+        (62, ENTERED, 25),
+        (62, EXITED, 30),
+        (61, RETURNED, 30),
+        (61, EXITED, 40),
+        (0, RETURNED, 40),
+    ];
+    let mut nested = watched((0, 50), &packets);
+    nested.exceptions[2].delayed = Some(5);
+    let catalogue = catalogue();
+    let traced: [(&str, &[u32]); 3] = [
+        ("isr_enter", &[H, 61]),
+        ("task_ready", &[B, NOTIFIED]),
+        ("isr_exit", &[H]),
+    ];
+    for steps in [&THREE_WAKES[..2], &traced[..]] {
+        let (_, meaning) = with_exceptions(&catalogue, steps, nested.clone());
+        assert_eq!(meaning.cause(meaning.wakes[0].cause), "handler:TIM2", "{steps:?}");
+        assert_eq!(meaning.uncertain, 1, "{steps:?}");
+    }
+    // TIM2's exit, dated 40, delayed after a timestamp at 35: a wake at 10
+    // is surely in it.
+    let mut late_exit = watched(
+        (0, 50),
+        &[(0, RETURNED, 1), (61, ENTERED, 5), (61, EXITED, 40), (0, RETURNED, 40)],
+    );
+    late_exit.exceptions[2].delayed = Some(35);
+    let (_, meaning) = with_exceptions(&catalogue, &THREE_WAKES[..2], late_exit);
+    assert_eq!(meaning.cause(meaning.wakes[0].cause), "handler:TIM2");
+    assert_eq!(meaning.uncertain, 0);
+}
+
+#[test]
+fn the_adapter_s_own_handler_dated_late_on_the_swo_is_no_doubt() {
+    // The adapter enters TIM2 at 10 and wakes B at 20; the SWO's entry of
+    // the same run, dated 25, is delayed after a timestamp at 3: it may
+    // hold the wake, but it is the adapter's own.
+    let steps: [(&str, &[u32]); 4] = [
+        ("task_started", &[A]),
+        ("isr_enter", &[H, 61]),
+        ("task_ready", &[B, NOTIFIED]),
+        ("isr_exit", &[H]),
+    ];
+    let mut own = watched(
+        (0, 50),
+        &[(0, RETURNED, 1), (61, ENTERED, 25), (61, EXITED, 35), (0, RETURNED, 35)],
+    );
+    own.exceptions[1].delayed = Some(3);
+    let catalogue = catalogue();
+    let (trace, meaning) = with_exceptions(&catalogue, &steps, own);
+    assert_eq!(meaning.cause(meaning.wakes[0].cause), "handler:TIM2");
+    assert_eq!(meaning.uncertain, 0);
+    // stats warns of what a delayed timestamp leaves uncertain: IRQ47, nested
+    // in TIM2, entered at 25 after a timestamp at 12, may hold the wake at 20.
+    let mut nested = watched(
+        (0, 50),
+        &[(0, RETURNED, 1), (63, ENTERED, 25), (63, EXITED, 35), (0, RETURNED, 35)],
+    );
+    nested.exceptions[1].delayed = Some(12);
+    let mut trace = trace;
+    trace.watched = Some(nested);
+    let report = stats::of_trace(&catalogue, &trace, stats::Range::default(), 100).unwrap();
+    assert!(
+        report
+            .warnings
+            .iter()
+            .any(|warning| warning.ends_with("leaves uncertain: 1")),
+        "{:?}",
+        report.warnings
+    );
+}
+
+#[test]
+fn a_handler_at_an_address_entered_for_two_exceptions_is_the_lowest_s() {
+    // After a loss, H exits with no exception known; it is entered for
+    // IRQ46 (62), then TIM2 (61). The SWO traces TIM2: H's span from the
+    // loss goes to TIM2, the lowest, as in the oracle.
+    let steps: [(&str, &[u32]); 7] = [
+        ("lost", &[]),
+        ("isr_exit", &[H]),
+        ("task_started", &[A]),
+        ("isr_enter", &[H, 62]),
+        ("isr_exit", &[H]),
+        ("isr_enter", &[H, 61]),
+        ("isr_exit", &[H]),
+    ];
+    let packets = [
+        (0, RETURNED, 105),
+        (61, ENTERED, 110),
+        (61, EXITED, 120),
+        (0, RETURNED, 120),
+    ];
+    let catalogue = catalogue();
+    let (_, meaning) = with_exceptions(&catalogue, &steps, watched((100, 200), &packets));
+    let from_loss = meaning
+        .closed
+        .interrupts
+        .iter()
+        .find(|interrupt| interrupt.span.from.lost)
+        .expect("H's span from the loss");
+    assert_eq!(meaning.handlers.list[from_loss.handler].name, "TIM2 (0x08000401)");
 }
 
 #[test]

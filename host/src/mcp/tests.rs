@@ -982,8 +982,50 @@ fn subject_finds_a_handler_both_channels_trace_under_the_swo_s_subject() {
             (0, RETURNED, 42),
         ],
     );
-    let lines = tools::subject_lines(&loaded, "0x08000401", 0, usize::MAX, 10).unwrap();
-    assert!(lines.starts_with("handler TIM2 (0x08000401): 2 runs"), "{lines}");
+    // By the handler, the interrupt, or the adapter's full subject.
+    for name in ["0x08000401", "TIM2", "0x08000401 (TIM2)"] {
+        let lines = tools::subject_lines(&loaded, name, 0, usize::MAX, 10).unwrap();
+        assert!(
+            lines.starts_with("handler TIM2 (0x08000401): 2 runs"),
+            "{name}: {lines}"
+        );
+    }
+    // summary lists the handler once, under its SWO subject.
+    let summary = tools::kernel_summary(loaded.catalogue, &loaded.trace);
+    assert!(
+        summary.contains(&"handlers: TIM2 (0x08000401)".to_owned()),
+        "{summary:?}"
+    );
+}
+
+/// `subject` pages on even when more runs than a page start after one
+/// event: the page holds them all, and the next starts after them.
+#[test]
+fn subject_pages_on_past_the_runs_after_one_event() {
+    let loaded = loaded_with_swo(
+        &[
+            ("task_started", &[TASK]),
+            ("task_started", &[OTHER]),
+            ("task_started", &[TASK]),
+        ],
+        &[
+            (0, RETURNED, 1),
+            (63, ENTERED, 11),
+            (63, EXITED, 12),
+            (63, ENTERED, 13),
+            (63, EXITED, 14),
+            (63, ENTERED, 15),
+            (63, EXITED, 16),
+            (0, RETURNED, 16),
+            (63, ENTERED, 21),
+            (63, EXITED, 22),
+            (0, RETURNED, 22),
+        ],
+    );
+    let lines = tools::subject_lines(&loaded, "IRQ47", 0, usize::MAX, 2).unwrap();
+    let lines: Vec<&str> = lines.lines().collect();
+    assert_eq!(lines.len(), 5, "{lines:?}");
+    assert_eq!(lines[4], "3 of 4 runs; the rest with from=#2");
 }
 
 /// `subject` gives each run of an SWO handler its own values, two runs

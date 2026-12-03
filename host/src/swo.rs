@@ -730,7 +730,9 @@ pub struct Exception {
     pub cycles: i64,
     /// When its timestamp is delayed (its control not 0), the cycles of the
     /// timestamp before: the packet came between them and `cycles`, which
-    /// may be late by up to hundreds of cycles.
+    /// may be late by up to hundreds of cycles. A control of 2 or 3 says the
+    /// packet itself was delayed: the exception may then precede even the
+    /// timestamp before, a case no board has shown yet.
     pub delayed: Option<i64>,
 }
 

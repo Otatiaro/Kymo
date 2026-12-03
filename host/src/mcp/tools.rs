@@ -544,52 +544,7 @@ fn summary(captures: &mut Captures, arguments: &Arguments) -> Result<String, Str
         (Some(hz), Some((measured, _))) => format!("frequency {hz:.0} Hz; measured {measured:.0} Hz"),
         (Some(hz), None) => format!("frequency {hz:.0} Hz"),
     });
-    match meaning::Meaning::new(catalogue, trace.first) {
-        Err(error) => lines.push(format!("kernel: {error}")),
-        Ok(kernel) if !kernel.traced() => lines.push("kernel: no adapter events".to_owned()),
-        Ok(mut kernel) => {
-            kernel.add(&trace.elements, 0);
-            if let Some(watched) = &trace.watched {
-                kernel.exceptions(watched, &trace.elements);
-            }
-            let names = |subjects: &meaning::Subjects| {
-                let names: Vec<_> = subjects.list.iter().map(|subject| subject.name.as_str()).collect();
-                if names.is_empty() {
-                    "none".to_owned()
-                } else {
-                    names.join(", ")
-                }
-            };
-            lines.push(format!("tasks: {}", names(&kernel.tasks)));
-            // The adapter's subject of a handler the SWO traces too has given
-            // its spans to the SWO's: only the handlers with spans.
-            let open = kernel.open();
-            let ran: BTreeSet<usize> = kernel
-                .closed
-                .interrupts
-                .iter()
-                .chain(&open.interrupts)
-                .map(|interrupt| interrupt.handler)
-                .collect();
-            let handlers: Vec<&str> = ran
-                .iter()
-                .map(|&handler| kernel.handlers.list[handler].name.as_str())
-                .collect();
-            lines.push(format!(
-                "handlers: {}",
-                if handlers.is_empty() {
-                    "none".to_owned()
-                } else {
-                    handlers.join(", ")
-                }
-            ));
-            lines.push(format!("mutexes: {}", names(&kernel.mutexes)));
-            lines.push(format!(
-                "{} elements contradict the adapter's order",
-                kernel.contradictions.len()
-            ));
-        }
-    }
+    lines.extend(kernel_summary(loaded.catalogue, trace));
     let mut durations: Vec<String> = catalogue
         .events
         .values()
@@ -687,35 +642,86 @@ fn time(loaded: &Loaded, cycles: i64) -> String {
     }
 }
 
-/// Whether `subject` is named `name`: a handler also by its name without
-/// the interrupt that follows it, ` (IRQ45)`, or by the handler that
-/// follows the interrupt of the SWO's subject, `IRQ45 (timer_isr)`.
-fn named(subject: &meaning::Subject, name: &str) -> bool {
+/// Whether the handler `handler` is named `name`: also by its name without
+/// the interrupt that follows it, ` (IRQ45)`, or, the SWO's subject, by the
+/// handler that follows its interrupt, `IRQ45 (timer_isr)`.
+fn named(kernel: &Meaning, handler: usize, name: &str) -> bool {
+    let subject = &kernel.handlers.list[handler].name;
     let first = subject
-        .name
         .strip_prefix(name)
         .is_some_and(|rest| rest.is_empty() || rest.starts_with(" ("));
-    let within = subject
-        .name
-        .strip_suffix(')')
-        .and_then(|name| name.rsplit_once(" ("))
-        .is_some_and(|(_, handler)| handler.trim_end_matches('?') == name);
+    let within = kernel.handlers.is_hardware(handler)
+        && subject
+            .strip_suffix(')')
+            .and_then(|subject| subject.rsplit_once(" ("))
+            .is_some_and(|(_, of)| of.trim_end_matches('?') == name);
     first || within
 }
 
-/// The handler `name` names, one with runs first: the adapter's subject of a
-/// handler the SWO traces too has given them to the SWO's.
-fn handler_named(kernel: &Meaning, name: &str) -> Option<usize> {
+/// What `summary` says of the kernel adapter's meaning of `trace`: its
+/// tasks, its handlers with runs, the SWO's taken in, its mutexes and its
+/// contradictions.
+pub(crate) fn kernel_summary(
+    catalogue: &'static events::Catalogue,
+    trace: &crate::model::Trace<'static>,
+) -> Vec<String> {
+    let mut kernel = match Meaning::new(catalogue, trace.first) {
+        Err(error) => return vec![format!("kernel: {error}")],
+        Ok(kernel) if !kernel.traced() => return vec!["kernel: no adapter events".to_owned()],
+        Ok(kernel) => kernel,
+    };
+    kernel.add(&trace.elements, 0);
+    if let Some(watched) = &trace.watched {
+        kernel.exceptions(watched, &trace.elements);
+    }
+    let listed = |names: Vec<&str>| {
+        if names.is_empty() {
+            "none".to_owned()
+        } else {
+            names.join(", ")
+        }
+    };
+    let all =
+        |subjects: &meaning::Subjects| listed(subjects.list.iter().map(|subject| subject.name.as_str()).collect());
+    vec![
+        format!("tasks: {}", all(&kernel.tasks)),
+        format!("handlers: {}", listed(handler_names(&kernel))),
+        format!("mutexes: {}", all(&kernel.mutexes)),
+        format!(
+            "{} elements contradict the adapter's order",
+            kernel.contradictions.len()
+        ),
+    ]
+}
+
+/// The names of the handlers with runs: the adapter's subject of a handler
+/// the SWO traces too has given its runs to the SWO's.
+fn handler_names<'a>(kernel: &'a Meaning) -> Vec<&'a str> {
+    ran(kernel)
+        .into_iter()
+        .map(|handler| kernel.handlers.list[handler].name.as_str())
+        .collect()
+}
+
+/// The handlers with runs, closed or open.
+fn ran(kernel: &Meaning) -> BTreeSet<usize> {
     let open = kernel.open();
-    let ran: BTreeSet<usize> = kernel
+    kernel
         .closed
         .interrupts
         .iter()
         .chain(&open.interrupts)
         .map(|interrupt| interrupt.handler)
-        .collect();
+        .collect()
+}
+
+/// The handler `name` names, under its SWO subject when the SWO traces it
+/// too, which holds its runs; one with runs first.
+fn handler_named(kernel: &Meaning, name: &str) -> Option<usize> {
+    let ran = ran(kernel);
     let named: Vec<usize> = (0..kernel.handlers.list.len())
-        .filter(|&handler| named(&kernel.handlers.list[handler], name))
+        .filter(|&handler| named(kernel, handler, name))
+        .map(|handler| kernel.swo_subject(handler))
         .collect();
     named
         .iter()
@@ -963,9 +969,10 @@ fn values_by_start<'a>(
 }
 
 /// `lines`, `limit` at most, the footer saying where to go on: `starts`
-/// gives the element of each line's start. A page ends before the lines
-/// that start at the element of the first left out, which the next page
-/// starts at, unless they fill it.
+/// gives the element of each line's start, which the next page starts at.
+/// A page ends before the lines that start at the element of the first
+/// left out; when those fill it, after them, past `limit`, so that the next
+/// page goes on.
 fn cut(loaded: &Loaded, mut lines: Vec<String>, starts: &[usize], limit: usize, what: &str) -> Vec<String> {
     if lines.len() > limit {
         let total = lines.len();
@@ -974,13 +981,15 @@ fn cut(loaded: &Loaded, mut lines: Vec<String>, starts: &[usize], limit: usize, 
             end -= 1;
         }
         if end == 0 {
-            end = limit;
+            end = starts.partition_point(|&start| start <= starts[0]);
         }
         lines.truncate(end);
-        lines.push(format!(
-            "{end} of {total} {what}; the rest with from=#{}",
-            loaded.index(starts[end])
-        ));
+        if let Some(&next) = starts.get(end) {
+            lines.push(format!(
+                "{end} of {total} {what}; the rest with from=#{}",
+                loaded.index(next)
+            ));
+        }
     }
     lines
 }
@@ -1155,7 +1164,7 @@ pub(crate) fn subject_lines(
     Err(format!(
         "no task or handler {name}; the tasks are {}; the handlers are {}",
         names(&kernel.tasks),
-        names(&kernel.handlers)
+        handler_names(&kernel).join(", ")
     ))
 }
 

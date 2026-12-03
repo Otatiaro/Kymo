@@ -681,12 +681,14 @@ fn ticks_date_the_exception_packets() {
             delayed: None,
         }]
     );
-    // Dated by a delayed timestamp: it came after the tick's, at 0.
+    // The exit dated by a delayed timestamp: it came after the entry's, at 10.
     let stream = Stream::default()
         .tick()
         .stamp(1)
         .exception(16, 1)
-        .delayed(40)
+        .stamp(10)
+        .exception(16, 2)
+        .delayed(30)
         .tick()
         .stamp(984);
     let ticked = tick(&stream.0, &[], &[], None, None);
@@ -695,7 +697,7 @@ fn ticks_date_the_exception_packets() {
         .iter()
         .map(|packet| packet.delayed)
         .collect();
-    assert_eq!(delayed, [Some(0)]);
+    assert_eq!(delayed, [None, Some(10)]);
 }
 
 #[test]
@@ -945,8 +947,10 @@ fn ticks_date_a_capture_of_swo_alone() {
         .stamp(10)
         .exception(16, 1)
         .stamp(20)
+        .exception(16, 2)
+        .delayed(5)
         .tick()
-        .stamp(994)
+        .stamp(989)
         .tick()
         .stamp(1_024);
     let watched = alone(&catalogue, &dwt, &stream.0, &[], None);
@@ -978,14 +982,23 @@ fn ticks_date_a_capture_of_swo_alone() {
             },
         ]
     );
+    // In the second segment: the exit, delayed, came after the entry.
     assert_eq!(
         watched.exceptions,
-        [Exception {
-            number: 16,
-            function: Function::Entered,
-            cycles: 2_078,
-            delayed: None,
-        }]
+        [
+            Exception {
+                number: 16,
+                function: Function::Entered,
+                cycles: 2_078,
+                delayed: None,
+            },
+            Exception {
+                number: 16,
+                function: Function::Exited,
+                cycles: 2_083,
+                delayed: Some(2_078),
+            }
+        ]
     );
     assert_eq!(watched.span, Some((0, 4_096)));
     assert_eq!(watched.gaps, [(1_024, 2_048)]);
@@ -1003,7 +1016,7 @@ fn ticks_date_a_capture_of_swo_alone() {
     assert_eq!(
         summary(&watched),
         "2 samples of 1 watched variables, 5 ticks every 1024 cycles, 1 gaps dropping 0 samples (0 overflows), \
-         placed a period apart: no host time; 1 exception packets"
+         placed a period apart: no host time; 2 exception packets"
     );
 }
 
