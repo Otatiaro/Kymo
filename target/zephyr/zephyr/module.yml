@@ -1,4 +1,0 @@
-name: kymo
-build:
-  cmake: .
-  kconfig: Kconfig

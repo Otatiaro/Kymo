@@ -101,12 +101,16 @@ function(kymo_freertos_bench prefix cpu script definitions)
 	endforeach()
 endfunction()
 
+# The targets an application links (target/CMakeLists.txt): the test
+# application takes the adapter through kymo::freertos, as one does.
+add_subdirectory(${target_dir} kymo)
+
 foreach(cpu cortex-m4 cortex-m33)
 	set(kernel freertos-${cpu})
 	kymo_freertos_kernel(${kernel} ${cpu} OFF)
 	set(image freertos-${cpu}-Os)
-	kymo_freertos_image(${image} ${cpu} ${script_${cpu}} ${kernel}
-		${target_dir}/freertos/kymo_freertos.cpp application.cpp)
+	kymo_freertos_image(${image} ${cpu} ${script_${cpu}} ${kernel} application.cpp)
+	target_link_libraries(${image} PRIVATE kymo::freertos)
 
 	# The cost bench, untraced and traced: bench/bench.cpp, on kernels of
 	# their own built with KYMO_BENCH, which leaves the assertions out.

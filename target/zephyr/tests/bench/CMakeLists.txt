@@ -8,7 +8,7 @@ cmake_minimum_required(VERSION 3.20)
 #       --machine mps2-an385 --plain build/bench-plain/zephyr/zephyr.elf \
 #       --traced build/bench-traced/zephyr/zephyr.elf \
 #       --expected target/zephyr/tests/bench/overhead-m3.json
-set(ZEPHYR_EXTRA_MODULES ${CMAKE_CURRENT_SOURCE_DIR}/../..)
+set(ZEPHYR_EXTRA_MODULES ${CMAKE_CURRENT_SOURCE_DIR}/../../../..)
 find_package(Zephyr REQUIRED HINTS $ENV{ZEPHYR_BASE})
 project(kymo_zephyr_bench)
 

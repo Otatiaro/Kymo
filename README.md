@@ -173,12 +173,37 @@ key, to the instruction and the byte (`target/tests/cost`, in CI). A text is
 never in what the target loads (`target/tests/no_text.py`), as long as the
 program does not use it.
 
-The program enables the DWT cycle counter, which timestamps the events. An
-RTOS adapter emits the kernel's events through the same tracer:
+The program runs the DWT cycle counter, which timestamps the events
+(`kymo::enable_cycle_counter()`). An RTOS adapter emits the kernel's events
+through the same tracer:
 `target/opsy/include/kymo/opsy/hooks.hpp` for OpSy,
 `target/freertos/include/kymo/freertos/trace.h` for FreeRTOS,
-`target/zephyr/include/kymo/zephyr/trace.h` for Zephyr (a module,
-`target/zephyr`); each header says how to install it.
+`target/zephyr/include/kymo/zephyr/trace.h` for Zephyr; each header says how
+to install it.
+
+A CMake build takes the library and an adapter as targets, from
+`target/CMakeLists.txt`:
+
+```cmake
+add_subdirectory(<kymo>/target kymo)
+target_link_libraries(app PRIVATE kymo::freertos)   # or kymo::kymo, kymo::opsy
+```
+
+`kymo::freertos` compiles the adapter's unit in the application, with its
+include paths: FreeRTOS's headers, its `FreeRTOSConfig.h` and the
+application's `kymo_freertos_trace.hpp`. For Zephyr, the repository is a
+module (`zephyr/module.yml`), which a west manifest imports:
+
+```yaml
+manifest:
+  projects:
+    - name: kymo
+      url: https://github.com/Otatiaro/Kymo
+      revision: main
+```
+
+then `CONFIG_KYMO=y`; or the application adds the repository's root to
+`ZEPHYR_EXTRA_MODULES`.
 
 With an RTOS adapter, `kymo-ui` shows rows for the kernel's tasks, handlers
 and mutexes in place of a row per event type. An application event is then a
