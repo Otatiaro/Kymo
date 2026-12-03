@@ -1,0 +1,33 @@
+#!/usr/bin/env bash
+# One platform's part of a release (.github/workflows/release.yml): checks
+# that the tag is the host's version, tests the host, builds kymo and
+# kymo-ui, and packs them with the README, the licence and the JSON schemas
+# into dist/.
+#
+#   release.sh <platform name> <executable suffix>
+set -euo pipefail
+platform=$1
+exe=$2
+
+for manifest in host/Cargo.toml host/ui/Cargo.toml; do
+  version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$manifest" | head -1)
+  if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+    echo "tag $GITHUB_REF_NAME, $manifest at $version" >&2
+    exit 1
+  fi
+done
+
+cargo test --release --locked --manifest-path host/Cargo.toml -p kymo -p kymo-ui
+cargo build --release --locked --manifest-path host/Cargo.toml -p kymo -p kymo-ui
+
+name="kymo-$GITHUB_REF_NAME-$platform"
+mkdir -p "dist/$name/schema"
+cp "host/target/release/kymo$exe" "host/target/release/kymo-ui$exe" README.md LICENSE "dist/$name/"
+cp host/schema/*.json "dist/$name/schema/"
+cd dist
+if [ -n "$exe" ]; then
+  7z a -tzip "$name.zip" "$name" > /dev/null
+else
+  tar czf "$name.tar.gz" "$name"
+fi
+rm -r "$name"

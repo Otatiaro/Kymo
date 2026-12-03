@@ -30,7 +30,8 @@ recording into a timeline, statistics and rule checks on the host.
   `LDREX`/`STREX`; interrupts are never masked; losses are counted exactly,
   and a write overrun by a full ring lap is reported as suspect.
 - **The ring outlives the program.** It is plain RAM: a copy dumped from a
-  stopped or crashed target decodes like a recording.
+  stopped or crashed target decodes like a recording (`kymo snapshot`), up to
+  a reset, whose start-up clears it with the rest of `.bss`.
 - **Measured.** Every design choice on the target is judged by its measured
   cost in cycles, flash and RAM; the adapters' cost per kernel path is held
   against a record in CI.
@@ -166,29 +167,34 @@ through the same tracer:
 `target/zephyr/include/kymo/zephyr/trace.h` for Zephyr; each header says how
 to install it.
 
-A CMake build takes the library and an adapter as targets, from
-`target/CMakeLists.txt`:
+A CMake build takes the library and the adapters as targets, from
+`target/CMakeLists.txt`, in a project that enables C++
+(`project(app C CXX)`):
 
 ```cmake
 add_subdirectory(<kymo>/target kymo)
-target_link_libraries(app PRIVATE kymo::freertos)   # or kymo::kymo, kymo::opsy
+target_link_libraries(app PRIVATE kymo::kymo)                  # the library; kymo::opsy for OpSy
+target_link_libraries(freertos_config INTERFACE kymo::freertos) # FreeRTOSConfig.h includes its trace.h
+kymo_freertos_adapter(app)                                     # the adapter's unit, in the application
 ```
 
-`kymo::freertos` compiles the adapter's unit in the application, with its
-include paths: FreeRTOS's headers, its `FreeRTOSConfig.h` and the
-application's `kymo_freertos_trace.hpp`. For Zephyr, the repository is a
-module (`zephyr/module.yml`), which a west manifest imports:
+`kymo_freertos_adapter` compiles the adapter's unit once, in the
+application, with its include paths: FreeRTOS's headers, its
+`FreeRTOSConfig.h` and the application's `kymo_freertos_trace.hpp`. For
+Zephyr, the repository is a module (`zephyr/module.yml`), which a west
+manifest imports, at the release whose `kymo` reads its captures: the
+target and the host change their format together.
 
 ```yaml
 manifest:
   projects:
     - name: kymo
       url: https://github.com/Otatiaro/Kymo
-      revision: main
+      revision: v<version>
 ```
 
 then `CONFIG_KYMO=y`; or the application adds the repository's root to
-`ZEPHYR_EXTRA_MODULES`.
+`ZEPHYR_EXTRA_MODULES`. The Zephyr adapter runs the cycle counter itself.
 
 With an RTOS adapter, `kymo-ui` shows rows for the kernel's tasks, handlers
 and mutexes in place of a row per event type. An application event is then a
@@ -227,7 +233,7 @@ reads; a capture of another format is refused. Then:
 ```sh
 kymo events app.elf                     # the event types the ELF declares
 kymo record --probe probe-rs --chip STM32H563ZITx --elf app.elf --out run.kymo
-kymo record ... --out run.kymo --quiet  # the same, no line printed: for long runs and CI
+kymo record ... --out run.kymo --quiet  # the same, no event line printed: for long runs and CI
 kymo snapshot --probe probe-rs --chip STM32H563ZITx --elf app.elf --out crash.kymo
                                         # the ring as it stands, after a crash or kymo::freeze()
 kymo snapshot --copy ring.bin --elf app.elf --out crash.kymo   # the same, from a dump of the ring
@@ -258,7 +264,10 @@ The capture holds the ELF given to `record`, so it reads back on its own.
 http(s) URL is fetched, and `kymo-ui` opens a capture from its URL too.
 
 `record` stops on Enter, after `--duration`, or once the target is reset:
-what was written before and not read yet is reported lost. A snapshot is
+what was written before and not read yet is reported lost, and it exits
+with 5, so that a CI does not take a recording cut short for a whole one.
+A writer preempted for more than half a second in the middle of an emit,
+while others publish after it, is taken for stopped and its event lost. A snapshot is
 a capture of the ring's last lap, which every command reads; it has no
 host time to measure the frequency by, so give it `--clock`.
 

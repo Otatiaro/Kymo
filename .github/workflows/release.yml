@@ -1,11 +1,13 @@
 name: Release
 
 # A tag v<version> pushed: the host, kymo and kymo-ui, tested, built for each
-# platform the README names, packed with the README and the licence, and
-# published as the tag's release. The tag must match the versions of both
-# host/Cargo.toml and host/ui/Cargo.toml. Linux builds on Ubuntu 22.04, for
-# its older glibc; kymo needs libudev at run time there. The actions are
-# pinned by commit: the publishing job may write to the repository.
+# platform the README names, packed with the README, the licence and the
+# JSON schemas of stats and check, and published as the tag's release with
+# the SHA-256 of each archive. The tag must match the version of
+# host/Cargo.toml and host/ui/Cargo.toml. Linux builds on Ubuntu 24.04
+# runners, in an Ubuntu 22.04 container, for its older glibc; kymo needs
+# libudev at run time there. The actions are pinned by commit: the
+# publishing job may write to the repository.
 
 on:
   push:
@@ -14,72 +16,60 @@ on:
 permissions:
   contents: read
 
+env:
+  CARGO_TERM_COLOR: always
+
 jobs:
-  build:
+  linux:
     name: Build (${{ matrix.name }})
     runs-on: ${{ matrix.os }}
+    container: ubuntu:22.04
     strategy:
       fail-fast: true
       matrix:
         include:
-          - name: windows-x86_64
-            os: windows-latest
-            exe: .exe
           - name: linux-x86_64
-            os: ubuntu-22.04
-            exe: ''
+            os: ubuntu-24.04
           - name: linux-arm64
-            os: ubuntu-22.04-arm
-            exe: ''
+            os: ubuntu-24.04-arm
     steps:
+      - name: Install the build tools, libudev and Rust
+        run: |
+          set -eu
+          apt-get update
+          DEBIAN_FRONTEND=noninteractive apt-get install -y curl ca-certificates build-essential pkg-config libudev-dev
+          curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
+          echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
+
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
-      - name: The tag is the host's version
+      - name: Test, build and pack
         shell: bash
-        run: |
-          set -euo pipefail
-          for manifest in host/Cargo.toml host/ui/Cargo.toml; do
-            version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$manifest" | head -1)
-            if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-              echo "tag $GITHUB_REF_NAME, $manifest at $version" >&2
-              exit 1
-            fi
-          done
-
-      - name: Install libudev
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libudev-dev
-
-      - name: Test
-        run: cargo test --release --locked --manifest-path host/Cargo.toml -p kymo -p kymo-ui
-
-      - name: Build kymo and kymo-ui
-        run: cargo build --release --locked --manifest-path host/Cargo.toml -p kymo -p kymo-ui
-
-      - name: Pack
-        shell: bash
-        run: |
-          set -euo pipefail
-          name="kymo-$GITHUB_REF_NAME-${{ matrix.name }}"
-          mkdir -p "dist/$name"
-          cp "host/target/release/kymo${{ matrix.exe }}" "host/target/release/kymo-ui${{ matrix.exe }}" \
-            README.md LICENSE "dist/$name/"
-          cd dist
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            7z a -tzip "$name.zip" "$name" > /dev/null
-          else
-            tar czf "$name.tar.gz" "$name"
-          fi
-          rm -r "$name"
+        run: .github/release.sh "${{ matrix.name }}" ""
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ matrix.name }}
           path: dist/*
 
+  windows:
+    name: Build (windows-x86_64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+
+      - name: Test, build and pack
+        shell: bash
+        run: .github/release.sh windows-x86_64 .exe
+
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: windows-x86_64
+          path: dist/*
+
   publish:
     name: Publish
-    needs: build
+    needs: [linux, windows]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -95,9 +85,11 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
+          cd dist
+          sha256sum kymo-* > SHA256SUMS
           if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+            gh release upload "$GITHUB_REF_NAME" ./* --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
+            gh release create "$GITHUB_REF_NAME" ./* --repo "$GITHUB_REPOSITORY" \
               --title "$GITHUB_REF_NAME" --generate-notes
           fi

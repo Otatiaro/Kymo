@@ -12,8 +12,8 @@ usage: kymo --help | --version
        kymo events <elf> [--svd <file>]
        kymo decode <ring or capture> [--elf <file or URL>] [--channel <ring>] [--clock <Hz>] [--meaning] [--svd <file>]
        kymo record --probe <probe-rs|jlink|stlink|qemu> --elf <file> [options]
-       kymo snapshot (--probe <...> [--probe-id <id>] [--chip <name>] | --copy <ring>) --elf <file> --out <capture>
-                     [--elf-ref <file or URL>] [--channel <ring>] [--clock <Hz>]
+       kymo snapshot (--probe <...> [--probe-id <id>] [--chip <name>] [--speed <kHz>] | --copy <ring>)
+                     --elf <file> --out <capture> [--elf-ref <file or URL>] [--channel <ring>] [--clock <Hz>]
        kymo stats <capture> [--elf <file or URL>] [--from <s>] [--to <s>] [--clock <Hz>] [--svd <file>] [--worst <n>] [--json]
        kymo check <capture> <rules.json> [--elf <file or URL>] [--from <s>] [--to <s>] [--clock <Hz>] [--svd <file>]
        kymo mcp
@@ -74,8 +74,9 @@ from the host time of the probe's passes once the events span a second.
 record: prints the events of a running target as it writes them, drained
 from its trace ring through the probe, and the indexes lost when the ring
 overtook the probe; stops on Enter, after --duration, or once the target is
-reset, its write index back behind where it was, what it had written and
-was not read yet reported lost. A line
+reset, what it had written and was not read yet reported lost, with the exit
+status 5. Exits with 0 otherwise, 1 on an error, 2 on a command line it cannot
+parse. A line
 \"suspect <from> <to> <n>\" reports n writes overrun: interrupted for a full
 ring lap while its write index went from <from> to <to>, they may have
 written into events the probe read: events recorded near it may be wrong.
@@ -100,8 +101,9 @@ record options:
                      URL
   --clock <Hz>       the cycle counter's frequency, kept in the capture;
                      without it, measured
-  --quiet            print no event, loss or suspect line: the capture
-                     --out writes holds them
+  --quiet            print no event, loss or suspect line, only the record and
+                     end lines: the capture --out writes, which it needs,
+                     holds them
 
 snapshot: what the ring holds now, as a capture --out writes: read through
 the probe from a target stopped, crashed or frozen (kymo::freeze()), or from
@@ -614,10 +616,27 @@ fn run() -> Result<ExitCode> {
             Some((out, capture::Elf::Embedded(elf)))
         }
     };
-    let mut target = target::open(&connection)?;
-    match ring {
-        Some(ring) => record::run(target.as_mut(), &catalogue, ring, duration, out, clock, quiet)?,
-        None => record::run_swo(target.as_mut(), &catalogue, duration, out, clock)?,
+    if quiet && out.is_none() {
+        return Err(usage(
+            "--quiet prints no event: give --out, the capture that keeps them",
+        ));
     }
-    Ok(ExitCode::SUCCESS)
+    let mut target = target::open(&connection)?;
+    let reset = match ring {
+        Some(ring) => record::run(target.as_mut(), &catalogue, ring, duration, out, clock, quiet)?,
+        None => {
+            record::run_swo(target.as_mut(), &catalogue, duration, out, clock)?;
+            false
+        }
+    };
+    // A recording a reset cut short is no recording of the time asked for: a
+    // CI that checks it learns so.
+    Ok(if reset {
+        ExitCode::from(RESET)
+    } else {
+        ExitCode::SUCCESS
+    })
 }
+
+/// The exit status of a recording that ended on a reset of the target.
+const RESET: u8 = 5;

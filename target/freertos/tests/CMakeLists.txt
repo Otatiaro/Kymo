@@ -23,6 +23,11 @@ endif()
 
 set(target_dir ${CMAKE_CURRENT_SOURCE_DIR}/../..)
 set(qemu_dir ${target_dir}/tests/qemu)
+
+# The targets an application takes (target/CMakeLists.txt), as one does: the
+# kernels take kymo::freertos, the headers their FreeRTOSConfig.h includes;
+# the test application, the adapter's unit through kymo_freertos_adapter.
+add_subdirectory(${target_dir} kymo)
 set(portable ${KYMO_FREERTOS_DIR}/portable/GCC)
 
 # Per core: the QEMU machine, the linker script, the port and its sources,
@@ -58,8 +63,8 @@ function(kymo_freertos_kernel kernel cpu untraced)
 		${KYMO_FREERTOS_DIR}/event_groups.c ${KYMO_FREERTOS_DIR}/stream_buffer.c
 		${port_sources_${cpu}})
 	target_include_directories(${kernel} PUBLIC
-		${CMAKE_CURRENT_SOURCE_DIR} ${target_dir}/freertos/include
-		${KYMO_FREERTOS_DIR}/include ${port_${cpu}})
+		${CMAKE_CURRENT_SOURCE_DIR} ${KYMO_FREERTOS_DIR}/include ${port_${cpu}})
+	target_link_libraries(${kernel} PUBLIC kymo::freertos)
 	target_compile_options(${kernel} PRIVATE
 		-mcpu=${cpu} -mthumb ${float_${cpu}} -Os -g -ffunction-sections -fdata-sections)
 	if(untraced)
@@ -101,16 +106,12 @@ function(kymo_freertos_bench prefix cpu script definitions)
 	endforeach()
 endfunction()
 
-# The targets an application links (target/CMakeLists.txt): the test
-# application takes the adapter through kymo::freertos, as one does.
-add_subdirectory(${target_dir} kymo)
-
 foreach(cpu cortex-m4 cortex-m33)
 	set(kernel freertos-${cpu})
 	kymo_freertos_kernel(${kernel} ${cpu} OFF)
 	set(image freertos-${cpu}-Os)
 	kymo_freertos_image(${image} ${cpu} ${script_${cpu}} ${kernel} application.cpp)
-	target_link_libraries(${image} PRIVATE kymo::freertos)
+	kymo_freertos_adapter(${image})
 
 	# The cost bench, untraced and traced: bench/bench.cpp, on kernels of
 	# their own built with KYMO_BENCH, which leaves the assertions out.

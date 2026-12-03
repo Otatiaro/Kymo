@@ -120,9 +120,9 @@ pub struct Recorder<'a> {
     stall: Option<(u32, Instant)>,
     stall_after: Duration,
     /// The write indexes before and after a reset of the target (reset_to),
-    /// and the write index of a pass that saw one, to be confirmed.
+    /// and whether a pass saw one, to be confirmed by the next.
     reset: Option<(u32, u32)>,
-    reset_seen: Option<u32>,
+    reset_seen: bool,
 }
 
 /// The events `start..end`, read unpublished then lapped by the ring: their
@@ -187,7 +187,7 @@ impl<'a> Recorder<'a> {
             stall: None,
             stall_after: STALLED,
             reset: None,
-            reset_seen: None,
+            reset_seen: false,
         };
         let (lapped, write_index) = recorder.counters(target)?;
         recorder.lapped = lapped;
@@ -261,18 +261,15 @@ impl<'a> Recorder<'a> {
             let moved = write_index.wrapping_sub(self.pass_index) > MOST_AHEAD;
             let uncounted = lapped != 0 && lapped < self.lapped;
             if write_index == 0 || !(moved || uncounted) {
-                self.reset_seen = None;
+                self.reset_seen = false;
                 return false;
             }
             // A second pass confirms it: one read the probe got wrong does
             // not end the recording. The pass that saw it first is dropped,
             // and read again.
-            if self.reset_seen.is_none() {
-                self.reset_seen = Some(write_index);
+            if !std::mem::replace(&mut self.reset_seen, true) {
                 return true;
             }
-        }
-        if self.reset.is_none() {
             self.reset = Some((self.pass_index, write_index));
             // What was written before the reset and not yet settled can no
             // longer be: no write index read after it says the ring had not
@@ -903,6 +900,8 @@ fn stop_on_enter() -> Arc<AtomicBool> {
 /// writes what it drained. The ring holds a few tens of milliseconds of
 /// events: printing them, or a stall of the console or the disk, would
 /// otherwise delay the next pass past a lap.
+///
+/// Returns whether recording ended on a reset of the target.
 pub fn run(
     target: &mut dyn Target,
     catalogue: &Catalogue,
@@ -911,7 +910,7 @@ pub fn run(
     out: Option<(PathBuf, capture::Elf)>,
     clock: Option<u64>,
     quiet: bool,
-) -> Result<()> {
+) -> Result<bool> {
     let stop = stop_on_enter();
     raise_priority();
     let started = Instant::now();
@@ -1006,7 +1005,13 @@ pub fn run(
             target::speed_text(target),
             measured(written.timeline.measured())
         );
-        Ok(())
+        if written.still {
+            eprintln!(
+                "warning: every event reads the same timestamp: the cycle counter does not run \
+                 (kymo::enable_cycle_counter())"
+            );
+        }
+        Ok(recorder.reset().is_some())
     })
 }
 
@@ -1055,6 +1060,8 @@ struct Written {
     events: u64,
     lost: u64,
     suspects: u64,
+    /// Whether every event read the same timestamp.
+    still: bool,
 }
 
 /// Dates, writes and prints the passes as they come, until the drain stops:
@@ -1071,7 +1078,8 @@ fn write(
     use std::io::Write as _;
     let mut timeline = Timeline::new(clock);
     let (mut events, mut lost, mut suspects) = (0u64, 0u64, 0u64);
-    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
+    let mut stamps = Stamps::default();
+    let mut out = (!quiet).then(|| std::io::BufWriter::new(std::io::stdout().lock()));
     for pass in passes {
         if let Some(write_index) = pass.write_index {
             timeline.pass(pass.host_ns, write_index);
@@ -1082,43 +1090,40 @@ fn write(
                 })?;
             }
         }
-        for item in pass.items {
-            let (record, line) = match &item {
-                Item::Event(event, slots) => {
+        for item in &pass.items {
+            let cycles = match item {
+                Item::Event(event, _) => {
                     events += 1;
-                    let cycles = timeline.event(event.index, event.timestamp);
-                    let line = (!quiet).then(|| {
-                        let seconds = timeline.seconds(cycles, timeline.frequency());
-                        decode::line(&catalogue.symbols, event, cycles, seconds)
-                    });
-                    let record = Record::Event {
-                        index: event.index,
-                        slots,
-                    };
-                    (record, line)
+                    stamps.see(event.timestamp);
+                    Some(timeline.event(event.index, event.timestamp))
                 }
                 Item::Lost { from, to } => {
                     lost += u64::from(to.wrapping_sub(*from));
-                    (Record::Lost { from: *from, to: *to }, Some(format!("lost {from} {to}")))
+                    None
                 }
-                Item::Suspect { from, to, writers } => {
+                Item::Suspect { writers, .. } => {
                     suspects += u64::from(*writers);
-                    let record = Record::Suspect {
-                        from: *from,
-                        to: *to,
-                        writers: *writers,
-                    };
-                    (record, Some(format!("suspect {from} {to} {writers}")))
+                    None
                 }
             };
             if let Some(capture) = &mut capture {
-                capture.write(&record)?;
+                capture.write(&item.record())?;
             }
-            if let Some(line) = line.filter(|_| !quiet) {
-                writeln!(out, "{line}")?;
+            if let Some(out) = &mut out {
+                match (item, cycles) {
+                    (Item::Event(event, _), Some(cycles)) => {
+                        let seconds = timeline.seconds(cycles, timeline.frequency());
+                        writeln!(out, "{}", decode::line(&catalogue.symbols, event, cycles, seconds))?;
+                    }
+                    (Item::Lost { from, to }, _) => writeln!(out, "lost {from} {to}")?,
+                    (Item::Suspect { from, to, writers }, _) => writeln!(out, "suspect {from} {to} {writers}")?,
+                    _ => {}
+                }
             }
         }
-        out.flush()?;
+        if let Some(out) = &mut out {
+            out.flush()?;
+        }
         if let Some(capture) = &mut capture {
             let (host_ns, bytes) = &pass.swo;
             if !bytes.is_empty() {
@@ -1136,7 +1141,45 @@ fn write(
         events,
         lost,
         suspects,
+        still: events > 1 && stamps.still(),
     })
+}
+
+/// The timestamps of the events recorded: whether they ever moved.
+#[derive(Default)]
+struct Stamps {
+    first: Option<u32>,
+    moved: bool,
+}
+
+impl Stamps {
+    fn see(&mut self, timestamp: u32) {
+        self.moved |= *self.first.get_or_insert(timestamp) != timestamp;
+    }
+
+    /// Whether two events or more all read the same timestamp: a cycle
+    /// counter that does not run.
+    fn still(&self) -> bool {
+        self.first.is_some() && !self.moved
+    }
+}
+
+impl Item<'_> {
+    /// The record of the capture that keeps this item.
+    pub fn record(&self) -> Record<'_> {
+        match self {
+            Item::Event(event, slots) => Record::Event {
+                index: event.index,
+                slots,
+            },
+            Item::Lost { from, to } => Record::Lost { from: *from, to: *to },
+            Item::Suspect { from, to, writers } => Record::Suspect {
+                from: *from,
+                to: *to,
+                writers: *writers,
+            },
+        }
+    }
 }
 
 /// What a target read as zeros means.

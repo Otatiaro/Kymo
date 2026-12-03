@@ -68,9 +68,14 @@ std::uint32_t exception()
 	return ipsr;
 }
 
-/** @brief The kernel starts: the idle thread, before the threads exist. */
+/**
+ * @brief The kernel starts: the cycle counter run, which the application
+ *        cannot do before the kernel's first events; then the idle thread,
+ *        before the threads exist.
+ */
 int kymo_zephyr_start()
 {
+	kymo::enable_cycle_counter();
 	trace::emit(starting{sys_clock_hw_cycles_per_sec(), &z_idle_threads[0]});
 	return 0;
 }

@@ -12,7 +12,7 @@
 //! the last lap that no event holds are lost.
 
 use crate::capture::{self, Record, Writer};
-use crate::decode::{self, Decoded};
+use crate::decode;
 use crate::events::{Catalogue, Ring};
 use crate::target::{Result, Target};
 use std::path::Path;
@@ -27,20 +27,9 @@ pub struct Snapshot<'a> {
     pub next: u32,
 }
 
-pub enum Item<'a> {
-    Event(Decoded<'a>, Vec<u8>),
-    Lost {
-        from: u32,
-        to: u32,
-    },
-    /// `writers` writers the ring lapped while the probe read it, from the
-    /// write index `from` to `to`: events near them may hold their bytes.
-    Suspect {
-        from: u32,
-        to: u32,
-        writers: u32,
-    },
-}
+/// What a snapshot yields, as a recording does: an event, the indexes no
+/// event holds, and the writers the ring lapped while the probe read it.
+pub use crate::record::Item;
 
 /// The ring's counters, read again once the copy is taken: its write index
 /// and the count of writers it lapped (the copy's own for a dump).
@@ -136,18 +125,7 @@ pub fn write(snapshot: &Snapshot, ring: &Ring, out: &Path, elf: capture::Elf, cl
     };
     let mut capture = Writer::create(out, &header)?;
     for item in &snapshot.items {
-        capture.write(&match item {
-            Item::Event(event, slots) => Record::Event {
-                index: event.index,
-                slots,
-            },
-            Item::Lost { from, to } => Record::Lost { from: *from, to: *to },
-            Item::Suspect { from, to, writers } => Record::Suspect {
-                from: *from,
-                to: *to,
-                writers: *writers,
-            },
-        })?;
+        capture.write(&item.record())?;
     }
     capture.write(&Record::End { next: snapshot.next })?;
     capture.finish()
