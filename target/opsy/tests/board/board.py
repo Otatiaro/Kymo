@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Record board.cpp on a NUCLEO-H563ZI through its ST-Link, and check the trace.
 
-    board.py --image I --host KYMO --probe-rs P --probe-id SERIAL [--seconds 30]
+    board.py --image I --host KYMO --probe-rs P --probe-id SERIAL [--seconds 30] [--interrupts-on-swo]
 
 Flashes the image with probe-rs, records it with `kymo record` for the given
 time through probe-rs, the cycle counter's frequency measured, and decodes the
@@ -36,9 +36,18 @@ instances, the application's `sampling` durations among them, bounded by
   8 MBd, the exceptions traced and a tick every 16384 cycles. The comparators keep their functions
   across the reset: what the run before left is freed, and a debugger's
   watchpoint, written before the reset, is kept.
+
+With --interrupts-on-swo, for the image built with
+KYMO_BOARD_INTERRUPTS_ON_SWO, which disables the interrupts family: that the
+ring holds no event of it, the nesting and the timer's period read from the
+exception packets SWO dates, in cycles, and that the sampler's wakes within
+SWO's coverage are caused by the timer's handler, which only SWO traces, but
+no more than the ones `decode --meaning` says a delayed timestamp leaves
+uncertain.
 """
 
 import argparse
+import bisect
 import json
 import os
 import re
@@ -47,7 +56,8 @@ import sys
 import tempfile
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "trace"))
-from trace import SAMPLING, parse, check, check_rules, check_stats  # noqa: E402
+from trace import DEFAULT_FAMILIES, SAMPLING, parse, check, check_rules, check_stats, interrupt_names  # noqa: E402
+from oracle import interrupt_name, nest, swo  # noqa: E402
 
 CHIP = "STM32H563ZITx"
 TICK_FIELDS = (1 << 22) | (1 << 9) | (0xF << 1)  # DWT_CTRL's CYCEVTENA, CYCTAP, POSTPRESET
@@ -56,6 +66,12 @@ PERIOD_CYCLES = 8000  # of the core's 8 MHz
 TIMER = "app::(anonymous namespace)::timer_isr"
 NESTED = "app::(anonymous namespace)::nested_isr"
 SETPOINT = "app::(anonymous namespace)::setpoint"
+SAMPLER = "app::(anonymous namespace)::g_sampler"
+# A wake line of `kymo decode --meaning`; names may hold spaces.
+WAKE = re.compile(r"wake at=(?P<at>\S+) task=(?P<task>.+) reason=(?P<reason>\S+) cause=(?P<cause>.+)")
+# TIM2 and TIM3's line, by exception number.
+TIMER_EXCEPTION = 16 + 45
+NESTED_EXCEPTION = 16 + 46
 PEAK = 10000  # micrometres
 # A debugger's watchpoint on the most capable comparator, 3, which the system
 # reset keeps: a write to the flash's last word, which never comes, raises a
@@ -136,6 +152,71 @@ def check_board(output: str) -> list[str]:
         errors.append(f"the timer's period is {cycles:.4f} cycles, not {PERIOD_CYCLES}")
     if abs(deviation) > 1e-4:
         errors.append(f"the timer's period deviates by {deviation:+.2e} from {PERIOD} s")
+    return errors
+
+
+def check_board_swo(decoded: str, meaning: str, uncertain: int, timer_name: str) -> list[str]:
+    """Nesting and the timer's period from the exception packets SWO dates, in
+    cycles, within its coverage; and the sampler's wakes within the coverage:
+    caused by the timer's handler, named `timer_name`, but no more than the
+    `uncertain` ones a delayed timestamp leaves in doubt."""
+    errors = []
+    covered, _, packets = swo(decoded)
+    lines, contradictions = nest(covered, packets)
+    if contradictions:
+        errors.append(f"{len(contradictions)} exception packets contradict the nesting")
+    timers = sorted((since, to) for number, since, to, *_ in lines if number == TIMER_EXCEPTION)
+    nested = sorted((since, to) for number, since, to, *_ in lines if number == NESTED_EXCEPTION)
+    # The nested spans whose entry falls within each timer span, found by entry.
+    nested_entries = [since[0] for since, _ in nested]
+
+    def nested_in(since, to):
+        first, last = bisect.bisect_right(nested_entries, since[0]), bisect.bisect_left(nested_entries, to[0])
+        return sum(1 for _, high in nested[first:last] if high[0] < to[0])
+
+    unnested = sum(1 for since, to in timers if not since[1] and not to[1] and nested_in(since, to) != 1)
+    if unnested:
+        errors.append(f"{unnested} timer periods without exactly one nested interrupt")
+    entries = [since[0] for since, _ in timers if not since[1]]
+    # Within a stretch of the coverage, an interval between two entries is one period.
+    stretch = [next(n for n, (low, high) in enumerate(covered) if low <= entry <= high) for entry in entries]
+    intervals = [b - a for (a, s), (b, t) in zip(zip(entries, stretch), zip(entries[1:], stretch[1:])) if s == t]
+    strays = sum(1 for interval in intervals if round(interval / PERIOD_CYCLES) != 1)
+    if strays:
+        errors.append(f"{strays} intervals between timer entries are not one period")
+    if len(intervals) < 2:
+        return errors + [f"{len(entries)} timer entries on SWO"]
+    print(f"SWO: {len(entries)} timer entries, {len(nested)} nested; intervals of {min(intervals)} to "
+          f"{max(intervals)} cycles, {sum(intervals) / len(intervals):.4f} on average")
+    if abs(sum(intervals) / len(intervals) - PERIOD_CYCLES) > 0.1:
+        errors.append(f"the timer's intervals average {sum(intervals) / len(intervals):.4f} cycles, "
+                      f"not {PERIOD_CYCLES}")
+    # The sampler is woken by the timer, through the condition variable: a
+    # wake within a span of the timer SWO dates is caused by it.
+    cycles = {int(words[1].split("-")[0]): int(words[2]) for words in (line.split() for line in decoded.splitlines())
+              if words[:1] == ["event"]}
+    timer_spans = sorted((since[0], to[0]) for number, since, to, delayed, *_ in lines
+                         if number == TIMER_EXCEPTION and not delayed)
+    timer_entries = [low for low, _ in timer_spans]
+    causes, outside = {}, {}
+    for line in meaning.splitlines():
+        wake = WAKE.fullmatch(line)
+        if wake and wake["task"] == SAMPLER and wake["reason"] == "notified" and wake["at"] != "lost":
+            at = cycles[int(wake["at"])]
+            holding = bisect.bisect_right(timer_entries, at)
+            if holding and at < timer_spans[holding - 1][1]:
+                causes[wake["cause"]] = causes.get(wake["cause"], 0) + 1
+            elif any(low < at < high for low, high in covered):
+                outside[wake["cause"]] = outside.get(wake["cause"], 0) + 1
+    timer = causes.get(f"handler:{timer_name}", 0)
+    # Outside the timer's spans that no delayed timestamp dates, the wakes
+    # caused by it are those of its spans that one does.
+    others = sum(count for cause, count in (*causes.items(), *outside.items()) if cause != f"handler:{timer_name}")
+    print(f"the sampler's wakes within a span of the timer on SWO, by cause: {causes}; "
+          f"within the coverage, outside the timer: {outside}; {uncertain} uncertain by a delayed timestamp")
+    if timer == 0 or others > uncertain:
+        errors.append(f"the sampler's wakes within the coverage not the timer's: {others}, more than the "
+                      f"{uncertain} a delayed timestamp leaves uncertain; within its spans {causes}, outside {outside}")
     return errors
 
 
@@ -236,6 +317,8 @@ def main() -> int:
     parser.add_argument("--probe-id", required=True)
     parser.add_argument("--nm", required=True)
     parser.add_argument("--seconds", type=int, default=30)
+    parser.add_argument("--interrupts-on-swo", action="store_true",
+                        help="the image disables the interrupts family: SWO alone traces the handlers")
     args = parser.parse_args()
 
     probe = f"0483:374e:{args.probe_id}"
@@ -270,7 +353,20 @@ def main() -> int:
             print(decode.stderr)
             print("kymo decode failed")
             return 1
-        errors = (dwt_errors + check(decode.stdout) + check_board(decode.stdout)
+        if args.interrupts_on_swo:
+            meaning = subprocess.run([args.host, "decode", capture, "--meaning"], capture_output=True, text=True,
+                                     encoding="utf-8")
+            if meaning.returncode != 0:
+                print(meaning.stderr)
+                print("kymo decode --meaning failed")
+                return 1
+            timer_name = interrupt_name(TIMER_EXCEPTION, interrupt_names(args.host, args.image))
+            left = re.search(r"leaves uncertain: (\d+)", meaning.stderr)
+            board = (check(decode.stdout, DEFAULT_FAMILIES - {"interrupts"})
+                     + check_board_swo(decode.stdout, meaning.stdout, int(left[1]) if left else 0, timer_name))
+        else:
+            board = check(decode.stdout) + check_board(decode.stdout)
+        errors = (dwt_errors + board
                   + check_setpoints(args.host, capture, decode.stdout)
                   + check_stats(args.host, args.image, capture, {SAMPLING: None})
                   + check_rules(args.host, args.image, capture))

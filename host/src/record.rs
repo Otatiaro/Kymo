@@ -1223,7 +1223,8 @@ pub fn line(symbols: &Symbols, element: &Element) -> String {
 /// cycles of its first anchor and its last, `swo <first> <last>`, each gap
 /// between two anchors, `gap <from> <to>`, then each exception packet in
 /// the order of the stream, `exception <cycles> <number>
-/// entered|exited|returned`.
+/// entered|exited|returned`, followed by ` delayed <cycles>` when its
+/// timestamp is: the cycles of the timestamp before, after which it came.
 pub fn swo_lines(watched: &crate::swo::Watched) -> Vec<String> {
     if watched.exceptions.is_empty() {
         return Vec::new();
@@ -1239,7 +1240,10 @@ pub fn swo_lines(watched: &crate::swo::Watched) -> Vec<String> {
             crate::itm::Function::Exited => "exited",
             crate::itm::Function::Returned => "returned",
         };
-        format!("exception {} {} {function}", packet.cycles, packet.number)
+        let delayed = packet
+            .delayed
+            .map_or_else(String::new, |before| format!(" delayed {before}"));
+        format!("exception {} {} {function}{delayed}", packet.cycles, packet.number)
     });
     covered.chain(packets).collect()
 }

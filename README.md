@@ -363,6 +363,38 @@ measures that cost on SWO's handler: `adapter_entry`, from SWO's entry to
 `isr_enter`, and `adapter_exit`, from `isr_exit` to SWO's exit, for each run
 of the adapter held whole in a span of SWO.
 
+Within SWO's coverage, a task woken, or an application event emitted, in a
+handler the adapter does not trace is the SWO handler's: the innermost one
+open at its cycles, entered after the innermost handler the adapter has open.
+The kernel's handlers (SVCall and PendSV, and SysTick on OpSy) are left out,
+as the adapter leaves them out: what they emit is the context's they
+interrupt. A wake in the kernel's tick, FreeRTOS's or Zephyr's SysTick, is by
+a delay that ran out; a fault in an exception no handler was entered for is
+in the SWO's handler for it. In a cause or a context, a handler the SWO traces
+is named by its interrupt alone, `handler:TIM2`, whether the adapter traces it
+too or not: a cause reads the same in both configurations, and a `kymo check`
+rule on it holds for both. Outside the coverage, before the first anchor and
+in the gaps, a handler the adapter does not trace hides in the context it
+interrupts. An exception packet the ITM dates by a delayed timestamp
+(`delayed <cycles>` in `kymo decode`, the timestamp before it) came between
+the two: its handler only may run there, and what comes there is the
+innermost handler's that surely runs, or else the adapter's context;
+`decode --meaning` and `stats` warn of how many it leaves uncertain. The MCP
+server's `context` lists the SWO's handlers open at the instant, and
+`subject` finds a handler both channels trace by any of its names.
+
+An application that calls `exceptions()` may then leave the handlers to SWO:
+`kymo::disable(kymo::family::interrupts)` after it, and the adapter's
+`isr_enter` and `isr_exit` leave the ring, with the warning that a handler is
+traced twice. It is the application's choice, not a default: a core without
+SWO (Cortex-M0, M0+), a probe that does not receive it, or a handler that
+matters before the first anchor keeps the family. What it saves follows the
+share of the interrupts family in the ring: on OpSy's board image
+(`target/opsy/tests/board`, a 1 kHz timer with a nested interrupt, an 8 MHz
+core), the ring holds 24 % fewer events, each handler runs about 65 cycles
+shorter, no slot is lost either way, and the wakes keep their causes; SWO
+carries the same 105 KB/s either way, its exceptions traced in both.
+
 SWO is read on every pass, between two reads of the ring, so the ring is
 drained less often: on an ST-Link V3 at 24 MHz SWD, a read takes about 160 µs
 and the passes drop by about 15 %. A ring that loses slots at the limit loses

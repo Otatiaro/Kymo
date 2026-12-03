@@ -586,6 +586,143 @@ fn a_task_created_where_one_was_deleted_is_another() {
 }
 
 #[test]
+fn the_swo_gives_the_wakes_their_handler_when_the_adapter_traces_none() {
+    use crate::opsy::tests::{ENTERED, EXITED, RETURNED, watched};
+    // The interrupts family off: no isr_enter. The SWO covers 50 to 225.
+    let steps = started(&[
+        // 8: PING delays; SysTick (15) wakes it.
+        ("task_delay", &[5]),
+        ("task_switched_in", &[B]),
+        ("moved_task_to_ready_state", &[A]),
+        ("task_switched_in", &[A]),
+        // 12: PING waits on Q; TIM2 (61) sends to it.
+        ("blocking_on_queue_receive", &[Q]),
+        ("task_switched_in", &[B]),
+        ("tick", &[]),
+        ("moved_task_to_ready_state", &[A]),
+        ("task_switched_in", &[A]),
+        // 17: PING waits on Q; PONG sends to it, PendSV open.
+        ("blocking_on_queue_receive", &[Q]),
+        ("task_switched_in", &[B]),
+        ("moved_task_to_ready_state", &[A]),
+        ("task_switched_in", &[A]),
+        // 21: past the coverage, the tick hides in PONG.
+        ("task_delay", &[5]),
+        ("task_switched_in", &[B]),
+        ("moved_task_to_ready_state", &[A]),
+    ]);
+    let packets = [
+        (0, RETURNED, 60),
+        (15, ENTERED, 95),
+        (15, EXITED, 105),
+        (0, RETURNED, 105),
+        (61, ENTERED, 135),
+        (61, EXITED, 155),
+        (0, RETURNED, 155),
+        (14, ENTERED, 185),
+        (14, EXITED, 195),
+        (0, RETURNED, 195),
+        (15, ENTERED, 225),
+    ];
+    let catalogue = catalogue();
+    let mut trace = trace(&catalogue, &steps);
+    trace.watched = Some(watched((50, 225), &packets));
+    let meaning = Meaning::of_trace(&catalogue, &trace).unwrap();
+    let wakes: Vec<String> = lines(&trace, &meaning)
+        .into_iter()
+        .filter(|line| line.starts_with("wake "))
+        .collect();
+    assert_eq!(
+        wakes,
+        [
+            "wake at=1 task=PING reason=created cause=unknown",
+            "wake at=3 task=PONG reason=created cause=unknown",
+            "wake at=10 task=PING reason=delay cause=elapsed",
+            "wake at=15 task=PING reason=queue_receive cause=handler:TIM2",
+            "wake at=19 task=PING reason=queue_receive cause=task:PONG",
+            "wake at=23 task=PING reason=delay cause=task:PONG",
+        ]
+    );
+    let instant = meaning.instants[0];
+    assert_eq!(
+        (instant.edge.element, meaning.place(instant.context)),
+        (14, ("handler", "TIM2".to_owned()))
+    );
+}
+
+#[test]
+fn the_swo_s_innermost_handler_decides_between_the_tick_and_another() {
+    use crate::opsy::tests::{ENTERED, EXITED, RETURNED, watched};
+    let steps = started(&[
+        // 8: woken in SVCall, the kernel's: PONG's.
+        ("task_delay", &[5]),
+        ("task_switched_in", &[B]),
+        ("moved_task_to_ready_state", &[A]),
+        ("task_switched_in", &[A]),
+        // 12: woken in TIM2 nested in SysTick: TIM2's.
+        ("task_delay", &[5]),
+        ("task_switched_in", &[B]),
+        ("moved_task_to_ready_state", &[A]),
+        ("task_switched_in", &[A]),
+        // 16: woken in SysTick nested in TIM2: a delay that ran out.
+        ("task_delay", &[5]),
+        ("task_switched_in", &[B]),
+        ("moved_task_to_ready_state", &[A]),
+    ]);
+    let packets = [
+        (0, RETURNED, 60),
+        (11, ENTERED, 95),
+        (11, EXITED, 105),
+        (0, RETURNED, 105),
+        (15, ENTERED, 135),
+        (61, ENTERED, 138),
+        (61, EXITED, 145),
+        (15, RETURNED, 145),
+        (15, EXITED, 150),
+        (0, RETURNED, 150),
+        (61, ENTERED, 175),
+        (15, ENTERED, 178),
+        (15, EXITED, 185),
+        (61, RETURNED, 185),
+        (61, EXITED, 190),
+        (0, RETURNED, 190),
+    ];
+    let catalogue = catalogue();
+    let mut trace = trace(&catalogue, &steps);
+    trace.watched = Some(watched((50, 200), &packets));
+    let meaning = Meaning::of_trace(&catalogue, &trace).unwrap();
+    let causes: Vec<String> = meaning.wakes[2..]
+        .iter()
+        .map(|wake| meaning.cause(wake.cause))
+        .collect();
+    assert_eq!(causes, ["task:PONG", "handler:TIM2", "elapsed"]);
+}
+
+#[test]
+fn a_tick_dated_by_a_delayed_timestamp_decides_nothing() {
+    use crate::opsy::tests::{ENTERED, EXITED, RETURNED, watched};
+    let steps = started(&[
+        ("task_delay", &[5]),
+        ("task_switched_in", &[B]),
+        ("moved_task_to_ready_state", &[A]),
+    ]);
+    let packets = [
+        (0, RETURNED, 60),
+        (15, ENTERED, 95),
+        (15, EXITED, 105),
+        (0, RETURNED, 105),
+    ];
+    let catalogue = catalogue();
+    let mut trace = trace(&catalogue, &steps);
+    let mut watched = watched((50, 200), &packets);
+    watched.exceptions[2].delayed = Some(95);
+    trace.watched = Some(watched);
+    let meaning = Meaning::of_trace(&catalogue, &trace).unwrap();
+    assert_eq!(meaning.cause(meaning.wakes[2].cause), "task:PONG");
+    assert_eq!(meaning.uncertain, 1);
+}
+
+#[test]
 fn an_image_with_both_adapters_is_refused() {
     let mut catalogue = catalogue();
     let mut opsy = catalogue.events[&1].clone();

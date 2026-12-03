@@ -14,19 +14,19 @@
 //!   `queue_receive`, `queue_send`, `queue_peek`, `notify_take`,
 //!   `notify_wait`, `event_group_sync`, `event_group_wait_bits`,
 //!   `stream_buffer_send`, `stream_buffer_receive`, `mutex`, `suspend`.
-//! - A wake emitted in SysTick, exception 15, is by a delay that ran out.
+//! - A wake emitted in SysTick, exception 15, is by a delay that ran out,
+//!   whether the adapter or the SWO says SysTick runs.
+//! - SVCall and PendSV are the kernel's handlers.
 //! - The scheduler's start gives the idle task.
 //! - task_resume, queue_send and task_notify make no span: the wake that
 //!   follows them gives their context.
 
 use crate::events::Catalogue;
-use crate::meaning::{Dialect, Field, Hook, Precedence};
+use crate::meaning::{Dialect, Field, Hook, PENDSV, Precedence, SVCALL, SYSTICK};
 use crate::target::Result;
 use std::collections::HashMap;
 
 pub(crate) const PREFIX: &str = "kymo::freertos::";
-/// SysTick's exception number.
-const SYSTICK: u16 = 15;
 
 /// The hooks among the catalogue's events, by type id. An adapter event
 /// without a field the host reads is an error: host and adapter disagree.
@@ -102,6 +102,7 @@ pub(crate) fn dialect(catalogue: &Catalogue) -> Result<Dialect> {
         hooks,
         elapsed: &[],
         tick: Some(SYSTICK),
+        kernel: &[SVCALL, PENDSV],
         requeue: true,
         confirm_blocks: false,
         precedence: Precedence::HigherIsHigher,

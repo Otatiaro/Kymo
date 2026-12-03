@@ -572,7 +572,7 @@ fn run() -> Result<ExitCode> {
                 if spans {
                     let trace = Trace::read(&catalogue, &bytes, clock)?;
                     let kernel = meaning::Meaning::of_trace(&catalogue, &trace)?;
-                    if let Some(warning) = kernel.double_trace() {
+                    for warning in kernel.warnings() {
                         eprintln!("warning: {warning}");
                     }
                     for line in meaning::lines(&trace, &kernel) {

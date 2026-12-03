@@ -989,3 +989,132 @@ fn serve_answers_line_by_line() {
         "{\"jsonrpc\":\"2.0\",\"id\":1,\"result\":{}}\n{\"jsonrpc\":\"2.0\",\"id\":2,\"result\":{}}\n"
     );
 }
+
+/// OpSy's `steps`, 10 cycles apart, with the exception `packets` the SWO
+/// dates from 0 to 100, loaded as a capture is.
+fn loaded_with_swo(steps: &[(&str, &[u32])], packets: &[(u16, crate::itm::Function, i64)]) -> Loaded {
+    let catalogue: &'static Catalogue = Box::leak(Box::new(crate::opsy::tests::catalogue()));
+    let mut trace = crate::opsy::tests::trace(catalogue, 0, steps);
+    trace.watched = Some(crate::opsy::tests::watched((0, 100), packets));
+    Loaded::new(catalogue, trace, "image".to_owned())
+}
+
+use crate::opsy::tests::{ENTERED, EXITED, RETURNED};
+
+/// `context` lists the handlers the SWO has open at the instant, and the
+/// wakes they cause, when the adapter traces none.
+#[test]
+fn context_tells_the_swo_s_handlers_open() {
+    let loaded = loaded_with_swo(
+        &[
+            ("task_started", &[TASK]),
+            ("task_ready", &[OTHER, NOTIFIED]),
+            ("task_started", &[TASK]),
+        ],
+        &[(0, RETURNED, 1), (63, ENTERED, 5), (63, EXITED, 25), (0, RETURNED, 25)],
+    );
+    let lines = tools::state(&loaded, 2, 2);
+    assert!(
+        lines.contains(&"handler IRQ47, depth 0, since #0, 15 ago".to_owned()),
+        "{lines:?}"
+    );
+    assert!(
+        lines
+            .iter()
+            .any(|line| line.contains("0x20000200, woken by notified, cause handler:IRQ47")),
+        "{lines:?}"
+    );
+}
+
+/// `subject` finds a handler both channels trace by its handler's name,
+/// under its SWO subject, which holds its runs.
+#[test]
+fn subject_finds_a_handler_both_channels_trace_under_the_swo_s_subject() {
+    let loaded = loaded_with_swo(
+        &[
+            ("task_started", &[TASK]),
+            ("isr_enter", &[HANDLER, 61]),
+            ("isr_exit", &[HANDLER]),
+            ("isr_enter", &[HANDLER, 61]),
+            ("isr_exit", &[HANDLER]),
+        ],
+        &[
+            (0, RETURNED, 1),
+            (61, ENTERED, 8),
+            (61, EXITED, 22),
+            (0, RETURNED, 22),
+            (61, ENTERED, 28),
+            (61, EXITED, 42),
+            (0, RETURNED, 42),
+        ],
+    );
+    // By the handler, the interrupt, or the adapter's full subject.
+    for name in ["0x08000401", "TIM2", "0x08000401 (TIM2)"] {
+        let lines = tools::subject_lines(&loaded, name, 0, usize::MAX, 10).unwrap();
+        assert!(
+            lines.starts_with("handler TIM2 (0x08000401): 2 runs"),
+            "{name}: {lines}"
+        );
+    }
+    // summary lists the handler once, under its SWO subject.
+    let summary = tools::kernel_summary(loaded.catalogue, &loaded.trace);
+    assert!(
+        summary.contains(&"handlers: TIM2 (0x08000401)".to_owned()),
+        "{summary:?}"
+    );
+}
+
+/// `subject` pages on even when more runs than a page start after one
+/// event: the page holds them all, and the next starts after them.
+#[test]
+fn subject_pages_on_past_the_runs_after_one_event() {
+    let loaded = loaded_with_swo(
+        &[
+            ("task_started", &[TASK]),
+            ("task_started", &[OTHER]),
+            ("task_started", &[TASK]),
+        ],
+        &[
+            (0, RETURNED, 1),
+            (63, ENTERED, 11),
+            (63, EXITED, 12),
+            (63, ENTERED, 13),
+            (63, EXITED, 14),
+            (63, ENTERED, 15),
+            (63, EXITED, 16),
+            (0, RETURNED, 16),
+            (63, ENTERED, 21),
+            (63, EXITED, 22),
+            (0, RETURNED, 22),
+        ],
+    );
+    let lines = tools::subject_lines(&loaded, "IRQ47", 0, usize::MAX, 2).unwrap();
+    let lines: Vec<&str> = lines.lines().collect();
+    assert_eq!(lines.len(), 5, "{lines:?}");
+    assert_eq!(lines[4], "3 of 4 runs; the rest with from=#2");
+}
+
+/// `subject` gives each run of an SWO handler its own values, two runs
+/// after one event included.
+#[test]
+fn subject_tells_apart_the_swo_s_runs_after_one_event() {
+    let loaded = loaded_with_swo(
+        &[
+            ("task_started", &[TASK]),
+            ("task_started", &[OTHER]),
+            ("task_started", &[TASK]),
+        ],
+        &[
+            (0, RETURNED, 1),
+            (63, ENTERED, 11),
+            (63, EXITED, 13),
+            (0, RETURNED, 13),
+            (63, ENTERED, 15),
+            (63, EXITED, 18),
+            (0, RETURNED, 18),
+        ],
+    );
+    let lines = tools::subject_lines(&loaded, "IRQ47", 0, usize::MAX, 10).unwrap();
+    assert!(lines.contains("gross 2, net 2,"), "{lines}");
+    assert!(lines.contains("gross 3, net 3,"), "{lines}");
+}

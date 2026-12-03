@@ -10,6 +10,7 @@ fn packets(list: &[(u16, Function, i64)]) -> Vec<Exception> {
             number,
             function,
             cycles,
+            delayed: None,
         })
         .collect()
 }
@@ -28,7 +29,39 @@ fn line(exception: u16, depth: Option<usize>, from: At, to: At) -> Line {
         depth,
         from,
         to,
+        delayed: false,
+        earliest: from.cycles,
+        sure: to.cycles,
     }
+}
+
+#[test]
+fn a_span_with_a_delayed_bound_is_delayed_and_may_start_earlier() {
+    // TIM2's entry, dated 20, came after the timestamp at 12; IRQ46's exit
+    // is delayed.
+    let mut exceptions = packets(&[
+        (61, ENTERED, 20),
+        (61, EXITED, 30),
+        (62, ENTERED, 40),
+        (62, EXITED, 50),
+        (0, RETURNED, 50),
+    ]);
+    exceptions[0].delayed = Some(12);
+    exceptions[3].delayed = Some(45);
+    let lines = nest(&exceptions, &[(0, 100)]).lines;
+    let bounds: Vec<(u16, bool, i64, i64)> = lines
+        .iter()
+        .map(|line| (line.exception, line.delayed, line.earliest, line.sure))
+        .collect();
+    // TIM2 surely runs from 20 to 30, IRQ46 from 40 to 45.
+    assert_eq!(bounds, [(61, true, 12, 30), (62, true, 40, 45)]);
+    assert!(lines[0].may_hold(12) && !lines[0].holds(12) && lines[0].holds(20) && !lines[0].may_hold(30));
+    assert!(lines[1].holds(44) && !lines[1].holds(45) && lines[1].may_hold(49));
+    // An entry delayed still open at the end of the stretch.
+    let mut open = packets(&[(61, ENTERED, 20)]);
+    open[0].delayed = Some(12);
+    let lines = nest(&open, &[(0, 100)]).lines;
+    assert_eq!((lines[0].delayed, lines[0].earliest, lines[0].sure), (true, 12, 100));
 }
 
 #[test]

@@ -134,29 +134,39 @@ if(KYMO_OPSY_BOARD)
 	if(NOT OPSY_TARGET STREQUAL "m33")
 		message(FATAL_ERROR "board/ runs on the STM32H563, a Cortex-M33: OPSY_TARGET must be m33")
 	endif()
-	add_executable(opsy_board
-		${KYMO_OPSY_DIR}/scheduler.cpp
-		${KYMO_OPSY_DIR}/tests/qemu/startup.cpp
-		${CMAKE_CURRENT_SOURCE_DIR}/board/board.cpp)
 	get_directory_property(OPSY_CPU_FLAGS DIRECTORY ${KYMO_OPSY_DIR}/tests/qemu DEFINITION OPSY_CPU_FLAGS)
 	get_directory_property(OPSY_ROOT DIRECTORY ${KYMO_OPSY_DIR}/tests/qemu DEFINITION OPSY_ROOT)
 	set(OPSY_LINKER_SCRIPT_PATH ${KYMO_OPSY_DIR}/tests/qemu/bench/stm32h563zi.ld)
-	opsy_qemu_image(opsy_board)
-	# What OpSy's directory adds to its own images: debug information and the
-	# optimisation level.
-	target_compile_options(opsy_board PRIVATE -g ${OPSY_OPTIMISATION})
-	# 80 ms of the board's 12,600 slots a second: a probe read on a Windows
-	# host stalls for 20 ms at times, longer than the 256 slots of the other
-	# images last.
-	target_compile_definitions(opsy_board PRIVATE KYMO_TEST_RING_SLOTS=1024)
-	target_include_directories(opsy_board PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/traced ${KYMO_OPSY_DIR}/tests/qemu ${kymo_include})
 	find_program(KYMO_PROBE_RS probe-rs)
+	# opsy_board, and opsy_board_swo, which leaves the handlers to SWO alone
+	# (KYMO_BOARD_INTERRUPTS_ON_SWO): the interrupts family off.
+	foreach(image opsy_board opsy_board_swo)
+		add_executable(${image}
+			${KYMO_OPSY_DIR}/scheduler.cpp
+			${KYMO_OPSY_DIR}/tests/qemu/startup.cpp
+			${CMAKE_CURRENT_SOURCE_DIR}/board/board.cpp)
+		opsy_qemu_image(${image})
+		# What OpSy's directory adds to its own images: debug information and
+		# the optimisation level.
+		target_compile_options(${image} PRIVATE -g ${OPSY_OPTIMISATION})
+		# 80 ms of the board's 12,600 slots a second: a probe read on a
+		# Windows host stalls for 20 ms at times, longer than the 256 slots of
+		# the other images last.
+		target_compile_definitions(${image} PRIVATE KYMO_TEST_RING_SLOTS=1024)
+		target_include_directories(${image} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/traced ${KYMO_OPSY_DIR}/tests/qemu ${kymo_include})
+	endforeach()
+	target_compile_definitions(opsy_board_swo PRIVATE KYMO_BOARD_INTERRUPTS_ON_SWO)
 	add_test(NAME opsy_board_h563
 		COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/board/board.py
 			--image $<TARGET_FILE:opsy_board> --host ${KYMO_HOST}
 			--probe-rs ${KYMO_PROBE_RS} --probe-id ${KYMO_OPSY_BOARD} --nm ${CMAKE_NM})
+	add_test(NAME opsy_board_swo_h563
+		COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/board/board.py --interrupts-on-swo
+			--image $<TARGET_FILE:opsy_board_swo> --host ${KYMO_HOST}
+			--probe-rs ${KYMO_PROBE_RS} --probe-id ${KYMO_OPSY_BOARD} --nm ${CMAKE_NM})
 	# The adapter keeps the idle awake: the host never reads the target as zeros.
-	set_tests_properties(opsy_board_h563 PROPERTIES TIMEOUT 300 FAIL_REGULAR_EXPRESSION "read as zeros")
+	set_tests_properties(opsy_board_h563 opsy_board_swo_h563 PROPERTIES
+		TIMEOUT 300 FAIL_REGULAR_EXPRESSION "read as zeros")
 
 	# A program of the same board in several namespaces (board/modules.cpp),
 	# to record and view by namespace: built, not checked.
@@ -200,4 +210,7 @@ if(KYMO_OPSY_BOARD)
 			--image $<TARGET_FILE:opsy_board_controller> --host ${KYMO_HOST}
 			--probe-rs ${KYMO_PROBE_RS} --probe-id ${KYMO_OPSY_BOARD})
 	set_tests_properties(opsy_board_controller_h563 PROPERTIES TIMEOUT 120)
+	# One board and one probe: the tests take them one at a time, even under ctest -j.
+	set_tests_properties(opsy_board_h563 opsy_board_swo_h563 opsy_board_fault_h563 opsy_board_controller_h563
+		PROPERTIES RESOURCE_LOCK nucleo_h563)
 endif()

@@ -6,7 +6,7 @@ use crate::model::Element;
 use crate::words::Words;
 use crate::{check, durations, events, intervals, meaning, record, stats};
 use serde_json::{Map, Value, json};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::Path;
 use std::rc::Rc;
 
@@ -572,28 +572,7 @@ fn summary(captures: &mut Captures, arguments: &Arguments) -> Result<String, Str
         (Some(hz), Some((measured, _))) => format!("frequency {hz:.0} Hz; measured {measured:.0} Hz"),
         (Some(hz), None) => format!("frequency {hz:.0} Hz"),
     });
-    match meaning::Meaning::new(catalogue, trace.first) {
-        Err(error) => lines.push(format!("kernel: {error}")),
-        Ok(kernel) if !kernel.traced() => lines.push("kernel: no adapter events".to_owned()),
-        Ok(mut kernel) => {
-            kernel.add(&trace.elements, 0);
-            let names = |subjects: &meaning::Subjects| {
-                let names: Vec<_> = subjects.list.iter().map(|subject| subject.name.as_str()).collect();
-                if names.is_empty() {
-                    "none".to_owned()
-                } else {
-                    names.join(", ")
-                }
-            };
-            lines.push(format!("tasks: {}", names(&kernel.tasks)));
-            lines.push(format!("handlers: {}", names(&kernel.handlers)));
-            lines.push(format!("mutexes: {}", names(&kernel.mutexes)));
-            lines.push(format!(
-                "{} elements contradict the adapter's order",
-                kernel.contradictions.len()
-            ));
-        }
-    }
+    lines.extend(kernel_summary(loaded.catalogue, trace));
     let mut durations: Vec<String> = catalogue
         .events
         .values()
@@ -691,13 +670,92 @@ fn time(loaded: &Loaded, cycles: i64) -> String {
     }
 }
 
-/// Whether `subject` is named `name`: a handler also by its name without
-/// the interrupt that follows it, ` (IRQ45)`.
-fn named(subject: &meaning::Subject, name: &str) -> bool {
-    subject
-        .name
+/// Whether the handler `handler` is named `name`: also by its name without
+/// the interrupt that follows it, ` (IRQ45)`, or, the SWO's subject, by the
+/// handler that follows its interrupt, `IRQ45 (timer_isr)`.
+fn named(kernel: &Meaning, handler: usize, name: &str) -> bool {
+    let subject = &kernel.handlers.list[handler].name;
+    let first = subject
         .strip_prefix(name)
-        .is_some_and(|rest| rest.is_empty() || rest.starts_with(" ("))
+        .is_some_and(|rest| rest.is_empty() || rest.starts_with(" ("));
+    let within = kernel.handlers.is_hardware(handler)
+        && subject
+            .strip_suffix(')')
+            .and_then(|subject| subject.rsplit_once(" ("))
+            .is_some_and(|(_, of)| of.trim_end_matches('?') == name);
+    first || within
+}
+
+/// What `summary` says of the kernel adapter's meaning of `trace`: its
+/// tasks, its handlers with runs, the SWO's taken in, its mutexes and its
+/// contradictions.
+pub(crate) fn kernel_summary(
+    catalogue: &'static events::Catalogue,
+    trace: &crate::model::Trace<'static>,
+) -> Vec<String> {
+    let mut kernel = match Meaning::new(catalogue, trace.first) {
+        Err(error) => return vec![format!("kernel: {error}")],
+        Ok(kernel) if !kernel.traced() => return vec!["kernel: no adapter events".to_owned()],
+        Ok(kernel) => kernel,
+    };
+    kernel.add(&trace.elements, 0);
+    if let Some(watched) = &trace.watched {
+        kernel.exceptions(watched, &trace.elements);
+    }
+    let listed = |names: Vec<&str>| {
+        if names.is_empty() {
+            "none".to_owned()
+        } else {
+            names.join(", ")
+        }
+    };
+    let all =
+        |subjects: &meaning::Subjects| listed(subjects.list.iter().map(|subject| subject.name.as_str()).collect());
+    vec![
+        format!("tasks: {}", all(&kernel.tasks)),
+        format!("handlers: {}", listed(handler_names(&kernel))),
+        format!("mutexes: {}", all(&kernel.mutexes)),
+        format!(
+            "{} elements contradict the adapter's order",
+            kernel.contradictions.len()
+        ),
+    ]
+}
+
+/// The names of the handlers with runs: the adapter's subject of a handler
+/// the SWO traces too has given its runs to the SWO's.
+fn handler_names<'a>(kernel: &'a Meaning) -> Vec<&'a str> {
+    ran(kernel)
+        .into_iter()
+        .map(|handler| kernel.handlers.list[handler].name.as_str())
+        .collect()
+}
+
+/// The handlers with runs, closed or open.
+fn ran(kernel: &Meaning) -> BTreeSet<usize> {
+    let open = kernel.open();
+    kernel
+        .closed
+        .interrupts
+        .iter()
+        .chain(&open.interrupts)
+        .map(|interrupt| interrupt.handler)
+        .collect()
+}
+
+/// The handler `name` names, under its SWO subject when the SWO traces it
+/// too, which holds its runs; one with runs first.
+fn handler_named(kernel: &Meaning, name: &str) -> Option<usize> {
+    let ran = ran(kernel);
+    let named: Vec<usize> = (0..kernel.handlers.list.len())
+        .filter(|&handler| named(kernel, handler, name))
+        .map(|handler| kernel.swo_subject(handler))
+        .collect();
+    named
+        .iter()
+        .copied()
+        .find(|handler| ran.contains(handler))
+        .or_else(|| named.first().copied())
 }
 
 /// An edge as the index of its event, or a loss.
@@ -709,13 +767,17 @@ fn edge(loaded: &Loaded, edge: Edge) -> String {
     }
 }
 
-/// The kernel adapter's meaning of `elements`, from the capture's start.
+/// The kernel adapter's meaning of `elements`, from the capture's start, the
+/// exceptions the SWO traced taken in.
 fn kernel(loaded: &Loaded, elements: &[Element]) -> Result<Meaning<'static>, String> {
     let mut kernel = Meaning::new(loaded.catalogue, loaded.trace.first).map_err(|error| error.to_string())?;
     if !kernel.traced() {
         return Err("the image has no kernel adapter events".to_owned());
     }
     kernel.add(elements, 0);
+    if let Some(watched) = &loaded.trace.watched {
+        kernel.exceptions(watched, elements);
+    }
     Ok(kernel)
 }
 
@@ -737,7 +799,7 @@ fn context(captures: &mut Captures, arguments: &Arguments) -> Result<String, Str
 
 /// The state after the elements up to `last`, `event` the last event among
 /// them: the lines `context` gives.
-fn state(loaded: &Loaded, last: usize, event: usize) -> Vec<String> {
+pub(crate) fn state(loaded: &Loaded, last: usize, event: usize) -> Vec<String> {
     let elements = &loaded.trace.elements;
     let Element::Event { cycles: now, .. } = elements[event] else {
         unreachable!("an event")
@@ -758,8 +820,10 @@ fn state(loaded: &Loaded, last: usize, event: usize) -> Vec<String> {
                 Some(run) => format!("core: {} {}", task(run.task), since(run.span.from)),
                 None => "core: unknown, a loss hides it or no switch came yet".to_owned(),
             });
+            // The adapter's handlers open, and the SWO's that hold the instant.
             let mut interrupts = open.interrupts.clone();
-            interrupts.sort_by_key(|interrupt| interrupt.span.from.element);
+            interrupts.extend(kernel.swo_open_at(now));
+            interrupts.sort_by_key(|interrupt| (interrupt.span.from.element, interrupt.span.from.cycles));
             if interrupts.is_empty() {
                 lines.push("handlers open: none".to_owned());
             }
@@ -909,6 +973,9 @@ fn fault(captures: &mut Captures, arguments: &Arguments) -> Result<String, Strin
     let elements = &loaded.trace.elements;
     let mut kernel = Meaning::new(loaded.catalogue, loaded.trace.first).map_err(|error| error.to_string())?;
     kernel.add(elements, 0);
+    if let Some(watched) = &loaded.trace.watched {
+        kernel.exceptions(watched, elements);
+    }
     let count = kernel.faults.len();
     if count == 0 {
         return Err("the capture holds no fault".to_owned());
@@ -978,18 +1045,19 @@ fn fault(captures: &mut Captures, arguments: &Arguments) -> Result<String, Strin
     Ok(lines.join("\n"))
 }
 
-/// The values of the instances `kind` of `name` gives, by the element they
-/// start at, then by metric: their totals, without detail.
+/// The values of the instances `kind` of `name` gives, by where they start,
+/// their element and cycles (the SWO's handlers may run several times after
+/// one event), then by metric: their totals, without detail.
 fn values_by_start<'a>(
     instances: &'a [stats::Instance],
     kind: &str,
     name: &str,
-) -> BTreeMap<usize, BTreeMap<&'a str, i64>> {
-    let mut values: BTreeMap<usize, BTreeMap<&str, i64>> = BTreeMap::new();
+) -> BTreeMap<(usize, i64), BTreeMap<&'a str, i64>> {
+    let mut values: BTreeMap<(usize, i64), BTreeMap<&str, i64>> = BTreeMap::new();
     for instance in instances {
         if instance.kind == kind && instance.subject == name && instance.detail.is_none() {
             values
-                .entry(instance.from.element)
+                .entry((instance.from.element, instance.from.cycles))
                 .or_default()
                 .insert(instance.metric.name, instance.value);
         }
@@ -997,16 +1065,28 @@ fn values_by_start<'a>(
     values
 }
 
-/// `lines`, `limit` at most, the footer saying where to go on: `resume`
-/// gives the position of each line's start.
+/// `lines`, `limit` at most, the footer saying where to go on: `starts`
+/// gives the element of each line's start, which the next page starts at.
+/// A page ends before the lines that start at the element of the first
+/// left out; when those fill it, after them, past `limit`, so that the next
+/// page goes on.
 fn cut(loaded: &Loaded, mut lines: Vec<String>, starts: &[usize], limit: usize, what: &str) -> Vec<String> {
     if lines.len() > limit {
         let total = lines.len();
-        lines.truncate(limit);
-        lines.push(format!(
-            "{limit} of {total} {what}; the rest with from=#{}",
-            loaded.index(starts[limit])
-        ));
+        let mut end = limit;
+        while end > 0 && starts[end - 1] == starts[limit] {
+            end -= 1;
+        }
+        if end == 0 {
+            end = starts.partition_point(|&start| start <= starts[0]);
+        }
+        lines.truncate(end);
+        if let Some(&next) = starts.get(end) {
+            lines.push(format!(
+                "{end} of {total} {what}; the rest with from=#{}",
+                loaded.index(next)
+            ));
+        }
     }
     lines
 }
@@ -1016,7 +1096,19 @@ fn subject(captures: &mut Captures, arguments: &Arguments) -> Result<String, Str
     let name = arguments.text("subject")?.expect("a required argument");
     let (from, to) = window(&loaded, arguments)?;
     let limit = arguments.limit()?;
-    let kernel = kernel(&loaded, &loaded.trace.elements)?;
+    subject_lines(&loaded, name, from, to, limit)
+}
+
+/// What `subject` gives of `name` over the elements `from..to`, `limit`
+/// lines at most.
+pub(crate) fn subject_lines(
+    loaded: &Loaded,
+    name: &str,
+    from: usize,
+    to: usize,
+    limit: usize,
+) -> Result<String, String> {
+    let kernel = kernel(loaded, &loaded.trace.elements)?;
     let instances = meaning::instances(&kernel);
     let inside = |span: &Span| (from..to).contains(&span.from.element);
     let mut lines = Vec::new();
@@ -1046,15 +1138,15 @@ fn subject(captures: &mut Captures, arguments: &Arguments) -> Result<String, Str
             if !inside(&span) {
                 continue;
             }
-            let metrics = values.get(&span.from.element);
+            let metrics = values.get(&(span.from.element, span.from.cycles));
             let metric = |name: &str| metrics.and_then(|metrics| metrics.get(name)).copied();
             let mut line = match (&activation.reason, activation.cause) {
                 (Some(reason), Some(cause)) => format!(
                     "{} woken by {reason}, cause {}",
-                    edge(&loaded, span.from),
+                    edge(loaded, span.from),
                     kernel.cause(cause)
                 ),
-                _ => format!("{} ready from a loss", edge(&loaded, span.from)),
+                _ => format!("{} ready from a loss", edge(loaded, span.from)),
             };
             let latency = metric("wake_latency");
             match latency {
@@ -1081,13 +1173,13 @@ fn subject(captures: &mut Captures, arguments: &Arguments) -> Result<String, Str
             ];
             for (label, value) in parts {
                 if let Some(value) = value {
-                    line.push_str(&format!(", {label} {}", time(&loaded, value)));
+                    line.push_str(&format!(", {label} {}", time(loaded, value)));
                 }
             }
             if open {
-                line.push_str(&format!(", still open at {}", edge(&loaded, span.to)));
+                line.push_str(&format!(", still open at {}", edge(loaded, span.to)));
             } else {
-                line.push_str(&format!(", ends {}", edge(&loaded, span.to)));
+                line.push_str(&format!(", ends {}", edge(loaded, span.to)));
             }
             lines.push(line);
             starts.push(span.from.element);
@@ -1098,14 +1190,14 @@ fn subject(captures: &mut Captures, arguments: &Arguments) -> Result<String, Str
         let mut head = format!("task {name}{priority}: {} activations, {ran} ran", lines.len());
         for (label, worst) in ["worst latency", "worst response"].iter().zip(worst) {
             if let Some((value, at)) = worst {
-                head.push_str(&format!("; {label} {} at {}", time(&loaded, value), edge(&loaded, at)));
+                head.push_str(&format!("; {label} {} at {}", time(loaded, value), edge(loaded, at)));
             }
         }
         let mut out = vec![head];
-        out.extend(cut(&loaded, lines, &starts, limit, "activations"));
+        out.extend(cut(loaded, lines, &starts, limit, "activations"));
         return Ok(out.join("\n"));
     }
-    if let Some(handler) = kernel.handlers.list.iter().position(|subject| named(subject, name)) {
+    if let Some(handler) = handler_named(&kernel, name) {
         let name = kernel.handlers.list[handler].name.as_str();
         let values = values_by_start(&instances, "handler", name);
         let open = kernel.open();
@@ -1117,31 +1209,31 @@ fn subject(captures: &mut Captures, arguments: &Arguments) -> Result<String, Str
             .chain(open.interrupts.iter().map(|interrupt| (interrupt, true)))
             .filter(|(interrupt, _)| interrupt.handler == handler && inside(&interrupt.span))
             .collect();
-        runs.sort_by_key(|(interrupt, _)| interrupt.span.from.element);
+        runs.sort_by_key(|(interrupt, _)| (interrupt.span.from.element, interrupt.span.from.cycles));
         let mut worst: Option<(i64, Edge)> = None;
         for (interrupt, open) in runs {
             let span = interrupt.span;
-            let metrics = values.get(&span.from.element);
+            let metrics = values.get(&(span.from.element, span.from.cycles));
             let metric = |name: &str| metrics.and_then(|metrics| metrics.get(name)).copied();
             let gross = span.to.cycles - span.from.cycles;
             if worst.is_none_or(|(most, _)| gross > most) {
                 worst = Some((gross, span.from));
             }
-            let mut line = format!("{} gross {}", edge(&loaded, span.from), time(&loaded, gross));
+            let mut line = format!("{} gross {}", edge(loaded, span.from), time(loaded, gross));
             if let Some(net) = metric("net") {
-                line.push_str(&format!(", net {}", time(&loaded, net)));
+                line.push_str(&format!(", net {}", time(loaded, net)));
             }
             line.push_str(&match interrupt.depth {
                 Some(depth) => format!(", depth {depth}"),
                 None => ", depth unknown".to_owned(),
             });
             if let Some(period) = metric("period") {
-                line.push_str(&format!(", period {}", time(&loaded, period)));
+                line.push_str(&format!(", period {}", time(loaded, period)));
             }
             line.push_str(&if open {
-                format!(", still open at {}", edge(&loaded, span.to))
+                format!(", still open at {}", edge(loaded, span.to))
             } else {
-                format!(", ends {}", edge(&loaded, span.to))
+                format!(", ends {}", edge(loaded, span.to))
             });
             lines.push(line);
             starts.push(span.from.element);
@@ -1150,12 +1242,12 @@ fn subject(captures: &mut Captures, arguments: &Arguments) -> Result<String, Str
         if let Some((value, at)) = worst {
             head.push_str(&format!(
                 "; worst gross {} at {}",
-                time(&loaded, value),
-                edge(&loaded, at)
+                time(loaded, value),
+                edge(loaded, at)
             ));
         }
         let mut out = vec![head];
-        out.extend(cut(&loaded, lines, &starts, limit, "runs"));
+        out.extend(cut(loaded, lines, &starts, limit, "runs"));
         return Ok(out.join("\n"));
     }
     let names = |subjects: &meaning::Subjects| {
@@ -1169,7 +1261,7 @@ fn subject(captures: &mut Captures, arguments: &Arguments) -> Result<String, Str
     Err(format!(
         "no task or handler {name}; the tasks are {}; the handlers are {}",
         names(&kernel.tasks),
-        names(&kernel.handlers)
+        handler_names(&kernel).join(", ")
     ))
 }
 

@@ -335,6 +335,7 @@ fn exception(number: u16, function: Function, cycles: i64) -> Exception {
         number,
         function,
         cycles,
+        delayed: None,
     }
 }
 
@@ -367,6 +368,26 @@ fn exceptions_are_dated_between_anchors() {
         ]
     );
     assert_eq!((dated.exceptions_dropped, dated.exceptions_undated), (0, 2));
+}
+
+#[test]
+fn an_exception_dated_by_a_delayed_timestamp_says_so() {
+    // The exit's timestamp is delayed, shared by the return; the entry's is
+    // not.
+    let stream = Stream::default()
+        .anchor(0x100)
+        .stamp(10)
+        .exception(61, ENTERED)
+        .stamp(100)
+        .exception(61, EXITED)
+        .exception(0, RETURNED)
+        .delayed(200)
+        .anchor(0x200)
+        .stamp(700);
+    let dated = date(&stream.0, 0, &[LEVEL], &expected(&[(1_000, 0x100), (2_000, 0x200)]));
+    // The exit and the return came between the entry's timestamp and theirs.
+    let delayed: Vec<Option<i64>> = dated.exceptions.iter().map(|exception| exception.delayed).collect();
+    assert_eq!(delayed, [None, Some(1_100), Some(1_100)]);
 }
 
 #[test]
@@ -657,8 +678,26 @@ fn ticks_date_the_exception_packets() {
             number: 16,
             function: Function::Entered,
             cycles: 40,
+            delayed: None,
         }]
     );
+    // The exit dated by a delayed timestamp: it came after the entry's, at 10.
+    let stream = Stream::default()
+        .tick()
+        .stamp(1)
+        .exception(16, 1)
+        .stamp(10)
+        .exception(16, 2)
+        .delayed(30)
+        .tick()
+        .stamp(984);
+    let ticked = tick(&stream.0, &[], &[], None, None);
+    let delayed: Vec<Option<i64>> = ticked.segments[0]
+        .exceptions
+        .iter()
+        .map(|packet| packet.delayed)
+        .collect();
+    assert_eq!(delayed, [None, Some(10)]);
 }
 
 #[test]
@@ -908,8 +947,10 @@ fn ticks_date_a_capture_of_swo_alone() {
         .stamp(10)
         .exception(16, 1)
         .stamp(20)
+        .exception(16, 2)
+        .delayed(5)
         .tick()
-        .stamp(994)
+        .stamp(989)
         .tick()
         .stamp(1_024);
     let watched = alone(&catalogue, &dwt, &stream.0, &[], None);
@@ -941,13 +982,23 @@ fn ticks_date_a_capture_of_swo_alone() {
             },
         ]
     );
+    // In the second segment: the exit, delayed, came after the entry.
     assert_eq!(
         watched.exceptions,
-        [Exception {
-            number: 16,
-            function: Function::Entered,
-            cycles: 2_078,
-        }]
+        [
+            Exception {
+                number: 16,
+                function: Function::Entered,
+                cycles: 2_078,
+                delayed: None,
+            },
+            Exception {
+                number: 16,
+                function: Function::Exited,
+                cycles: 2_083,
+                delayed: Some(2_078),
+            }
+        ]
     );
     assert_eq!(watched.span, Some((0, 4_096)));
     assert_eq!(watched.gaps, [(1_024, 2_048)]);
@@ -965,7 +1016,7 @@ fn ticks_date_a_capture_of_swo_alone() {
     assert_eq!(
         summary(&watched),
         "2 samples of 1 watched variables, 5 ticks every 1024 cycles, 1 gaps dropping 0 samples (0 overflows), \
-         placed a period apart: no host time; 1 exception packets"
+         placed a period apart: no host time; 2 exception packets"
     );
 }
 

@@ -1256,6 +1256,7 @@ fn decode_prints_the_swo_span_and_gaps_then_its_exception_packets() {
         number,
         function,
         cycles,
+        delayed: None,
     };
     let watched = Watched {
         span: Some((100, 400)),
@@ -1264,6 +1265,11 @@ fn decode_prints_the_swo_span_and_gaps_then_its_exception_packets() {
             packet(120, 61, Function::Entered),
             packet(130, 61, Function::Exited),
             packet(130, 0, Function::Returned),
+            // Dated by a delayed timestamp, after the one at 130.
+            Exception {
+                delayed: Some(130),
+                ..packet(150, 62, Function::Entered)
+            },
         ],
         ..Watched::default()
     };
@@ -1275,6 +1281,7 @@ fn decode_prints_the_swo_span_and_gaps_then_its_exception_packets() {
             "exception 120 61 entered",
             "exception 130 61 exited",
             "exception 130 0 returned",
+            "exception 150 62 entered delayed 130",
         ]
     );
     // Without a packet, nothing: the span and gaps only bound the exceptions.
