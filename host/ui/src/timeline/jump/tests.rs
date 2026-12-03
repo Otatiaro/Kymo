@@ -341,6 +341,50 @@ fn f_frames_and_the_question_mark_lists() {
     assert!(!timeline.shortcuts);
 }
 
+/// `+` and `-` zoom at the middle, Home shows the whole capture, Page Down
+/// and Up scroll the lines a page, M bookmarks the instant under the
+/// pointer, or the view's middle; Alt and the arrows go back to the views
+/// left behind and forward again; none of them while a text field has the
+/// keyboard.
+#[test]
+fn the_keys_zoom_scroll_bookmark_and_go_back() {
+    let none = egui::Modifiers::NONE;
+    let typed = |text: &str| vec![egui::Event::Text(text.to_owned())];
+    let mut timeline = ticks();
+    timeline.span = 30_000.0;
+    timeline.start = 10_000.0;
+    let middle = timeline.start + timeline.span / 2.0;
+    press(&mut timeline, typed("+"), none, None);
+    assert_eq!(timeline.span, 20_000.0);
+    assert_eq!(timeline.start + timeline.span / 2.0, middle);
+    press(&mut timeline, typed("-"), none, None);
+    assert_eq!(timeline.span, 30_000.0);
+    press(&mut timeline, key(egui::Key::Home, none), none, None);
+    let whole = (timeline.start, timeline.span);
+    assert_eq!(whole, crate::timeline::view::whole(timeline.first(), timeline.last()));
+    timeline.page = 4;
+    press(&mut timeline, key(egui::Key::PageDown, none), none, None);
+    assert_eq!(timeline.scroll, 4);
+    press(&mut timeline, key(egui::Key::PageUp, none), none, None);
+    assert_eq!(timeline.scroll, 0);
+    // M over nothing marks the middle of the view.
+    press(&mut timeline, key(egui::Key::M, none), none, None);
+    let middle = timeline.origin() + (timeline.start + timeline.span / 2.0).round() as i64;
+    assert_eq!(
+        timeline.bookmarks.iter().map(|b| b.cycles).collect::<Vec<_>>(),
+        [middle]
+    );
+    // Back to a view left behind, and forward again.
+    let alt = egui::Modifiers::ALT;
+    timeline.history.settle((timeline.start, timeline.span), false);
+    timeline.span = 5000.0;
+    timeline.history.settle((timeline.start, timeline.span), false);
+    press(&mut timeline, key(egui::Key::ArrowLeft, alt), alt, None);
+    assert_eq!((timeline.start, timeline.span), whole);
+    press(&mut timeline, key(egui::Key::ArrowRight, alt), alt, None);
+    assert_eq!(timeline.span, 5000.0);
+}
+
 /// `F` shows the range selected across the view.
 #[test]
 fn framing_shows_the_selection_across_the_view() {

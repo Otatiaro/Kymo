@@ -1,6 +1,10 @@
-//! Jumps from the keyboard (ADR-100): the arrows move the view to the next or
-//! previous activity of the line under the pointer, with shift to the next or
-//! previous loss; `F` frames the range selected; `?` lists the shortcuts.
+//! The keyboard (ADR-100): the arrows move the view to the next or previous
+//! activity of the line under the pointer, with shift to the next or
+//! previous loss, with Alt to the views left behind and back (history.rs);
+//! `+` and `-` zoom at the middle, Home shows the whole capture, Page Up and
+//! Down scroll the lines; `F` frames the range selected; M bookmarks the
+//! instant under the pointer (bookmarks.rs); `?` lists the shortcuts. None
+//! of them while a text field has the keyboard.
 //!
 //! A jump centres the view on the start of its target, at the same zoom. The
 //! target is the first start strictly after the view's centre, or strictly
@@ -17,7 +21,8 @@ use kymo::meaning::Spans as Open;
 use kymo::model::Element;
 
 /// The shortcuts, as `?` lists them: keys and what they do.
-pub(super) const SHORTCUTS: [(&str, &str); 16] = [
+pub(super) const SHORTCUTS: [(&str, &str); 17] = [
+    ("Ctrl + O", "open a capture"),
     ("Click", "keep the details of what is under the pointer in a window"),
     ("M", "bookmark the instant under the pointer"),
     ("Wheel", "zoom at the pointer"),

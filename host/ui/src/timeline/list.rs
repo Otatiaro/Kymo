@@ -47,20 +47,6 @@ const WORDS: f32 = 260.0;
 /// A line's fields, and where in them each task is named, with its shade.
 type Fields = (String, Vec<(Range<usize>, Shade)>);
 
-/// A field of a CSV line, quoted, its quotes doubled.
-fn quoted(text: &str) -> String {
-    format!("\"{}\"", text.replace('"', "\"\""))
-}
-
-/// The file a capture's lines are exported to by default: its name, the
-/// extension CSV's.
-fn exported(capture: &str) -> String {
-    std::path::Path::new(capture)
-        .with_extension("csv")
-        .display()
-        .to_string()
-}
-
 /// How long the typing pauses before the search reads its words.
 const SETTLE: std::time::Duration = std::time::Duration::from_millis(150);
 
@@ -78,10 +64,21 @@ enum Copy {
     All,
 }
 
-#[derive(Clone, Copy, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Tab {
     Events,
     Statistics,
+}
+
+impl Tab {
+    pub(super) const ALL: [Self; 2] = [Tab::Events, Tab::Statistics];
+
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Tab::Events => "Events",
+            Tab::Statistics => "Statistics",
+        }
+    }
 }
 
 impl Timeline {
@@ -89,8 +86,9 @@ impl Timeline {
     pub(super) fn bottom(&mut self, ui: &mut egui::Ui) {
         if self.panel.is_some() {
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.tab, Tab::Events, "Events");
-                ui.selectable_value(&mut self.tab, Tab::Statistics, "Statistics");
+                for tab in Tab::ALL {
+                    ui.selectable_value(&mut self.tab, tab, tab.name());
+                }
             });
             ui.separator();
         }
@@ -123,8 +121,6 @@ impl Timeline {
         }
     }
 
-    /// The elements of the range the view had when it last stood still, a
-    /// line each, only those scrolled to written. Clicking one goes to it.
     /// An event's fields, a subject by the name its row shows, anything else
     /// as decode names it.
     pub(super) fn fields(&self, event: &Decoded) -> String {
@@ -160,7 +156,7 @@ impl Timeline {
     /// A line's cells: index, type, fields and where they name tasks; a
     /// loss's or a suspect line's text in the fields; and the type and
     /// fields in full when they differ.
-    fn cells(&self, entry: &Entry) -> (String, String, Fields, Option<String>) {
+    pub(super) fn cells(&self, entry: &Entry) -> (String, String, Fields, Option<String>) {
         match &self.trace.elements[entry.element] {
             Element::Event { event, .. } => {
                 let (fields, tasks) = self.fields_and_tasks(event);
@@ -187,36 +183,9 @@ impl Timeline {
             .expect("an event of the catalogue")
     }
 
-    /// A line as text: time, index, type and fields, apart by `separator`.
-    fn line_text(&self, entry: &Entry, separator: &str) -> String {
-        let (index, kind, (fields, _), _) = self.cells(entry);
-        let time = self.time((entry.cycles - self.origin()) as f64);
-        [time, index, kind, fields].join(separator)
-    }
-
-    /// The lines of `entries` as CSV, a header first: time in seconds or
-    /// cycles, index, type and fields, quoted.
-    fn csv(&self, entries: &[Entry]) -> String {
-        let mut out = Vec::new();
-        self.write_csv(entries, &mut out).expect("a Vec takes any write");
-        String::from_utf8(out).expect("the CSV is text")
-    }
-
-    /// Writes the lines of `entries` as CSV to `out`, a line at a time.
-    fn write_csv(&self, entries: &[Entry], out: &mut impl std::io::Write) -> std::io::Result<()> {
-        writeln!(out, "time,index,type,fields")?;
-        for entry in entries {
-            let (index, kind, (fields, _), _) = self.cells(entry);
-            let time = (entry.cycles - self.origin()) as f64;
-            let time = match self.frequency() {
-                Some(hz) => format!("{:.9}", time / hz),
-                None => format!("{time:.0}"),
-            };
-            writeln!(out, "{time},{index},{},{}", quoted(&kind), quoted(&fields))?;
-        }
-        out.flush()
-    }
-
+    /// The elements of the range the view had when it last stood still, a
+    /// line each, only those scrolled to written. Clicking one goes to it;
+    /// Ctrl + C or a right click copies it, or every line listed.
     fn list(&mut self, ui: &mut egui::Ui) {
         let reveal = self.reveal.take();
         let range = self.range();
@@ -436,33 +405,6 @@ impl Timeline {
         }
     }
 
-    /// Saves the lines listed from `from` to `to` cycles as CSV, in the file
-    /// a dialog asks for, a line at a time; an error writing it shows in a
-    /// dialog too.
-    fn export(&mut self, from: i64, to: i64) {
-        let Some(path) = rfd::FileDialog::new()
-            .set_title("Export the lines listed")
-            .set_file_name(exported(&self.capture))
-            .add_filter("CSV", &["csv"])
-            .save_file()
-        else {
-            return;
-        };
-        let entries = match &self.kept {
-            Some(kept) => kept.entries.as_slice(),
-            None => self.list.within(from, to),
-        };
-        let written =
-            std::fs::File::create(&path).and_then(|file| self.write_csv(entries, &mut std::io::BufWriter::new(file)));
-        if let Err(error) = written {
-            rfd::MessageDialog::new()
-                .set_level(rfd::MessageLevel::Error)
-                .set_title("Export")
-                .set_description(format!("{}: {error}", path.display()))
-                .show();
-        }
-    }
-
     /// The lines from `from` to `to` cycles the filters keep, none when they
     /// keep all; computed again only when the range or a filter changed.
     fn keep(&mut self, from: i64, to: i64) {
@@ -583,23 +525,27 @@ mod tests {
         assert!(!stays(Some(0), |_| true, |_| false));
     }
 
-    /// The lines as CSV: a header, then each line, its time in cycles
-    /// without a frequency, its text quoted, its quotes doubled; a loss's
-    /// without index nor type.
+    /// The search keeps the events whose type or fields hold its words, and
+    /// a loss whatever they are; words that narrow the last ones filter what
+    /// those kept, and give what the whole range would.
     #[test]
-    fn the_lines_read_as_csv() {
-        let timeline = crate::timeline::jump::tests::timeline(&[Some(1000), None, Some(1500)]);
-        let entries = timeline.list.within(i64::MIN, i64::MAX);
-        let csv = timeline.csv(entries);
-        let lines: Vec<&str> = csv.lines().collect();
-        assert_eq!(lines.len(), 4, "{csv}");
-        assert_eq!(lines[0], "time,index,type,fields");
-        assert!(lines[1].starts_with("0,0,\""), "{csv}");
-        assert!(lines[2].starts_with("0,,\"\",\"gap between indexes 0 and 3"), "{csv}");
-        assert!(lines[3].starts_with("500,2,\""), "{csv}");
-        assert_eq!(quoted(r#"a "b""#), r#""a ""b""""#);
-        assert_eq!(exported("run.kymo"), "run.csv");
-        assert_eq!(exported("run"), "run.csv");
+    fn the_search_keeps_by_type_and_fields_and_narrows() {
+        let mut timeline = crate::timeline::jump::tests::timeline(&[Some(1000), None, Some(1500)]);
+        let (from, to) = (i64::MIN, i64::MAX);
+        let kept = |timeline: &mut Timeline, text: &str| {
+            timeline.words.set(text);
+            timeline.keep(from, to);
+            timeline.kept.as_ref().map_or(usize::MAX, |kept| kept.entries.len())
+        };
+        // Two ticks and a loss.
+        assert_eq!(kept(&mut timeline, "tick"), 3);
+        assert_eq!(kept(&mut timeline, "tick -tick"), 1);
+        assert_eq!(kept(&mut timeline, "nothing"), 1);
+        // From "tic" to "tick": narrowed, the same as from scratch.
+        kept(&mut timeline, "tic");
+        let narrowed = kept(&mut timeline, "tick");
+        timeline.kept = None;
+        assert_eq!(narrowed, kept(&mut timeline, "tick"));
     }
 
     /// Ctrl + C reaches the list as the copy event the window makes of it,

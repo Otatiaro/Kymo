@@ -144,7 +144,7 @@ pub(super) struct Laid {
 pub(super) struct Keyed {
     generation: u64,
     folded: BTreeSet<String>,
-    empty: bool,
+    quiet: bool,
     chosen: BTreeSet<usize>,
     events: usize,
 }
@@ -387,7 +387,7 @@ impl Timeline {
             .as_ref()
             .map(|meaning| meaning.kernel.open())
             .unwrap_or_default();
-        let shown = |line: Line| self.line_shown(line) && (self.empty || self.active(line, &open));
+        let shown = |line: Line| self.line_shown(line) && (self.quiet || self.active(line, &open));
         let mut lines = match &self.meaning {
             None => {
                 let types: Vec<&str> = self
@@ -511,7 +511,7 @@ impl Timeline {
         let key = Keyed {
             generation: self.filter.generation(),
             folded: self.folded.clone(),
-            empty: self.empty,
+            quiet: self.quiet,
             chosen: self
                 .values
                 .as_ref()

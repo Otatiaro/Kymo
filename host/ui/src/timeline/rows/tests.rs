@@ -85,6 +85,10 @@ fn lines_past_the_room_scroll_under_the_cpu() {
     assert_eq!(visible(&lines, room, 9), (vec![0, 3, 4], 2, 2));
     // Without the CPU's line, none is pinned.
     assert_eq!(visible(&lines[1..], 2.0 * TASK, 9), (vec![2, 3], 2, 2));
+    // Less room than the CPU's line: it stays, and the last line under it.
+    assert_eq!(visible(&lines, CPU / 2.0, 9), (vec![0, 4], 3, 3));
+    // No line at all.
+    assert_eq!(visible(&[], 100.0, 3), (vec![], 0, 0));
 }
 
 /// Lines given more room than they take fill it, sections keeping their

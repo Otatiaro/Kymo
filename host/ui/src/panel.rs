@@ -114,7 +114,7 @@ pub struct Panel {
     /// The group whose worst instances are listed.
     chosen: Option<Key>,
     /// Whether the groups without an instance in the range are listed.
-    pub empty: bool,
+    pub empty_groups: bool,
     /// The names in full, by kind and name shown; a detail's under the kind
     /// `detail`.
     full: Full,
@@ -128,7 +128,7 @@ impl Panel {
             sort: Column::Subject,
             descending: false,
             chosen: None,
-            empty: false,
+            empty_groups: false,
             full: HashMap::new(),
         }
     }
@@ -175,14 +175,14 @@ impl Panel {
     }
 
     /// The groups of `report` in the table's order, those whose subject
-    /// `shown` hides left out, and those without an instance unless `empty`
+    /// `shown` hides left out, and those without an instance unless `empty_groups`
     /// lists them; equals keep the report's.
     pub fn order(&self, report: &Report, shown: Shown) -> Vec<usize> {
         let mut order: Vec<usize> = (0..report.groups.len())
             .filter(|&n| {
                 let group = &report.groups[n];
                 let full = self.full.get(&(group.kind, group.subject.clone()));
-                (self.empty || group.count > 0 || group.lower_bound())
+                (self.empty_groups || group.count > 0 || group.lower_bound())
                     && shown(group.kind, full.unwrap_or(&group.subject))
             })
             .collect();
@@ -221,7 +221,7 @@ impl Panel {
         let mut sort = None;
         let mut chosen = None;
         let known = report.known;
-        let mut empty = self.empty;
+        let mut empty = self.empty_groups;
         ui.horizontal(|ui| {
             ui.strong(title);
             ui.label(format!(
@@ -235,7 +235,7 @@ impl Panel {
             ui.checkbox(&mut empty, "Groups without instances")
                 .on_hover_text("Also list the subjects and metrics with no instance in the range");
         });
-        self.empty = empty;
+        self.empty_groups = empty;
         for fault in faults {
             ui.horizontal(|ui| {
                 let (chip, _) = ui.allocate_exact_size(egui::vec2(10.0, 10.0), egui::Sense::hover());

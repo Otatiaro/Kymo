@@ -11,6 +11,7 @@
 
 mod bookmarks;
 mod draw;
+mod export;
 mod history;
 mod hover;
 mod inertia;
@@ -173,7 +174,7 @@ pub struct Timeline {
     /// The width of the column of row names, as dragged.
     labels: f32,
     /// Whether the subjects' lines without a span in the capture show.
-    empty: bool,
+    quiet: bool,
     /// What was under the pointer when the timeline was last clicked, kept
     /// in a window until closed.
     pinned: Option<hover::Hover>,
@@ -284,7 +285,7 @@ impl Timeline {
             scroll: 0,
             page: 0,
             labels: LABELS,
-            empty: false,
+            quiet: false,
             pinned: None,
             unpinned: None,
             wheel: 0.0,
@@ -322,8 +323,11 @@ impl Timeline {
 
     /// Restores the namespaces unticked, those this image has, the headings
     /// folded, the curves chosen, those this image has, how the kernel's
-    /// rows are drawn and the bottom panel's tab, from what saved gives by
-    /// key.
+    /// rows are drawn (the mode, the statistic and the width of a bin),
+    /// whether the lines without activity show, the bottom panel's tab, the
+    /// width of the column of names, and this capture's bookmarks, from
+    /// what saved gives by key; a value that does not read, or out of its
+    /// bounds, is left or brought within them.
     pub fn restore(&mut self, saved: impl Fn(&str) -> Option<String>) {
         if let Some(filter) = saved(FILTER) {
             self.filter.restore(&filter);
@@ -344,18 +348,14 @@ impl Timeline {
         if let Some(pixels) = saved(PIXELS).and_then(|pixels| pixels.parse().ok()) {
             self.binning.pixels = u32::clamp(pixels, 1, 256);
         }
-        if let Some(tab) = saved(TAB) {
-            self.tab = if tab == "statistics" {
-                Tab::Statistics
-            } else {
-                Tab::Events
-            };
+        if let Some(tab) = saved(TAB).and_then(|name| Tab::ALL.into_iter().find(|tab| tab.name() == name)) {
+            self.tab = tab;
         }
         if let Some(width) = saved(NAMES).and_then(|width| width.parse::<f32>().ok()) {
             self.labels = width.clamp(*LABELS_RANGE.start(), *LABELS_RANGE.end());
         }
-        if let Some(empty) = saved(EMPTY) {
-            self.empty = empty == "shown";
+        if let Some(quiet) = saved(QUIET) {
+            self.quiet = quiet == "shown";
         }
         if let Some(bookmarks) = saved(&bookmarks::key(&self.capture, self.fingerprint)) {
             self.bookmarks = bookmarks::restored(&bookmarks);
@@ -487,7 +487,7 @@ const TAB: &str = "bottom tab";
 /// The key the width of the column of row names is saved under.
 const NAMES: &str = "names width";
 /// The key whether the lines without activity show is saved under.
-const EMPTY: &str = "lines without activity";
+const QUIET: &str = "lines without activity";
 
 impl Timeline {
     /// The capture's file name.
@@ -501,9 +501,11 @@ impl Timeline {
         self.fingerprint = crate::palette::fnv1a(bytes);
     }
 
-    /// Saves the namespaces unticked, the headings folded, with an image
-    /// that declares curves the curves chosen, how the kernel's rows are
-    /// drawn and the bottom panel's tab.
+    /// Saves what `restore` reads: the namespaces unticked, the headings
+    /// folded, with an image that declares curves the curves chosen, how
+    /// the kernel's rows are drawn, whether the lines without activity
+    /// show, the bottom panel's tab, the width of the column of names, and
+    /// this capture's bookmarks, their key removed when it has none.
     pub fn save(&self, storage: &mut dyn eframe::Storage) {
         storage.set_string(FILTER, self.filter.saved());
         storage.set_string(FOLDED, self.folded.iter().cloned().collect::<Vec<_>>().join("\n"));
@@ -513,14 +515,10 @@ impl Timeline {
         storage.set_string(MODE, self.mode.name().to_owned());
         storage.set_string(STATISTIC, self.binning.statistic.name().to_owned());
         storage.set_string(PIXELS, self.binning.pixels.to_string());
-        let tab = match self.tab {
-            Tab::Events => "events",
-            Tab::Statistics => "statistics",
-        };
-        storage.set_string(TAB, tab.to_owned());
+        storage.set_string(TAB, self.tab.name().to_owned());
         storage.set_string(NAMES, self.labels.to_string());
-        let empty = if self.empty { "shown" } else { "hidden" };
-        storage.set_string(EMPTY, empty.to_owned());
+        let quiet = if self.quiet { "shown" } else { "hidden" };
+        storage.set_string(QUIET, quiet.to_owned());
         // None kept, none written: a key a capture never opened again.
         let key = bookmarks::key(&self.capture, self.fingerprint);
         match self.bookmarks.is_empty() {
@@ -656,3 +654,6 @@ impl Timeline {
         self.picked = Some((from, to));
     }
 }
+
+#[cfg(test)]
+mod tests;

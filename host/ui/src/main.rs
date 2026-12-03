@@ -33,8 +33,9 @@ names, or the one --elf gives; an http(s) URL is fetched. Without a
 capture, the window offers to open one: its Open button (Ctrl+O), a
 capture dropped on it, its URL pasted in the URL menu, or the list of those
 opened recently, kept for the next runs; another one replaces the timeline.
-A capture loads on a thread of its own, its progress shown, and can be
-cancelled. A capture whose ELF is not found says why, and waits for the
+A capture loads on a thread of its own, its progress shown over the
+window; Cancel, Esc or another capture opened stops it at its next step.
+A capture whose ELF is not found says why, and waits for the
 ELF, chosen, dropped or its URL pasted. An error shows above the window,
 which stays.
 
@@ -53,13 +54,14 @@ Hovering an event shows its time, index and fields, a subject by the name
 its row shows: three cards at most, the others counted; a click keeps them
 all in a window, to copy from. M bookmarks the instant under the pointer:
 named in the toolbar's Bookmarks menu, which goes to them, kept for the
-next runs by capture, and drawn in the ruler. ? lists the shortcuts.
+next runs by capture, told by its content, and drawn in the ruler. ?
+lists the shortcuts.
 
 An image with a kernel adapter (OpSy's or FreeRTOS's) shows, instead of
 the event rows (its events are in the event list), lines that fill the
-height the bottom panel leaves: a row per task, by its last priority,
-highest first, its name followed by its priority, or the range of those it
-took, and the idle task, where it holds the core; a row per
+height the bottom panel leaves: a row per task, by namespace, then by its
+last priority, highest first, its name followed by its priority, or the
+range of those it took, and the idle task, where it holds the core; a row per
 interrupt handler, a nested one in the lower half, the
 whole row from a loss to the next task switch, the nesting unknown; a row
 per mutex, held, with its owner named where it fits, or waited for
@@ -122,9 +124,10 @@ Below, the events of the range selected or else of the view once it stands
 still, by time, a line each as kymo decode prints it; a gap or an overrun
 write stands after the event recorded before it, marked in its colour.
 Clicking a line centres the timeline on it at the same zoom; Ctrl+C copies
-it, a right click copies it or every line listed as CSV, and Export saves
-those as a CSV file. The search (Ctrl+F) keeps the lines whose type or
-fields hold one of its plain words, every word after +, none after -.
+it, a right click copies it or, up to 100 000 of them, every line listed
+as CSV, and Export saves those as a CSV file. The search (Ctrl+F) keeps,
+once the typing pauses, the lines whose type or fields hold one of its
+plain words, every word after +, none after -.
 
 With a kernel adapter, a second tab shows the statistics of the kernel's
 instances, as kymo stats computes them, over the same range: a row per

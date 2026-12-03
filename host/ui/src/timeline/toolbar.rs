@@ -20,27 +20,8 @@ impl Timeline {
                 .selection
                 .map(|(from, to)| ((from - origin) as f64, (to - origin) as f64));
             let view = (self.start, self.start + self.span);
-            // In monospace, every time and the duration padded to the widest
-            // the view can reach, so that zooming does not shift what follows.
-            let (first, last) = (self.first(), self.last());
-            let widest = widest(first, last);
-            let width = [first.min(0.0), last + widest]
-                .map(|bound| self.time(bound).chars().count())
-                .into_iter()
-                .max()
-                .unwrap_or(0);
-            // The widest duration: the view's widest, or one of three digits
-            // and three decimals in a finer unit.
-            let long = times::short(widest.ceil() as i64, self.frequency())
-                .chars()
-                .count()
-                .max(if self.frequency().is_some() { "999.999 ms".chars().count() } else { 0 });
-            let text = range(
-                selection,
-                view,
-                |cycles| format!("{:>width$}", self.time(cycles)),
-                |cycles| format!("{:>long$}", times::short(cycles.round() as i64, self.frequency())),
-            );
+            let (time, duration) = self.range_texts();
+            let text = range(selection, view, time, duration);
             ui.label(egui::RichText::new(text).monospace())
                 .on_hover_text("From, to, and Δ: how long between them");
             if selection.is_some() && ui.button("×").on_hover_text("Clear the selection (Esc)").clicked() {
@@ -90,13 +71,41 @@ impl Timeline {
         });
     }
 
+    /// A time and a duration of the toolbar's range, from cycles, each
+    /// padded to the widest the view can reach, so that in monospace zooming
+    /// does not shift what follows: the time to the earliest and the latest
+    /// a view shows, the duration to the widest view's or to three digits
+    /// and three decimals of a finer unit.
+    fn range_texts(&self) -> (impl Fn(f64) -> String + '_, impl Fn(f64) -> String + '_) {
+        let (first, last) = (self.first(), self.last());
+        let widest = widest(first, last);
+        let width = [first.min(0.0), last + widest]
+            .map(|bound| self.time(bound).chars().count())
+            .into_iter()
+            .max()
+            .unwrap_or(0);
+        let finer = if self.frequency().is_some() {
+            "999.999 ms".chars().count()
+        } else {
+            0
+        };
+        let long = times::short(widest.ceil() as i64, self.frequency())
+            .chars()
+            .count()
+            .max(finer);
+        (
+            move |cycles: f64| format!("{:>width$}", self.time(cycles)),
+            move |cycles: f64| format!("{:>long$}", times::short(cycles.round() as i64, self.frequency())),
+        )
+    }
+
     /// The menu of how the kernel's rows are drawn: the mode, then, for the
     /// load, the statistic of a bin and its width.
     fn display(&mut self, ui: &mut egui::Ui) {
         let inactive = self.inactive();
         ui.add_enabled(
-            inactive > 0 || self.empty,
-            egui::Checkbox::new(&mut self.empty, format!("Lines without activity ({inactive})")),
+            inactive > 0 || self.quiet,
+            egui::Checkbox::new(&mut self.quiet, format!("Lines without activity ({inactive})")),
         )
         .on_hover_text(
             "Show the tasks, handlers and mutexes with no span in the capture: a handler the adapter traces \
@@ -220,5 +229,25 @@ mod tests {
     fn the_range_is_the_selection_when_there_is_one() {
         assert_eq!(range(Some((3.0, 4.0)), (1.0, 9.0), time, time), "Selection 3 to 4  Δ 1");
         assert_eq!(range(None, (1.0, 9.0), time, time), "View      1 to 9  Δ 8");
+    }
+
+    /// The range's text is as wide at any zoom, in seconds or in cycles.
+    #[test]
+    fn the_range_keeps_its_width_at_any_zoom() {
+        for frequency in [None, Some(1e9)] {
+            let mut timeline = crate::timeline::jump::tests::timeline(&[Some(0), Some(30_000_000_000)]);
+            timeline.trace.frequency = frequency;
+            let widths: Vec<usize> = [100.0, 999_999.6, 1_234_567.0, 30e9]
+                .into_iter()
+                .map(|span| {
+                    let (time, duration) = timeline.range_texts();
+                    range(None, (0.0, span), &time, &duration).chars().count()
+                })
+                .collect();
+            assert!(
+                widths.windows(2).all(|pair| pair[0] == pair[1]),
+                "{frequency:?}: {widths:?}"
+            );
+        }
     }
 }

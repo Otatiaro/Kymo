@@ -98,6 +98,23 @@ mod tests {
         assert_eq!(history.forward((10.0, 50.0)), None);
     }
 
+    /// The history keeps the last `KEPT` views back, the oldest let go.
+    #[test]
+    fn the_history_keeps_the_last_views() {
+        let mut history = History::default();
+        for n in 0..=KEPT + 10 {
+            history.settle((n as f64, 100.0), false);
+        }
+        let mut now = ((KEPT + 10) as f64, 100.0);
+        let mut back = 0;
+        while let Some(view) = history.back(now) {
+            now = view;
+            back += 1;
+        }
+        assert_eq!(back, KEPT);
+        assert_eq!(now, (10.0, 100.0));
+    }
+
     /// A new view drops those ahead.
     #[test]
     fn a_new_view_drops_the_views_ahead() {

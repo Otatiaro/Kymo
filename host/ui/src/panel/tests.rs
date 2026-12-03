@@ -223,7 +223,7 @@ fn a_group_without_instances_is_listed_only_when_asked() {
         subjects
     };
     assert_eq!(subjects(&panel), ["a"]);
-    panel.empty = true;
+    panel.empty_groups = true;
     assert_eq!(subjects(&panel), ["a", "b"]);
 }
 
