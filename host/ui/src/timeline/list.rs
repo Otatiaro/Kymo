@@ -1,6 +1,7 @@
 //! The bottom panel: the event list of the range (ADR-072) and, with the kernel's
 //! meaning, the statistics.
 
+use super::export::Target;
 use super::hover::marked;
 use super::status::counted;
 use super::times::grouped;
@@ -331,10 +332,17 @@ impl Timeline {
         {
             copied = Some(Copy::Line(entry));
         }
-        match copied {
-            Some(Copy::Line(entry)) => ui.ctx().copy_text(self.line_text(&entry, "  ")),
-            Some(Copy::All) => ui.ctx().copy_text(self.csv(entries)),
-            None => {}
+        // Every line, as CSV, written on a thread of its own as an export is.
+        let all = match copied {
+            Some(Copy::Line(entry)) => {
+                ui.ctx().copy_text(self.line_text(&entry, "  "));
+                None
+            }
+            Some(Copy::All) => Some(entries.to_vec()),
+            None => None,
+        };
+        if let Some(entries) = all {
+            self.write_lines(entries, Target::Clipboard, ui.ctx());
         }
         if let Some(entry) = clicked {
             self.go_to_entry(entry);
@@ -382,6 +390,7 @@ impl Timeline {
             self.exporting = true;
             ui.ctx().request_repaint();
         }
+        self.writing_ui(ui);
         let all = self.list.within(from, to).len() as u64;
         let Some(kept) = &self.kept else {
             ui.label(counted(all, "line", "lines"));

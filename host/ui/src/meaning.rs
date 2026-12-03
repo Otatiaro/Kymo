@@ -208,6 +208,21 @@ impl Meaning {
         shown_at(&self.named(), address)
     }
 
+    /// The names shown of the subjects by their address, as `shown_at` gives
+    /// them, for what reads them away from the meaning: on another thread.
+    pub fn shown_by_address(&self) -> HashMap<u64, String> {
+        let mut shown = HashMap::new();
+        for (_, list, names) in self.named() {
+            for (subject, name) in list.iter().zip(names) {
+                if subject.address != 0 {
+                    // The first subject at an address, as `shown_at` finds it.
+                    shown.entry(subject.address).or_insert_with(|| name.clone());
+                }
+            }
+        }
+        shown
+    }
+
     /// The task at `address`, if one is.
     pub fn task_at(&self, address: u64) -> Option<usize> {
         let tasks = &self.kernel.tasks.list;

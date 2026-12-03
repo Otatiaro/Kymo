@@ -236,7 +236,9 @@ mod tests {
     fn the_range_keeps_its_width_at_any_zoom() {
         for frequency in [None, Some(1e9)] {
             let mut timeline = crate::timeline::jump::tests::timeline(&[Some(0), Some(30_000_000_000)]);
-            timeline.trace.frequency = frequency;
+            std::sync::Arc::get_mut(&mut timeline.trace)
+                .expect("the trace shared with no thread")
+                .frequency = frequency;
             let widths: Vec<usize> = [100.0, 999_999.6, 1_234_567.0, 30e9]
                 .into_iter()
                 .map(|span| {

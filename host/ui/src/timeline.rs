@@ -50,6 +50,7 @@ use load::{Binning, Mode, Statistic};
 use measure::Measure;
 use rows::{Mark, Row};
 use std::collections::{BTreeSet, HashMap};
+use std::sync::Arc;
 use view::{clamped, whole, widest};
 use words::Words;
 
@@ -88,7 +89,8 @@ pub struct Timeline {
     /// The capture's file name.
     capture: String,
     catalogue: &'static Catalogue,
-    trace: Trace<'static>,
+    /// Shared with the thread that exports the lines listed.
+    trace: Arc<Trace<'static>>,
     /// The event types of the catalogue, a row each, in its order.
     ids: Vec<u16>,
     rows: Vec<Row>,
@@ -152,8 +154,12 @@ pub struct Timeline {
     /// while its words wait to be read.
     words: Words,
     typed: Option<std::time::Instant>,
-    /// Whether the next frame asks where to export the lines listed.
+    /// Whether the next frame asks where to export the lines listed; the
+    /// lines being written on a thread of their own, and what the last
+    /// writing gave: a word on it, or why it failed.
     exporting: bool,
+    writing: Option<export::Writing>,
+    written: Option<std::result::Result<String, String>>,
     /// Whether the timeline reads its keys this frame, and whether a text
     /// field or a menu had the keyboard when the last one ended.
     keyboard: bool,
@@ -232,7 +238,7 @@ impl Timeline {
             durations: Durations::new(catalogue, trace.first),
             values: Values::new(catalogue, trace.watched.as_ref()),
             catalogue,
-            trace,
+            trace: Arc::new(trace),
             ids: catalogue.events.keys().copied().collect(),
             rows: names::types(
                 &catalogue
@@ -280,6 +286,8 @@ impl Timeline {
             words: Words::default(),
             typed: None,
             exporting: false,
+            writing: None,
+            written: None,
             keyboard: true,
             typing: false,
             folded: BTreeSet::new(),
@@ -552,7 +560,7 @@ impl Timeline {
         if std::mem::take(&mut self.exporting)
             && let Some((from, to)) = self.listed
         {
-            self.export(from, to);
+            self.export(from, to, ui.ctx());
         }
         let panel = egui::Frame::side_top_panel(ui.style()).inner_margin(egui::Margin::symmetric(8, 6));
         egui::Panel::top("toolbar")

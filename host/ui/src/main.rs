@@ -125,7 +125,9 @@ still, by time, a line each as kymo decode prints it; a gap or an overrun
 write stands after the event recorded before it, marked in its colour.
 Clicking a line centres the timeline on it at the same zoom; Ctrl+C copies
 it, a right click copies it or, up to 100 000 of them, every line listed
-as CSV, and Export saves those as a CSV file. The search (Ctrl+F) keeps,
+as CSV, and Export saves those as a CSV file: written on a thread of its
+own, its progress in the list's header, where Cancel stops it and leaves
+no file. The search (Ctrl+F) keeps,
 once the typing pauses, the lines whose type or fields hold one of its
 plain words, every word after +, none after -.
 
