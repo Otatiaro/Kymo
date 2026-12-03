@@ -586,6 +586,71 @@ fn a_task_created_where_one_was_deleted_is_another() {
 }
 
 #[test]
+fn the_swo_gives_the_wakes_their_handler_when_the_adapter_traces_none() {
+    use crate::opsy::tests::{ENTERED, EXITED, RETURNED, watched};
+    // The interrupts family off: no isr_enter. The SWO covers 50 to 225.
+    let steps = started(&[
+        // 8: PING delays; SysTick (15) wakes it.
+        ("task_delay", &[5]),
+        ("task_switched_in", &[B]),
+        ("moved_task_to_ready_state", &[A]),
+        ("task_switched_in", &[A]),
+        // 12: PING waits on Q; TIM2 (61) sends to it.
+        ("blocking_on_queue_receive", &[Q]),
+        ("task_switched_in", &[B]),
+        ("tick", &[]),
+        ("moved_task_to_ready_state", &[A]),
+        ("task_switched_in", &[A]),
+        // 17: PING waits on Q; PONG sends to it, PendSV open.
+        ("blocking_on_queue_receive", &[Q]),
+        ("task_switched_in", &[B]),
+        ("moved_task_to_ready_state", &[A]),
+        ("task_switched_in", &[A]),
+        // 21: past the coverage, the tick hides in PONG.
+        ("task_delay", &[5]),
+        ("task_switched_in", &[B]),
+        ("moved_task_to_ready_state", &[A]),
+    ]);
+    let packets = [
+        (0, RETURNED, 60),
+        (15, ENTERED, 95),
+        (15, EXITED, 105),
+        (0, RETURNED, 105),
+        (61, ENTERED, 135),
+        (61, EXITED, 155),
+        (0, RETURNED, 155),
+        (14, ENTERED, 185),
+        (14, EXITED, 195),
+        (0, RETURNED, 195),
+        (15, ENTERED, 225),
+    ];
+    let catalogue = catalogue();
+    let mut trace = trace(&catalogue, &steps);
+    trace.watched = Some(watched((50, 225), &packets));
+    let meaning = Meaning::of_trace(&catalogue, &trace).unwrap();
+    let wakes: Vec<String> = lines(&trace, &meaning)
+        .into_iter()
+        .filter(|line| line.starts_with("wake "))
+        .collect();
+    assert_eq!(
+        wakes,
+        [
+            "wake at=1 task=PING reason=created cause=unknown",
+            "wake at=3 task=PONG reason=created cause=unknown",
+            "wake at=10 task=PING reason=delay cause=elapsed",
+            "wake at=15 task=PING reason=queue_receive cause=handler:TIM2",
+            "wake at=19 task=PING reason=queue_receive cause=task:PONG",
+            "wake at=23 task=PING reason=delay cause=task:PONG",
+        ]
+    );
+    let instant = meaning.instants[0];
+    assert_eq!(
+        (instant.edge.element, meaning.place(instant.context)),
+        (14, ("handler", "TIM2".to_owned()))
+    );
+}
+
+#[test]
 fn an_image_with_both_adapters_is_refused() {
     let mut catalogue = catalogue();
     let mut opsy = catalogue.events[&1].clone();

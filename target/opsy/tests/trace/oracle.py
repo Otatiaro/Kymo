@@ -39,7 +39,11 @@ What makes an instance, from OpSy's events (ADR-062):
   way to the SWO's, and give their costs `adapter_entry` and `adapter_exit`;
   its others keep their place under the SWO's subject. An SWO instance
   counts unless a bound is lost or a gap of the SWO starts within it; it is
-  dated by its cycles, at the frequency of the events' seconds;
+  dated by its cycles, at the frequency of the events' seconds. Within the
+  coverage, a task_ready's cause is the SWO's innermost handler open at its
+  cycles, entered after the adapter's innermost one but the kernel's, when
+  there is one: SVCall, PendSV and SysTick left out, which are the kernel's;
+  a delay that ran out stays `elapsed`;
 - a mutex's hold runs from mutex_taken to mutex_released, its wait from
   mutex_blocked to the waiter's mutex_taken or task_terminated; each in total
   and by task.
@@ -71,6 +75,8 @@ ELAPSED = {"timed_out", "sleep_elapsed"}
 KERNEL = {"enter_systick": "systick", "exit_systick": "systick",
           "enter_service_call": "service_call", "exit_service_call": "service_call"}
 KERNEL_EXCEPTIONS = {"enter_systick": 15, "enter_service_call": 11}
+# The kernel's handlers for the SWO: SVCall, PendSV and SysTick.
+KERNEL_SWO = {11, 14, 15}
 # The exceptions the architecture names, by number; the device's interrupts
 # start at FIRST_IRQ.
 ARCHITECTURE = {1: "Reset", 2: "NMI", 3: "HardFault", 4: "MemManage", 5: "BusFault", 6: "UsageFault",
@@ -164,7 +170,7 @@ def spans(first: int, items: list[dict], names: dict[int, str]) -> dict:
     """OpSy's activations, wakes, runs, interrupts, holds and contradictions;
     a handler's subject names its interrupt from `names` (handler_subject)."""
     found = {"activations": [], "wakes": [], "runs": [], "interrupts": [], "holds": [], "durations": [],
-             "contradictions": [], "traced": {}}
+             "contradictions": [], "traced": {}, "sites": {}}
     running = None  # (task or None for idle, since), None while unknown
     begun = {}  # (type, key or None): [since], the last begun last
     entered = []  # (subject, since, handler), innermost last
@@ -258,6 +264,10 @@ def spans(first: int, items: list[dict], names: dict[int, str]) -> dict:
             ready[task] = (edge, values["reason"], cause_of(values["reason"]))
             seen.add(task)
             found["wakes"].append((task, edge))
+            # For the SWO: the entry of the adapter's innermost handler but
+            # the kernel's, and whether a delay that ran out is the cause.
+            handlers = [since for _, since, handler in entered if handler not in KERNEL.values()]
+            found["sites"][n] = (handlers[-1][1] if handlers else None, values["reason"] in ELAPSED)
         elif name in ENDS:
             end_activation(values["task"], edge)
         elif name == "task_terminated":
@@ -411,6 +421,20 @@ def take_swo(found: dict, items: list[dict], decoded: str, names: dict[int, str]
 
     lines, contradictions = nest(covered, packets)
     found["contradictions"] += [edge((at, False))[0] for at in contradictions]
+
+    def cause(since, cause):
+        """A wake's cause: the SWO's innermost handler open at it, entered
+        after the adapter's innermost one, the kernel's left out."""
+        site = found.get("sites", {}).get(since[0])
+        if site is None or since[2] or site[1]:
+            return cause
+        after, at = site[0], since[1]
+        handlers = [(start[0], -end[0], number) for number, start, end in lines
+                    if start[0] <= at < end[0] and (after is None or start[0] > after) and number not in KERNEL_SWO]
+        return "handler:" + subject_of(max(handlers)[2]) if handlers else cause
+
+    found["activations"] = [(task, reason, cause(since, of), since, to, is_open)
+                            for task, reason, of, since, to, is_open in found.get("activations", [])]
     replaced = []
     for subject, depth, since, to, is_open, handler in interrupts:
         if handler in doubly and any(since[1] <= high and to[1] >= low for low, high in covered):

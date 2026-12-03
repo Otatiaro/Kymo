@@ -105,6 +105,9 @@ impl Meaning {
     /// trace without events, of SWO alone, the capture spans the ticks.
     pub fn exceptions(&mut self, watched: &Watched, elements: &[Element]) {
         self.kernel.exceptions(watched, elements);
+        // The SWO gives some of them the handler that emitted them.
+        self.instants.clear();
+        by_context(&mut self.instants, &self.kernel.instants);
         self.interrupts.clear();
         self.placed[1] = 0;
         self.place();

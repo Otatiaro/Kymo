@@ -5,8 +5,9 @@
 //! the adapter.
 //!
 //! The kernel's SysTick and service call handlers, when the kernel family is
-//! recorded, are the kernel's handlers `systick` and `service_call`. A wake
-//! by `timed_out` or `sleep_elapsed` is by a delay that ran out.
+//! recorded, are the kernel's handlers `systick` and `service_call`; with
+//! PendSV, where the kernel switches, they are the kernel's for the SWO too.
+//! A wake by `timed_out` or `sleep_elapsed` is by a delay that ran out.
 
 use crate::events::Catalogue;
 use crate::meaning::{Dialect, Field, Hook, Precedence};
@@ -19,6 +20,7 @@ const ELAPSED: [&str; 2] = ["timed_out", "sleep_elapsed"];
 
 /// The exceptions of the kernel's handlers.
 const SVCALL: u16 = 11;
+const PENDSV: u16 = 14;
 const SYSTICK: u16 = 15;
 
 /// The hooks among the catalogue's events, by type id. An adapter event
@@ -91,6 +93,7 @@ pub(crate) fn dialect(catalogue: &Catalogue) -> Result<Dialect> {
         hooks,
         elapsed: &ELAPSED,
         tick: None,
+        kernel: &[SVCALL, PENDSV, SYSTICK],
         requeue: false,
         confirm_blocks: false,
         precedence: Precedence::LowerIsHigher,

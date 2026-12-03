@@ -17,7 +17,9 @@
 //! - A block is the thread's only once the core goes to another thread: a
 //!   k_msgq_get may report blocking and then be handed a message without
 //!   switching.
-//! - A wake emitted in SysTick, exception 15, is by a timeout that ran out.
+//! - A wake emitted in SysTick, exception 15, is by a timeout that ran out,
+//!   whether the adapter or the SWO says SysTick runs.
+//! - SVCall and PendSV are the kernel's handlers.
 //! - The kernel's start gives the idle thread; a thread may be named after
 //!   it is created.
 
@@ -29,6 +31,10 @@ use std::collections::HashMap;
 pub(crate) const PREFIX: &str = "kymo::zephyr::";
 /// SysTick's exception number.
 const SYSTICK: u16 = 15;
+/// The kernel's handlers the adapter does not trace: the service call, and
+/// PendSV, where it switches.
+const SVCALL: u16 = 11;
+const PENDSV: u16 = 14;
 
 /// The hooks among the catalogue's events, by type id. An adapter event
 /// without a field the host reads is an error: host and adapter disagree.
@@ -103,6 +109,7 @@ pub(crate) fn dialect(catalogue: &Catalogue) -> Result<Dialect> {
         hooks,
         elapsed: &[],
         tick: Some(SYSTICK),
+        kernel: &[SVCALL, PENDSV],
         requeue: false,
         confirm_blocks: true,
         precedence: Precedence::LowerIsHigher,

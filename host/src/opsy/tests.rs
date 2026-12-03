@@ -1532,7 +1532,7 @@ fn the_cpu_row_covers_each_cycle_as_the_oracle_does() {
 
 /// What the SWO watched: the exception packets `packets`, anchored from
 /// `span.0` to `span.1`.
-fn watched(span: (i64, i64), packets: &[(u16, crate::itm::Function, i64)]) -> crate::swo::Watched {
+pub(crate) fn watched(span: (i64, i64), packets: &[(u16, crate::itm::Function, i64)]) -> crate::swo::Watched {
     crate::swo::Watched {
         span: Some(span),
         exceptions: packets
@@ -1559,9 +1559,9 @@ fn with_exceptions<'a>(
     (trace, meaning)
 }
 
-const ENTERED: crate::itm::Function = crate::itm::Function::Entered;
-const EXITED: crate::itm::Function = crate::itm::Function::Exited;
-const RETURNED: crate::itm::Function = crate::itm::Function::Returned;
+pub(crate) const ENTERED: crate::itm::Function = crate::itm::Function::Entered;
+pub(crate) const EXITED: crate::itm::Function = crate::itm::Function::Exited;
+pub(crate) const RETURNED: crate::itm::Function = crate::itm::Function::Returned;
 const TICKS: [(&str, &[u32]); 6] = [("tick", &[]); 6];
 
 #[test]
@@ -1733,4 +1733,116 @@ fn a_loss_of_the_ring_hides_nothing_the_swo_dates() {
         .find(|name| name.contains("TIM2"))
         .unwrap_or_else(|| panic!("no TIM2 in {names:?}"));
     assert_eq!(group(&report, name), (1, 1, 0, 0, vec![20]));
+}
+
+/// Tasks a wake each.
+const D: u32 = 0x2000_0500;
+const E: u32 = 0x2000_0600;
+const F: u32 = 0x2000_0700;
+
+#[test]
+fn the_swo_gives_a_wake_the_handler_the_adapter_does_not_trace() {
+    // The SWO covers 0 to 75. IRQ47 (63) wakes B; the application emits in
+    // TIM2 (61) before the adapter traces it; SVCall, the kernel's, wakes C
+    // in A's name; the adapter traces TIM2 (H), which wakes D, and IRQ46
+    // (62), nested in it, wakes E; past the coverage, F is A's.
+    let steps: [(&str, &[u32]); 9] = [
+        ("task_started", &[A]),
+        ("task_ready", &[B, NOTIFIED]),
+        ("tick", &[]),
+        ("task_ready", &[C, NOTIFIED]),
+        ("isr_enter", &[H, 61]),
+        ("task_ready", &[D, NOTIFIED]),
+        ("task_ready", &[E, NOTIFIED]),
+        ("isr_exit", &[H]),
+        ("task_ready", &[F, NOTIFIED]),
+    ];
+    let packets = [
+        (0, RETURNED, 1),
+        (63, ENTERED, 5),
+        (63, EXITED, 15),
+        (0, RETURNED, 15),
+        (61, ENTERED, 18),
+        (61, EXITED, 25),
+        (11, ENTERED, 26),
+        (11, EXITED, 35),
+        (0, RETURNED, 35),
+        (61, ENTERED, 38),
+        (62, ENTERED, 55),
+        (62, EXITED, 65),
+        (61, RETURNED, 65),
+        (61, EXITED, 72),
+        (0, RETURNED, 72),
+    ];
+    let catalogue = catalogue();
+    let (trace, meaning) = with_exceptions(&catalogue, &steps, watched((0, 75), &packets));
+    let wakes: Vec<String> = lines(&trace, &meaning)
+        .into_iter()
+        .filter(|line| line.starts_with("wake "))
+        .collect();
+    assert_eq!(
+        wakes,
+        [
+            "wake at=1 task=0x20000200 reason=notified cause=handler:IRQ47",
+            "wake at=3 task=0x20000400 reason=notified cause=task:0x20000100",
+            "wake at=5 task=0x20000500 reason=notified cause=handler:0x08000401 (TIM2)",
+            "wake at=6 task=0x20000600 reason=notified cause=handler:IRQ46",
+            "wake at=8 task=0x20000700 reason=notified cause=task:0x20000100",
+        ]
+    );
+    // The activations, open at the end, take the same causes.
+    let causes: Vec<String> = meaning
+        .open_activations()
+        .iter()
+        .map(|activation| meaning.cause(activation.cause.unwrap()))
+        .collect();
+    assert_eq!(
+        causes,
+        [
+            "handler:IRQ47",
+            "task:0x20000100",
+            "handler:0x08000401 (TIM2)",
+            "handler:IRQ46",
+            "task:0x20000100",
+        ]
+    );
+    let instant = meaning.instants[0];
+    assert_eq!(
+        (instant.edge.element, meaning.place(instant.context)),
+        (2, ("handler", "TIM2 (0x08000401)".to_owned()))
+    );
+    // Without the SWO, the handlers the adapter does not trace hide in A.
+    let mut alone = Meaning::new(&catalogue, 0).unwrap();
+    alone.add(&trace.elements, 0);
+    assert_eq!(alone.cause(alone.wakes[0].cause), "task:0x20000100");
+}
+
+#[test]
+fn the_swo_gives_a_closed_activation_the_cause_of_its_wake() {
+    // B is woken in IRQ47, which only the SWO traces, and sleeps after.
+    let steps: [(&str, &[u32]); 4] = [
+        ("task_started", &[A]),
+        ("task_ready", &[B, NOTIFIED]),
+        ("task_started", &[B]),
+        ("task_sleep", &[B]),
+    ];
+    let packets = [(0, RETURNED, 1), (63, ENTERED, 5), (63, EXITED, 15), (0, RETURNED, 15)];
+    let catalogue = catalogue();
+    let (trace, meaning) = with_exceptions(&catalogue, &steps, watched((0, 40), &packets));
+    assert_eq!(meaning.activations.len(), 1);
+    assert_eq!(meaning.cause(meaning.activations[0].cause.unwrap()), "handler:IRQ47");
+    let report = stats::of_trace(&catalogue, &trace, stats::Range::default(), 100).unwrap();
+    assert_eq!(
+        group(&report, "task 0x20000200 wake_latency handler:IRQ47"),
+        (1, 0, 0, 0, vec![10])
+    );
+}
+
+#[test]
+fn a_delay_that_runs_out_stays_the_cause_in_a_handler_of_the_swo() {
+    let steps: [(&str, &[u32]); 2] = [("task_started", &[A]), ("task_ready", &[B, TIMED_OUT])];
+    let packets = [(0, RETURNED, 1), (63, ENTERED, 5), (63, EXITED, 15), (0, RETURNED, 15)];
+    let catalogue = catalogue();
+    let (_, meaning) = with_exceptions(&catalogue, &steps, watched((0, 40), &packets));
+    assert_eq!(meaning.wakes[0].cause, Cause::Elapsed);
 }

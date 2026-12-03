@@ -56,6 +56,24 @@ class TakeSwo(unittest.TestCase):
         self.assertEqual(found["costs"], [("IRQ45 (isr)", (1, 20, False), (2, 25, False), (2, 30, False),
                                            (2, 40, False))])
 
+    def test_a_wake_in_a_handler_only_the_swo_traces_is_its(self):
+        # Wakes at 15, in IRQ46 (62); at 35, in SVCall (11), the kernel's;
+        # and at 15 again, in a handler the adapter entered after IRQ46.
+        found = self.found([])
+        activation = ("task", "notified", "task:main")
+        found["activations"] = [activation + ((1, 15, False), (2, 35, False), False),
+                                activation + ((2, 35, False), (2, 35, False), True)]
+        found["sites"] = {1: (None, False), 2: (None, False)}
+        decoded = "swo 0 100\nexception 10 62 entered\nexception 20 62 exited\n" \
+                  "exception 30 11 entered\nexception 40 11 exited\n"
+        oracle.take_swo(found, self.ITEMS, decoded, {}, {})
+        self.assertEqual([cause for _, _, cause, *_ in found["activations"]], ["handler:IRQ46", "task:main"])
+        found = self.found([])
+        found["activations"] = [activation + ((1, 15, False), (2, 35, False), False)]
+        found["sites"] = {1: (12, False)}
+        oracle.take_swo(found, self.ITEMS, decoded, {}, {})
+        self.assertEqual(found["activations"][0][2], "task:main")
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -38,7 +38,7 @@
 //! a loss to the next task_started or enter_idle. A wake by a delay that ran
 //! out, a reason the dialect names, is emitted in SysTick, whatever it
 //! interrupts: its cause is the delay. A handler the adapter does not trace
-//! hides in the task it interrupts.
+//! hides in the task it interrupts, unless the SWO traces it (below).
 //!
 //! An interrupt handler is one subject per handler and exception it runs for,
 //! named `<handler> (<interrupt>)` (interrupts.rs names the interrupt), so
@@ -49,6 +49,13 @@
 //! one per exception, named by the interrupt; their spans are taken in once
 //! the trace is (`Meaning::exceptions`). Where the adapter traces the same
 //! handler, its spans that touch the SWO's coverage give way to the SWO's.
+//!
+//! Within the SWO's coverage, a task_ready or an application event emitted in
+//! a handler the adapter does not trace is the SWO's handler's: the innermost
+//! one open at its cycles, entered after the innermost handler the adapter
+//! has open, the kernel's left out (`Dialect::kernel`). A wake in the
+//! dialect's tick, when it is the innermost one, is by a delay that ran out.
+//! Outside the coverage, such a handler still hides in what it interrupts.
 //!
 //! The kernel's handlers the dialect names run as handlers of those names.
 //! PendSV has no exit event: it makes no span, and the task it puts on the
@@ -608,6 +615,10 @@ pub(crate) struct Dialect {
     /// The exception whose handler makes ready the tasks whose delay ran
     /// out, when the wakes do not give it as a reason.
     pub tick: Option<u16>,
+    /// The exceptions whose handlers are the kernel's, the tick's aside: what
+    /// they emit is the context's they interrupt, as with the adapter, which
+    /// does not trace them or traces them as the kernel's.
+    pub kernel: &'static [u16],
     /// Whether a priority change puts a task that is ready back in the ready
     /// list with a task_ready, which is then no wake.
     pub requeue: bool,
@@ -616,6 +627,19 @@ pub(crate) struct Dialect {
     pub confirm_blocks: bool,
     pub precedence: Precedence,
 }
+
+/// Where the adapter was when a task_ready or an application event came:
+/// the entry of the innermost handler it has open, and of the innermost one
+/// but the kernel's. A cause `fixed` by the wake's reason stays.
+#[derive(Clone, Copy)]
+struct Site {
+    innermost: Option<i64>,
+    handler: Option<i64>,
+    fixed: bool,
+}
+
+/// A handler the SWO has open: entry, exit and exception, in cycles.
+type Open = (i64, i64, u16);
 
 /// A block reported and not yet settled: the task, the wait it names, the
 /// mutex it waits for, and its event.
@@ -637,6 +661,8 @@ pub struct Meaning<'a> {
     elapsed: &'static [&'static str],
     /// The exception of the handler that wakes the tasks whose delay ran out.
     tick: Option<u16>,
+    /// The exceptions of the kernel's handlers.
+    kernel: &'static [u16],
     requeue: bool,
     confirm_blocks: bool,
     /// The block reported and not yet settled, when blocks are confirmed.
@@ -693,6 +719,10 @@ pub struct Meaning<'a> {
     pub activations: Vec<Activation>,
     /// Every task_ready, in order.
     pub wakes: Vec<Wake>,
+    /// Where the adapter was at each wake and each application event, for
+    /// the SWO to attribute them.
+    wake_sites: Vec<Site>,
+    instant_sites: Vec<Site>,
     /// By task: its activation open, since when, why and by what.
     ready: BTreeMap<usize, (Edge, Option<String>, Option<Cause>)>,
     /// The tasks whose activations are known since the last loss: open at
@@ -738,6 +768,7 @@ impl<'a> Meaning<'a> {
             hooks,
             elapsed,
             tick,
+            kernel,
             requeue,
             confirm_blocks,
             precedence,
@@ -763,6 +794,7 @@ impl<'a> Meaning<'a> {
             hooks,
             elapsed,
             tick,
+            kernel,
             requeue,
             confirm_blocks,
             block: None,
@@ -789,6 +821,8 @@ impl<'a> Meaning<'a> {
             waiting: BTreeMap::new(),
             activations: Vec::new(),
             wakes: Vec::new(),
+            wake_sites: Vec::new(),
+            instant_sites: Vec::new(),
             ready: BTreeMap::new(),
             known: BTreeSet::new(),
             loss: None,
@@ -870,6 +904,12 @@ impl<'a> Meaning<'a> {
         }
         let coverage = exceptions::coverage(watched);
         let nested = exceptions::nest(&watched.exceptions, &coverage);
+        let open: Vec<Open> = nested
+            .lines
+            .iter()
+            .map(|line| (line.from.cycles, line.to.cycles, line.exception))
+            .collect();
+        self.attribute(open);
         let edge = |at: exceptions::At| {
             let after = events.partition_point(|&(cycles, _)| cycles <= at.cycles);
             Edge {
@@ -994,6 +1034,97 @@ impl<'a> Meaning<'a> {
         })
     }
 
+    /// Gives the wakes and the application events emitted in a handler the
+    /// SWO has `open` and the adapter does not to that handler, the SWO's; a
+    /// wake in the tick's, to a delay that ran out. The activations take
+    /// their wakes' causes.
+    fn attribute(&mut self, mut open: Vec<Open>) {
+        enum Found {
+            Elapsed,
+            Handler(u16),
+        }
+        open.sort_unstable();
+        // The wakes, then the application events, by cycles.
+        let mut sites: Vec<(i64, bool, usize)> = self
+            .wakes
+            .iter()
+            .enumerate()
+            .map(|(n, wake)| (wake.edge.cycles, true, n))
+            .chain(
+                self.instants
+                    .iter()
+                    .enumerate()
+                    .map(|(n, instant)| (instant.edge.cycles, false, n)),
+            )
+            .collect();
+        sites.sort_unstable();
+        let mut found = Vec::new();
+        let mut active: Vec<Open> = Vec::new();
+        let mut next = 0;
+        for (cycles, wake, n) in sites {
+            while next < open.len() && open[next].0 <= cycles {
+                active.push(open[next]);
+                next += 1;
+            }
+            active.retain(|&(_, to, _)| to > cycles);
+            let site = if wake {
+                self.wake_sites[n]
+            } else {
+                self.instant_sites[n]
+            };
+            if site.fixed {
+                continue;
+            }
+            // The innermost entered last; at one entry, a stretch's start,
+            // the one that exits first.
+            let innermost = |after: Option<i64>, kernel: &[u16]| {
+                active
+                    .iter()
+                    .filter(|&&(from, _, exception)| {
+                        after.is_none_or(|after| from > after) && !kernel.contains(&exception)
+                    })
+                    .max_by_key(|&&(from, to, _)| (from, std::cmp::Reverse(to)))
+                    .map(|&(.., exception)| exception)
+            };
+            let tick = wake && self.tick.is_some() && innermost(site.innermost, &[]) == self.tick;
+            if tick {
+                found.push((wake, n, Found::Elapsed));
+            } else if let Some(exception) = innermost(site.handler, self.kernel) {
+                found.push((wake, n, Found::Handler(exception)));
+            }
+        }
+        let mut causes: HashMap<usize, Cause> = HashMap::new();
+        for (wake, n, found) in found {
+            let cause = match found {
+                Found::Elapsed => Cause::Elapsed,
+                Found::Handler(exception) => Cause::Handler(self.hardware(exception)),
+            };
+            if wake {
+                self.wakes[n].cause = cause;
+                causes.insert(self.wakes[n].edge.element, cause);
+            } else if let Cause::Handler(handler) = cause {
+                self.instants[n].context = Context::Handler(handler);
+            }
+        }
+        let activations = self
+            .activations
+            .iter_mut()
+            .map(|activation| (activation.span.from, &activation.reason, &mut activation.cause))
+            .chain(
+                self.ready
+                    .values_mut()
+                    .map(|(from, reason, cause)| (*from, &*reason, cause)),
+            );
+        for (from, reason, cause) in activations {
+            if reason.is_some()
+                && !from.lost
+                && let Some(&found) = causes.get(&from.element)
+            {
+                *cause = Some(found);
+            }
+        }
+    }
+
     /// Whether the SWO's span replaces the adapter's `span` of `handler`.
     fn replaces(&self, handler: usize, span: Span) -> bool {
         self.doubly.contains(&handler)
@@ -1102,6 +1233,21 @@ impl<'a> Meaning<'a> {
             Cause::Elapsed | Cause::Unknown => Context::Unknown,
         };
         self.instants.push(Instant { edge, context });
+        self.instant_sites.push(self.site(false));
+    }
+
+    /// Where the adapter is now, for a cause `fixed` or not.
+    fn site(&self, fixed: bool) -> Site {
+        Site {
+            innermost: self.entered.last().map(|&(_, from, ..)| from.cycles),
+            handler: self
+                .entered
+                .iter()
+                .rev()
+                .find(|&&(handler, ..)| !self.handlers.is_named(handler))
+                .map(|&(_, from, ..)| from.cycles),
+            fixed,
+        }
     }
 
     /// The task `field` gives: none for the idle task.
@@ -1260,13 +1406,11 @@ impl<'a> Meaning<'a> {
                     .entered
                     .last()
                     .is_some_and(|&(.., exception)| exception.is_some() && exception == self.tick);
-                let cause = if tick || self.elapsed.contains(&reason.as_str()) {
-                    Cause::Elapsed
-                } else {
-                    self.context()
-                };
+                let fixed = self.elapsed.contains(&reason.as_str());
+                let cause = if tick || fixed { Cause::Elapsed } else { self.context() };
                 self.ready.insert(task, (edge, Some(reason.clone()), Some(cause)));
                 self.known.insert(task);
+                self.wake_sites.push(self.site(fixed));
                 self.wakes.push(Wake {
                     task,
                     reason,
