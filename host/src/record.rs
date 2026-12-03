@@ -44,10 +44,15 @@ use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 const SLOT_BYTES: u32 = 16;
 
-/// The passes an unpublished first slot, with an event published after it,
-/// may hold the settling back: then its writer is taken for stopped. A
-/// writer preempted that long, the ring standing still, loses its event.
-pub const STALLED_PASSES: u32 = 1000;
+/// How long an unpublished first slot, with an event published after it, may
+/// hold the settling back: then its writer is taken for stopped. A writer
+/// preempted that long, the ring standing still, loses its event.
+pub const STALLED: Duration = Duration::from_millis(500);
+
+/// The most a write index goes past the last pass's between two passes:
+/// 2^28 slots, an hour at 100 000 events a second. Further, or behind, the
+/// target was reset (reset_to).
+const MOST_AHEAD: u32 = 1 << 28;
 
 /// What a recording yields, in index order.
 pub enum Item<'a> {
@@ -110,11 +115,14 @@ pub struct Recorder<'a> {
     /// Whether the core slept since the last pass settled: a read lapped
     /// then says nothing of the probe's pace.
     slept: bool,
-    /// The unpublished first slot holding the settling back, and for how
-    /// many passes (stalled).
-    stall: Option<(u32, u32)>,
-    /// The write indexes before and after a reset of the target (reset_to).
+    /// The unpublished first slot holding the settling back, and since when
+    /// (stalled); and how long it may, STALLED but in tests.
+    stall: Option<(u32, Instant)>,
+    stall_after: Duration,
+    /// The write indexes before and after a reset of the target (reset_to),
+    /// and the write index of a pass that saw one, to be confirmed.
     reset: Option<(u32, u32)>,
+    reset_seen: Option<u32>,
 }
 
 /// The events `start..end`, read unpublished then lapped by the ring: their
@@ -177,7 +185,9 @@ impl<'a> Recorder<'a> {
             window: ring.slots,
             slept: false,
             stall: None,
+            stall_after: STALLED,
             reset: None,
+            reset_seen: None,
         };
         let (lapped, write_index) = recorder.counters(target)?;
         recorder.lapped = lapped;
@@ -236,12 +246,31 @@ impl<'a> Recorder<'a> {
     }
 
     /// Whether the target was reset: the write index read, not zero, is
-    /// behind the last pass's, which no ring and no core asleep give. The
-    /// indexes restart from 0, and recording ends where it stood: the loss
-    /// held back is yielded, and `reset` says from where to where.
-    fn reset_to(&mut self, write_index: u32, items: &mut Vec<Item<'a>>) -> bool {
-        if self.reset.is_none() && (write_index == 0 || (write_index.wrapping_sub(self.pass_index) as i32) >= 0) {
-            return false;
+    /// behind the last pass's or past it by more than MOST_AHEAD, or the
+    /// count of writers lapped went back, none of which a ring or a core
+    /// asleep gives; seen by two passes in a row. The indexes restart from 0,
+    /// and recording ends where it stood: the loss held back is yielded, and
+    /// `reset` says from where to where. Not seen: a reset after which the
+    /// target wrote past the last pass's index before the next pass, no
+    /// writer lapped before it.
+    fn reset_to(&mut self, lapped: u32, write_index: u32, items: &mut Vec<Item<'a>>) -> bool {
+        if self.reset.is_none() {
+            // Behind the last pass, or so far ahead no ring gets there between
+            // two passes; or fewer writers lapped than counted. Zero is a core
+            // asleep as well (read_as_zeros).
+            let moved = write_index.wrapping_sub(self.pass_index) > MOST_AHEAD;
+            let uncounted = lapped != 0 && lapped < self.lapped;
+            if write_index == 0 || !(moved || uncounted) {
+                self.reset_seen = None;
+                return false;
+            }
+            // A second pass confirms it: one read the probe got wrong does
+            // not end the recording. The pass that saw it first is dropped,
+            // and read again.
+            if self.reset_seen.is_none() {
+                self.reset_seen = Some(write_index);
+                return true;
+            }
         }
         if self.reset.is_none() {
             self.reset = Some((self.pass_index, write_index));
@@ -299,7 +328,7 @@ impl<'a> Recorder<'a> {
     /// counters as zeros.
     pub fn pass(&mut self, target: &mut dyn Target, items: &mut Vec<Item<'a>>) -> Result<Option<u32>> {
         let (lapped, write_index) = self.counters(target)?;
-        if self.reset_to(write_index, items) || self.read_as_zeros(lapped, write_index) {
+        if self.reset_to(lapped, write_index, items) || self.read_as_zeros(lapped, write_index) {
             return Ok(None);
         }
         self.settle(write_index, false, items)?;
@@ -357,7 +386,7 @@ impl<'a> Recorder<'a> {
     /// last pass's read is then left unsettled.
     pub fn finish(&mut self, target: &mut dyn Target, items: &mut Vec<Item<'a>>) -> Result<Option<u32>> {
         let (lapped, write_index) = self.counters(target)?;
-        if self.reset_to(write_index, items) || self.read_as_zeros(lapped, write_index) {
+        if self.reset_to(lapped, write_index, items) || self.read_as_zeros(lapped, write_index) {
             self.flush(items);
             return Ok(None);
         }
@@ -457,15 +486,24 @@ impl<'a> Recorder<'a> {
                     self.skipped.push(index);
                     index = index.wrapping_add(1);
                 }
-                Header::Unwritten if self.stalled(index, last) => {
+                Header::Unwritten => {
+                    let Some(head) = self.stalled(index, last) else {
+                        break;
+                    };
                     // A writer that does not finish, events published after
-                    // it: lost, and watched as a writer under way, so that
-                    // what follows is not held back behind it.
-                    self.lost(items, index, index.wrapping_add(1));
-                    self.skipped.push(index);
-                    index = index.wrapping_add(1);
+                    // it: lost up to the first of those, each slot read
+                    // unpublished watched as a writer under way, so that what
+                    // follows is not held back behind it.
+                    let mut slot = index;
+                    while slot != head {
+                        if matches!(self.header(slot), Header::Unwritten) {
+                            self.skipped.push(slot);
+                        }
+                        slot = slot.wrapping_add(1);
+                    }
+                    self.lost(items, index, head);
+                    index = head;
                 }
-                Header::Unwritten => break,
                 Header::Tail => {
                     // A following slot of an event whose first slot was lost.
                     self.lost(items, index, index.wrapping_add(1));
@@ -501,32 +539,29 @@ impl<'a> Recorder<'a> {
         Ok(())
     }
 
-    /// Whether the unpublished first slot at `index`, with an event published
-    /// after it in the last read, is given up on: at the last settling, or
-    /// once it has held the settling back for STALLED_PASSES passes. Its
-    /// writer may be preempted, and finish; or stopped for good, a fault
-    /// handler that froze the trace, whose event comes after it.
-    fn stalled(&mut self, index: u32, last: bool) -> bool {
-        let mut after = index.wrapping_add(1);
-        let published = loop {
-            if (self.read_end.wrapping_sub(after) as i32) <= 0 {
-                break false;
+    /// The first slot of the event published after the unpublished slot at
+    /// `index`, when `index` is given up on: at the last settling, or once it
+    /// has held the settling back for `stall_after`. Its writer may be
+    /// preempted, and finish; or stopped for good, a fault handler that froze
+    /// the trace, whose event comes after it. None while it is waited for.
+    fn stalled(&mut self, index: u32, last: bool) -> Option<u32> {
+        let mut head = index.wrapping_add(1);
+        loop {
+            if (self.read_end.wrapping_sub(head) as i32) <= 0 {
+                self.stall = None;
+                return None;
             }
-            if matches!(self.header(after), Header::Head) {
-                break true;
+            if matches!(self.header(head), Header::Head) {
+                break;
             }
-            after = after.wrapping_add(1);
-        };
-        if !published {
-            self.stall = None;
-            return false;
+            head = head.wrapping_add(1);
         }
-        let passes = match self.stall {
-            Some((stalled, passes)) if stalled == index => passes + 1,
-            _ => 1,
+        let since = match self.stall {
+            Some((stalled, since)) if stalled == index => since,
+            _ => Instant::now(),
         };
-        self.stall = Some((index, passes));
-        last || passes > STALLED_PASSES
+        self.stall = Some((index, since));
+        (last || since.elapsed() >= self.stall_after).then_some(head)
     }
 
     /// The indexes `from..read_end` read unpublished, of an older lap, by this

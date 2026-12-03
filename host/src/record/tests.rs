@@ -82,6 +82,8 @@ struct Simulated {
     dozes: u32,
     /// The words the core sleeps on for.
     asleep: u32,
+    /// The type of the next event emitted, of TYPES, else drawn.
+    next_type: Option<usize>,
 }
 
 impl Simulated {
@@ -114,6 +116,7 @@ impl Simulated {
             dozing: false,
             dozes: 0,
             asleep: 0,
+            next_type: None,
         }
     }
 
@@ -153,7 +156,11 @@ impl Simulated {
 
     /// Reserves the next event and queues its word stores.
     fn emit(&mut self) {
-        let (type_id, size) = TYPES[self.random(3) as usize];
+        let kind = match self.next_type.take() {
+            Some(kind) => kind,
+            None => self.random(3) as usize,
+        };
+        let (type_id, size) = TYPES[kind];
         let count = if size <= 8 { 1 } else { 1 + (size - 8).div_ceil(12) };
         let index = self.write_index;
         self.current = index;
@@ -374,14 +381,19 @@ fn gives_up_a_writer_that_never_publishes_and_yields_what_follows() {
             }
             index
         };
+        // Given up on at once once something follows: what is tested is
+        // where the settling goes on, not how long it waits.
+        recorder.stall_after = std::time::Duration::ZERO;
         let first = write(&mut target, false);
+        // A four-slot event, its following slots published, its first not.
+        target.next_type = Some(2);
         let stalled = write(&mut target, true);
-        for _ in 0..=super::STALLED_PASSES + 1 {
+        for _ in 0..10 {
             recorder.pass(&mut target, &mut items).unwrap();
         }
         assert_eq!(recorder.next(), stalled, "nothing after it: waited for");
         let after = write(&mut target, false);
-        let passes = if live { super::STALLED_PASSES + 2 } else { 1 };
+        let passes = if live { 2 } else { 1 };
         for _ in 0..passes {
             recorder.pass(&mut target, &mut items).unwrap();
         }
@@ -443,6 +455,8 @@ fn ends_where_the_target_was_reset() {
     assert_eq!(recorder.reset(), None, "a write index of 0: asleep, or reset");
     write(&mut target);
     assert_eq!(recorder.pass(&mut target, &mut items).unwrap(), None);
+    assert_eq!(recorder.reset(), None, "seen once: to be confirmed");
+    assert_eq!(recorder.pass(&mut target, &mut items).unwrap(), None);
     assert_eq!(recorder.reset(), Some((read, target.write_index)));
     assert_eq!(recorder.finish(&mut target, &mut items).unwrap(), None);
     assert_eq!(recorder.next(), read);
@@ -451,6 +465,65 @@ fn ends_where_the_target_was_reset() {
         _ => None,
     });
     assert_eq!(last, Some(Some((settled, read))));
+}
+
+/// A reset the write index alone hides: from past 2^31, where the new one
+/// reads as ahead; and with writers lapped before it, a count that goes back.
+/// A single read the probe got wrong is not one.
+#[test]
+fn sees_a_reset_ahead_or_by_the_writers_lapped() {
+    let catalogue = catalogue();
+    let ring = &catalogue.rings[0];
+    let write = |target: &mut Simulated| {
+        target.emit();
+        for (word, value) in std::mem::take(&mut target.stores) {
+            target.store(word, value);
+        }
+    };
+    for case in ["ahead", "lapped", "glitch"] {
+        let mut target = Simulated::new(5);
+        target.stopped = true;
+        if case == "ahead" {
+            target.write_index = 3_000_000_000;
+            target.memory[(WRITE_INDEX_OFFSET / 4) as usize] = target.write_index;
+        }
+        let mut recorder = Recorder::start(&mut target, &catalogue, ring).unwrap();
+        let mut items = Vec::new();
+        for _ in 0..4 {
+            write(&mut target);
+        }
+        if case == "lapped" {
+            target.memory[(LAPPED_OFFSET / 4) as usize] = 3;
+        }
+        recorder.pass(&mut target, &mut items).unwrap();
+        recorder.pass(&mut target, &mut items).unwrap();
+        let before = target.write_index;
+        match case {
+            "glitch" => {
+                // One read of a wrong write index, then the right one.
+                target.memory[(WRITE_INDEX_OFFSET / 4) as usize] = 7;
+                recorder.pass(&mut target, &mut items).unwrap();
+                target.memory[(WRITE_INDEX_OFFSET / 4) as usize] = before;
+                recorder.pass(&mut target, &mut items).unwrap();
+                assert_eq!(recorder.reset(), None, "{case}");
+                continue;
+            }
+            "lapped" => {
+                // Rebooted, and already written past where it was.
+                target.memory[(LAPPED_OFFSET / 4) as usize] = 1;
+                target.write_index += 5;
+                target.memory[(WRITE_INDEX_OFFSET / 4) as usize] = target.write_index;
+            }
+            _ => {
+                target.memory.iter_mut().for_each(|word| *word = 0);
+                target.write_index = 0;
+                write(&mut target);
+            }
+        }
+        recorder.pass(&mut target, &mut items).unwrap();
+        recorder.pass(&mut target, &mut items).unwrap();
+        assert_eq!(recorder.reset(), Some((before, target.write_index)), "{case}");
+    }
 }
 
 /// The same, with writers preempted for more than a full lap: the slots they

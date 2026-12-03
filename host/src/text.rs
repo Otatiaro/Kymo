@@ -97,7 +97,8 @@ impl Text {
                 format!("_{}", automatic - 1)
             } else if name.bytes().all(|byte| byte.is_ascii_digit()) {
                 numbered.1 = true;
-                format!("_{name}")
+                // As std::format reads it: {00} is {0}.
+                format!("_{}", name.trim_start_matches('0').parse::<usize>().unwrap_or(0))
             } else {
                 name.to_owned()
             };

@@ -247,6 +247,10 @@ impl Captures {
         use std::hash::{Hash, Hasher};
         let mut hasher = std::collections::hash_map::DefaultHasher::new();
         image.hash(&mut hasher);
+        // The SVD file by its content as well: one edited is read again.
+        if let Some(svd) = svd {
+            std::fs::read(svd).unwrap_or_default().hash(&mut hasher);
+        }
         let key = (hasher.finish(), image.len(), svd.map(Path::to_path_buf));
         if let Some(&catalogue) = self.catalogues.borrow().get(&key) {
             return Ok(catalogue);

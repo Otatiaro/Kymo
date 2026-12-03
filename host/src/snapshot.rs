@@ -29,13 +29,47 @@ pub struct Snapshot<'a> {
 
 pub enum Item<'a> {
     Event(Decoded<'a>, Vec<u8>),
-    Lost { from: u32, to: u32 },
+    Lost {
+        from: u32,
+        to: u32,
+    },
+    /// `writers` writers the ring lapped while the probe read it, from the
+    /// write index `from` to `to`: events near them may hold their bytes.
+    Suspect {
+        from: u32,
+        to: u32,
+        writers: u32,
+    },
 }
 
-/// The snapshot of `bytes`, a copy of `ring`, the ring's write index read
-/// again at `after` once the copy was taken (the copy's own for a dump).
-pub fn of_copy<'a>(catalogue: &'a Catalogue, ring: &Ring, bytes: &[u8], after: u32) -> Result<Snapshot<'a>> {
+/// The ring's counters, read again once the copy is taken: its write index
+/// and the count of writers it lapped (the copy's own for a dump).
+#[derive(Clone, Copy)]
+pub struct After {
+    pub write_index: u32,
+    pub lapped: u32,
+}
+
+/// The counters of the copy `bytes` of `ring`, as `After` holds them.
+pub fn counters(ring: &Ring, bytes: &[u8]) -> Option<After> {
+    let word = |offset: u64| {
+        bytes
+            .get(offset as usize..)
+            .and_then(|rest| rest.first_chunk::<4>())
+            .map(|word| u32::from_le_bytes(*word))
+    };
+    Some(After {
+        write_index: word(ring.write_index_offset)?,
+        lapped: word(ring.lapped_offset)?,
+    })
+}
+
+/// The snapshot of `bytes`, a copy of `ring`, its counters read again at
+/// `after` once the copy was taken.
+pub fn of_copy<'a>(catalogue: &'a Catalogue, ring: &Ring, bytes: &[u8], after: After) -> Result<Snapshot<'a>> {
+    let before = counters(ring, bytes).ok_or("the copy holds no counters")?;
     let (write_index, events) = decode::decode(catalogue, ring, bytes)?;
+    let after_index = after.write_index;
     let slots = &bytes[ring.slots_offset as usize..(ring.slots_offset + u64::from(ring.slots) * SLOT_BYTES) as usize];
     let first = write_index.wrapping_sub(write_index.min(ring.slots));
     let mut items = Vec::new();
@@ -49,7 +83,7 @@ pub fn of_copy<'a>(catalogue: &'a Catalogue, ring: &Ring, bytes: &[u8], after: u
         let count = decode::slots_for(event.event.size) as u32;
         // The ring's rule: intact if the write index read after the copy
         // has not gone past the event's first slot by a full ring.
-        if after.wrapping_sub(event.index) > ring.slots || (event.index.wrapping_sub(next) as i32) < 0 {
+        if after_index.wrapping_sub(event.index) > ring.slots || (event.index.wrapping_sub(next) as i32) < 0 {
             continue;
         }
         lost(&mut items, next, event.index);
@@ -58,6 +92,14 @@ pub fn of_copy<'a>(catalogue: &'a Catalogue, ring: &Ring, bytes: &[u8], after: u
         items.push(Item::Event(event, held));
     }
     lost(&mut items, next, write_index);
+    let writers = after.lapped.wrapping_sub(before.lapped);
+    if writers != 0 {
+        items.push(Item::Suspect {
+            from: before.write_index,
+            to: after_index,
+            writers,
+        });
+    }
     Ok(Snapshot {
         first,
         items,
@@ -65,16 +107,23 @@ pub fn of_copy<'a>(catalogue: &'a Catalogue, ring: &Ring, bytes: &[u8], after: u
     })
 }
 
-/// The ring `ring` read through the probe: its bytes, and its write index
-/// read again after them.
-pub fn read(target: &mut dyn Target, ring: &Ring) -> Result<(Vec<u8>, u32)> {
+/// The ring `ring` read through the probe: its bytes, and its counters read
+/// again after them.
+pub fn read(target: &mut dyn Target, ring: &Ring) -> Result<(Vec<u8>, After)> {
     let address = u32::try_from(ring.address)?;
     let mut words = vec![0u32; (ring.size / 4) as usize];
     target.read_words(address, &mut words)?;
-    let mut after = [0u32];
-    target.read_words(address + ring.write_index_offset as u32, &mut after)?;
     let bytes = words.iter().flat_map(|word| word.to_le_bytes()).collect();
-    Ok((bytes, after[0]))
+    // The count of writers lapped follows the write index (ring_layout).
+    let mut again = [0u32; 2];
+    target.read_words(address + ring.write_index_offset as u32, &mut again)?;
+    Ok((
+        bytes,
+        After {
+            write_index: again[0],
+            lapped: again[1],
+        },
+    ))
 }
 
 /// Writes `snapshot` of `ring` to the capture `out`, with the ELF `elf`.
@@ -93,6 +142,11 @@ pub fn write(snapshot: &Snapshot, ring: &Ring, out: &Path, elf: capture::Elf, cl
                 slots,
             },
             Item::Lost { from, to } => Record::Lost { from: *from, to: *to },
+            Item::Suspect { from, to, writers } => Record::Suspect {
+                from: *from,
+                to: *to,
+                writers: *writers,
+            },
         })?;
     }
     capture.write(&Record::End { next: snapshot.next })?;

@@ -1,10 +1,11 @@
 name: Release
 
-# A tag v<version> pushed: the host, kymo and kymo-ui, built for each platform
-# the README names, packed with the README and the licence, and published as
-# the tag's release. The tag must match the version of host/Cargo.toml.
-# Linux builds on Ubuntu 22.04, for its older glibc; kymo needs libudev at run
-# time there.
+# A tag v<version> pushed: the host, kymo and kymo-ui, tested, built for each
+# platform the README names, packed with the README and the licence, and
+# published as the tag's release. The tag must match the versions of both
+# host/Cargo.toml and host/ui/Cargo.toml. Linux builds on Ubuntu 22.04, for
+# its older glibc; kymo needs libudev at run time there. The actions are
+# pinned by commit: the publishing job may write to the repository.
 
 on:
   push:
@@ -31,21 +32,26 @@ jobs:
             os: ubuntu-22.04-arm
             exe: ''
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
 
       - name: The tag is the host's version
         shell: bash
         run: |
           set -euo pipefail
-          version=$(sed -n 's/^version = "\(.*\)"/\1/p' host/Cargo.toml | head -1)
-          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-            echo "tag $GITHUB_REF_NAME, host/Cargo.toml at $version" >&2
-            exit 1
-          fi
+          for manifest in host/Cargo.toml host/ui/Cargo.toml; do
+            version=$(sed -n 's/^version = "\(.*\)"/\1/p' "$manifest" | head -1)
+            if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+              echo "tag $GITHUB_REF_NAME, $manifest at $version" >&2
+              exit 1
+            fi
+          done
 
       - name: Install libudev
         if: runner.os == 'Linux'
         run: sudo apt-get update && sudo apt-get install -y libudev-dev
+
+      - name: Test
+        run: cargo test --release --locked --manifest-path host/Cargo.toml -p kymo -p kymo-ui
 
       - name: Build kymo and kymo-ui
         run: cargo build --release --locked --manifest-path host/Cargo.toml -p kymo -p kymo-ui
@@ -66,7 +72,7 @@ jobs:
           fi
           rm -r "$name"
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: ${{ matrix.name }}
           path: dist/*
@@ -78,12 +84,20 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v4
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: dist
           merge-multiple: true
 
+      # Created once; a job run again replaces the files.
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
-        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
+        run: |
+          set -euo pipefail
+          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --clobber
+          else
+            gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" \
+              --title "$GITHUB_REF_NAME" --generate-notes
+          fi

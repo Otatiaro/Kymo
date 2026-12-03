@@ -1,31 +1,34 @@
 /**
  * @file    message.hpp
- * @brief   Messages written where they happen, with no type to declare: a
- *          text and its arguments, the text in the DWARF only.
+ * @brief   Messages: a text and arguments, the text in the DWARF only. The
+ *          application declares the text once, in a structure of its own, and
+ *          logs it with its arguments where they happen:
  *
- *     KYMO_LOG(trace, "pressure {} kPa, valve at {:.1f}%", pressure, opening);
+ *     struct pressure
+ *     {
+ *         static constexpr char kymo_text[] = "pressure {} kPa, valve at {:.1f}%";
+ *     };
  *
- * `trace` is the application's tracer. The text takes `std::format`'s
- * replacement fields, numbered in order (`{}`, `{:.1f}`) or by position
- * (`{0}`, `{1:#x}`); the arguments are integers, `bool`, `char`,
- * floating-point numbers or enumerations, copied into the event as they are.
- * The text and the arguments must agree: the compiler checks their number,
- * `kymo events` each field's specification against its argument's type.
+ *     trace::log<pressure>(kpa, opening);
  *
- * KYMO_LOG declares a type of its own where it is written, whose name holds
- * the line and a count of the unit's KYMO_LOG: the event is
- * `kymo::message<that type, the arguments' types...>`, which
- * `kymo::type_id` numbers like any other, and whose `kymo_text` holds the
- * text. Nothing of the text reaches the target's memory: an emit costs what
- * the emit of a structure of the same fields costs. The host names a message
- * after its function and line, `main:42`; two on one line, `main:42` and
- * `main:42#2`. Two functions of internal linkage with the same name, in two
- * units, whose KYMO_LOG share a line, a count and argument types, are one
- * type to the linker: give them different names.
+ * The text takes `std::format`'s replacement fields, numbered in order (`{}`,
+ * `{:.1f}`) or by position (`{0}`, `{1:#x}`); the arguments are integers,
+ * `bool`, `char`, floating-point numbers or enumerations, copied into the
+ * event as they are. The compiler checks the text against the number of
+ * arguments; `kymo events` each field's specification against its
+ * argument's type.
  *
- * A message is in family::application, filtered as its events are.
+ * The event is `kymo::message<pressure, the arguments' types...>`, which
+ * `kymo::type_id` numbers like any other: its `kymo_text` is the text, and
+ * its fields `_0` to `_7` the arguments. Nothing of the text reaches the
+ * target's memory: a log costs what the emit of a structure of the same
+ * fields costs. The host names the event after the structure, `pressure`.
+ * The structure may declare `kymo_family`; a message is else in
+ * family::application.
  */
 #pragma once
+
+#include <kymo/control.hpp>
 
 #include <array>
 #include <cstddef>
@@ -160,82 +163,111 @@ constexpr verdict checks(char const (&text)[N], std::size_t arguments)
 /// The most arguments a message takes: message has a field for each.
 constexpr std::size_t most_arguments = 8;
 
+/**
+ * @brief Checks at compile time that @p Text's text suits @p Args, the
+ *        arguments a message of it is logged with.
+ */
+template<typename Text, typename... Args>
+constexpr void check_message()
+{
+	constexpr verdict found = checks(Text::kymo_text, sizeof...(Args));
+	static_assert(found != verdict::unclosed, "kymo message: a { is not closed");
+	static_assert(found != verdict::lone_brace, "kymo message: a lone }, write }} for a brace");
+	static_assert(found != verdict::named, "kymo message: a field is {} or {N}, not named");
+	static_assert(found != verdict::mixed, "kymo message: fields numbered both in order and by position");
+	static_assert(found != verdict::too_few_fields, "kymo message: more arguments than fields");
+	static_assert(found != verdict::too_many_fields, "kymo message: more fields than arguments");
+	static_assert(found != verdict::beyond, "kymo message: a field's position is past the last argument");
+	static_assert(sizeof...(Args) <= most_arguments, "kymo message: at most 8 arguments");
+	static_assert(((std::is_arithmetic_v<Args> || std::is_enum_v<Args>) && ...),
+	              "kymo message: an argument is an integer, a bool, a char, a floating-point number or an enumeration");
+}
+
 } // namespace detail
 
 /**
- * @brief The event of a message: its arguments, `_0` to `_7`, and its text,
- *        which @p Tag, the type KYMO_LOG declares, gives.
+ * @brief The event of a message: its arguments, `_0` to `_7`, and the text
+ *        of @p Text, a structure of the application's that declares it as
+ *        its `kymo_text`.
  */
-template<typename Tag, typename... Args>
+template<typename Text, typename... Args>
 struct message;
 
 // NOLINTBEGIN(readability-identifier-naming,bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp): the fields' names are their positions, which the host reads
-template<typename Tag>
-struct message<Tag>
+template<typename Text>
+struct message<Text>
 {
-	static constexpr auto kymo_text = detail::copied(Tag::text());
+	static constexpr family kymo_family = family_of<Text>;
+	static constexpr auto kymo_text = detail::copied(Text::kymo_text);
 };
 
-template<typename Tag, typename A0>
-struct message<Tag, A0>
+template<typename Text, typename A0>
+struct message<Text, A0>
 {
+	static constexpr family kymo_family = family_of<Text>;
 	A0 _0;
-	static constexpr auto kymo_text = detail::copied(Tag::text());
+	static constexpr auto kymo_text = detail::copied(Text::kymo_text);
 };
 
-template<typename Tag, typename A0, typename A1>
-struct message<Tag, A0, A1>
+template<typename Text, typename A0, typename A1>
+struct message<Text, A0, A1>
 {
+	static constexpr family kymo_family = family_of<Text>;
 	A0 _0;
 	A1 _1;
-	static constexpr auto kymo_text = detail::copied(Tag::text());
+	static constexpr auto kymo_text = detail::copied(Text::kymo_text);
 };
 
-template<typename Tag, typename A0, typename A1, typename A2>
-struct message<Tag, A0, A1, A2>
+template<typename Text, typename A0, typename A1, typename A2>
+struct message<Text, A0, A1, A2>
 {
+	static constexpr family kymo_family = family_of<Text>;
 	A0 _0;
 	A1 _1;
 	A2 _2;
-	static constexpr auto kymo_text = detail::copied(Tag::text());
+	static constexpr auto kymo_text = detail::copied(Text::kymo_text);
 };
 
-template<typename Tag, typename A0, typename A1, typename A2, typename A3>
-struct message<Tag, A0, A1, A2, A3>
+template<typename Text, typename A0, typename A1, typename A2, typename A3>
+struct message<Text, A0, A1, A2, A3>
 {
+	static constexpr family kymo_family = family_of<Text>;
 	A0 _0;
 	A1 _1;
 	A2 _2;
 	A3 _3;
-	static constexpr auto kymo_text = detail::copied(Tag::text());
+	static constexpr auto kymo_text = detail::copied(Text::kymo_text);
 };
 
-template<typename Tag, typename A0, typename A1, typename A2, typename A3, typename A4>
-struct message<Tag, A0, A1, A2, A3, A4>
+template<typename Text, typename A0, typename A1, typename A2, typename A3, typename A4>
+struct message<Text, A0, A1, A2, A3, A4>
 {
+	static constexpr family kymo_family = family_of<Text>;
 	A0 _0;
 	A1 _1;
 	A2 _2;
 	A3 _3;
 	A4 _4;
-	static constexpr auto kymo_text = detail::copied(Tag::text());
+	static constexpr auto kymo_text = detail::copied(Text::kymo_text);
 };
 
-template<typename Tag, typename A0, typename A1, typename A2, typename A3, typename A4, typename A5>
-struct message<Tag, A0, A1, A2, A3, A4, A5>
+template<typename Text, typename A0, typename A1, typename A2, typename A3, typename A4, typename A5>
+struct message<Text, A0, A1, A2, A3, A4, A5>
 {
+	static constexpr family kymo_family = family_of<Text>;
 	A0 _0;
 	A1 _1;
 	A2 _2;
 	A3 _3;
 	A4 _4;
 	A5 _5;
-	static constexpr auto kymo_text = detail::copied(Tag::text());
+	static constexpr auto kymo_text = detail::copied(Text::kymo_text);
 };
 
-template<typename Tag, typename A0, typename A1, typename A2, typename A3, typename A4, typename A5, typename A6>
-struct message<Tag, A0, A1, A2, A3, A4, A5, A6>
+template<typename Text, typename A0, typename A1, typename A2, typename A3, typename A4, typename A5, typename A6>
+struct message<Text, A0, A1, A2, A3, A4, A5, A6>
 {
+	static constexpr family kymo_family = family_of<Text>;
 	A0 _0;
 	A1 _1;
 	A2 _2;
@@ -243,13 +275,14 @@ struct message<Tag, A0, A1, A2, A3, A4, A5, A6>
 	A4 _4;
 	A5 _5;
 	A6 _6;
-	static constexpr auto kymo_text = detail::copied(Tag::text());
+	static constexpr auto kymo_text = detail::copied(Text::kymo_text);
 };
 
-template<typename Tag, typename A0, typename A1, typename A2, typename A3, typename A4, typename A5, typename A6,
+template<typename Text, typename A0, typename A1, typename A2, typename A3, typename A4, typename A5, typename A6,
          typename A7>
-struct message<Tag, A0, A1, A2, A3, A4, A5, A6, A7>
+struct message<Text, A0, A1, A2, A3, A4, A5, A6, A7>
 {
+	static constexpr family kymo_family = family_of<Text>;
 	A0 _0;
 	A1 _1;
 	A2 _2;
@@ -258,54 +291,8 @@ struct message<Tag, A0, A1, A2, A3, A4, A5, A6, A7>
 	A5 _5;
 	A6 _6;
 	A7 _7;
-	static constexpr auto kymo_text = detail::copied(Tag::text());
+	static constexpr auto kymo_text = detail::copied(Text::kymo_text);
 };
 // NOLINTEND(readability-identifier-naming,bugprone-reserved-identifier,cert-dcl37-c,cert-dcl51-cpp)
 
-/**
- * @brief Emits the message @p Tag declares, with @p arguments, through
- *        @p Trace. KYMO_LOG calls it.
- */
-template<typename Trace, typename Tag, std::size_t N, typename... Args>
-// NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays): the format, a string literal, which Tag already holds
-[[gnu::always_inline]] inline void log([[maybe_unused]] char const (&format)[N], Args const&... arguments)
-{
-	constexpr detail::verdict verdict = detail::checks(Tag::text(), sizeof...(Args));
-	static_assert(verdict != detail::verdict::unclosed, "KYMO_LOG: a { is not closed");
-	static_assert(verdict != detail::verdict::lone_brace, "KYMO_LOG: a lone }, write }} for a brace");
-	static_assert(verdict != detail::verdict::named, "KYMO_LOG: a field is {} or {N}, not named");
-	static_assert(verdict != detail::verdict::mixed, "KYMO_LOG: fields numbered both in order and by position");
-	static_assert(verdict != detail::verdict::too_few_fields, "KYMO_LOG: more arguments than fields");
-	static_assert(verdict != detail::verdict::too_many_fields, "KYMO_LOG: more fields than arguments");
-	static_assert(verdict != detail::verdict::beyond, "KYMO_LOG: a field's position is past the last argument");
-	static_assert(sizeof...(Args) <= detail::most_arguments, "KYMO_LOG: at most 8 arguments");
-	static_assert(((std::is_arithmetic_v<Args> || std::is_enum_v<Args>) && ...),
-	              "KYMO_LOG: an argument is an integer, a bool, a char, a floating-point number or an enumeration");
-	Trace::emit(message<Tag, std::remove_cv_t<Args>...>{arguments...});
-}
-
 } // namespace kymo
-
-// NOLINTBEGIN(cppcoreguidelines-macro-usage): a type declared where the message is written needs a macro
-#define KYMO_DETAIL_NAMED(line, count) kymo_log_##line##_##count
-#define KYMO_DETAIL_NAME(line, count) KYMO_DETAIL_NAMED(line, count)
-#define KYMO_DETAIL_FIRST_OF(first, ...) first
-#define KYMO_DETAIL_FIRST(...) KYMO_DETAIL_FIRST_OF(__VA_ARGS__, unused)
-#define KYMO_DETAIL_LOG(trace, tag, ...)                                                               \
-	do                                                                                                 \
-	{                                                                                                  \
-		struct tag                                                                                     \
-		{                                                                                              \
-			static constexpr auto& text() { return KYMO_DETAIL_FIRST(__VA_ARGS__); }                  \
-		};                                                                                             \
-		::kymo::log<trace, tag>(__VA_ARGS__);                                                          \
-	} while (false)
-
-/**
- * @brief Emits a message through the tracer @p trace: its format, a string
- *        literal, then its arguments. The type it declares is named after
- *        the line and a count of the unit's KYMO_LOG, so that two on one line
- *        are two messages.
- */
-#define KYMO_LOG(trace, ...) KYMO_DETAIL_LOG(trace, KYMO_DETAIL_NAME(__LINE__, __COUNTER__), __VA_ARGS__)
-// NOLINTEND(cppcoreguidelines-macro-usage)

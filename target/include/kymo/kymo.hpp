@@ -50,11 +50,13 @@
 #pragma once
 
 #include <kymo/control.hpp>   // IWYU pragma: export
+#include <kymo/message.hpp>   // IWYU pragma: export
 #include <kymo/ring.hpp>      // IWYU pragma: export
 #include <kymo/type_id.hpp>   // IWYU pragma: export
 
 #include <atomic>
 #include <cstdint>
+#include <type_traits>
 
 namespace kymo
 {
@@ -73,8 +75,11 @@ inline void enable_cycle_counter()
 	constexpr std::uint32_t trcena = 1U << 24;        // the DWT on
 	constexpr std::uintptr_t dwt_ctrl = 0xE0001000;
 	constexpr std::uint32_t cyccntena = 1U << 0;      // the cycle counter running
+	constexpr std::uintptr_t dwt_lar = 0xE0001FB0;    // the DWT's lock, which some Cortex-M7 have
+	constexpr std::uint32_t unlock = 0xC5ACCE55;
 	// NOLINTBEGIN(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr): registers at fixed addresses
 	*reinterpret_cast<std::uint32_t volatile*>(demcr) |= trcena;
+	*reinterpret_cast<std::uint32_t volatile*>(dwt_lar) = unlock;   // ignored where there is no lock
 	*reinterpret_cast<std::uint32_t volatile*>(dwt_ctrl) |= cyccntena;
 	// NOLINTEND(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr)
 }
@@ -158,6 +163,17 @@ struct tracer
 	[[gnu::always_inline]] static void begin(Event const& event, std::uint32_t key)
 	{
 		emit(keyed_begin_of<Event>{key, event});
+	}
+
+	/**
+	 * @brief Emits the message of @p Text, a structure that declares its text
+	 *        as `kymo_text`, with @p arguments (message.hpp).
+	 */
+	template<typename Text, typename... Args>
+	[[gnu::always_inline]] static void log(Args const&... arguments)
+	{
+		detail::check_message<Text, Args...>();
+		emit(message<Text, std::remove_cv_t<Args>...>{arguments...});
 	}
 
 	/** @brief Closes the last duration of @p Event still open. */

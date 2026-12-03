@@ -140,6 +140,8 @@ pub struct StLinkTarget {
     /// Keeps the entry points of `api` loaded; dropped last.
     _library: Library,
     speed_khz: u32,
+    /// Whether the library connected to the target, which drop then ends.
+    connected: bool,
 }
 
 impl StLinkTarget {
@@ -154,6 +156,7 @@ impl StLinkTarget {
             api,
             _library: library,
             speed_khz: connection.speed_khz,
+            connected: false,
         };
         // SAFETY: the list returned by the library holds `count` entries and
         // stays valid until delete_list; the chosen entry is copied first.
@@ -203,6 +206,7 @@ impl StLinkTarget {
             if result != 0 {
                 return Err(format!("ST-Link connection failed ({result})").into());
             }
+            target.connected = true;
         }
         Ok(target)
     }
@@ -285,7 +289,9 @@ impl Target for StLinkTarget {
 
 impl Drop for StLinkTarget {
     fn drop(&mut self) {
-        // SAFETY: ends the connection opened in `open`; the library is still loaded.
-        unsafe { (self.api.disconnect)() };
+        if self.connected {
+            // SAFETY: ends the connection opened in `open`; the library is still loaded.
+            unsafe { (self.api.disconnect)() };
+        }
     }
 }

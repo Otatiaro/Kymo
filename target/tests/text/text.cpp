@@ -18,8 +18,6 @@
 
 #include "../test_trace.hpp"
 
-#include <kymo/message.hpp>
-
 #include <array>
 #include <atomic>
 #include <cstddef>
@@ -63,6 +61,35 @@ struct plain
 {
 	std::uint32_t x;
 };
+
+// Messages' texts (kymo/message.hpp): arguments numbered in order and by
+// position, of each kind, none, and eight, which take several slots.
+// NOLINTBEGIN(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays): the host reads them from the DWARF
+struct pressure
+{
+	static constexpr char kymo_text[] = "pressure {} kPa, valve at {:.1f}%";
+};
+
+struct switched
+{
+	static constexpr char kymo_text[] = "mode={1} was {0}, again {1}";
+};
+
+struct started
+{
+	static constexpr char kymo_text[] = "started";
+};
+
+struct braces
+{
+	static constexpr char kymo_text[] = "{{braces}} {:+} {:#x} {} {}";
+};
+
+struct eight
+{
+	static constexpr char kymo_text[] = "{} {} {} {} {} {} {} {}";
+};
+// NOLINTEND(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays)
 
 #ifdef KYMO_TEST_BAD_TEXT
 struct wrong
@@ -113,19 +140,22 @@ void emitted(char const* type, Event const& event, char const* written)
 }
 
 /**
- * @brief Reports the message KYMO_LOG wrote at @p line from @p index, to the
- *        index the ring is now at: its text, as `kymo events` lists it, and
- *        the line the host must print.
+ * @brief Logs the message of @p Text, named @p name, with @p arguments, then
+ *        reports its text, as `kymo events` lists it, and the line the host
+ *        must print for it, @p written.
  */
-void logged(std::uint32_t index, unsigned line, char const* format, char const* written)
+template<typename Text, typename... Args>
+void logged(char const* name, char const* written, Args... arguments)
 {
+	std::uint32_t const index = trace_ring.write_index.load(std::memory_order_relaxed);
+	trace::log<Text>(arguments...);
 	std::uint32_t const next = trace_ring.write_index.load(std::memory_order_relaxed);
 	std::uint32_t const timestamp = 0x10000000U + (index * 7);
 	trace_ring.slots[index % ring_slots].words[0] = timestamp;
-	qemu::write("text test_main:");
-	qemu::write_unsigned(line);
+	qemu::write("text ");
+	qemu::write(name);
 	qemu::write(" ");
-	qemu::write(format);
+	qemu::write(std::data(Text::kymo_text));
 	qemu::write("\nemitted ");
 	qemu::write_unsigned(index);
 	qemu::write(" event ");
@@ -137,8 +167,8 @@ void logged(std::uint32_t index, unsigned line, char const* format, char const* 
 	}
 	qemu::write(" ");
 	qemu::write_unsigned(timestamp);
-	qemu::write(" - test_main:");
-	qemu::write_unsigned(line);
+	qemu::write(" - ");
+	qemu::write(name);
 	qemu::write(" ");
 	qemu::write(written);
 	qemu::write("\n");
@@ -163,11 +193,6 @@ void report(char const* label)
 
 } // namespace
 
-/// KYMO_LOG of @p format and its arguments, reported by logged(): one line,
-/// so that KYMO_LOG and logged() see the same __LINE__.
-// NOLINTNEXTLINE(cppcoreguidelines-macro-usage): KYMO_LOG is a macro, and the line is the message's name
-#define LOGGED(written, ...) do { std::uint32_t const index = trace_ring.write_index.load(std::memory_order_relaxed); KYMO_LOG(trace, __VA_ARGS__); logged(index, __LINE__, KYMO_DETAIL_FIRST(__VA_ARGS__), written); } while (false)
-
 void test_main()
 {
 	text<moved>("moved");
@@ -184,13 +209,11 @@ void test_main()
 	emitted("named", named{{'s', 'e', 'n', 's', 'o', 'r', '\0', 'x'}, -3}, "[  sensor] {level}=-3");
 	emitted("plain", plain{12}, "x=12");
 
-	// Messages: arguments numbered in order and by position, of each kind,
-	// none, and eight, which take several slots.
-	LOGGED("pressure 101 kPa, valve at 42.5%", "pressure {} kPa, valve at {:.1f}%", 101, 42.5F);
-	LOGGED("mode=run was idle, again run", "mode={1} was {0}, again {1}", mode::idle, mode::run);
-	LOGGED("started", "started");
-	LOGGED("{braces} -7 0x2a true Z", "{{braces}} {:+} {:#x} {} {}", std::int8_t{-7}, 42U, true, 'Z');
-	LOGGED("1 2 3 4 5 6 7 8.25", "{} {} {} {} {} {} {} {}", 1, 2, 3, 4, 5, 6, 7, 8.25);
+	logged<pressure>("pressure", "pressure 101 kPa, valve at 42.5%", 101, 42.5F);
+	logged<switched>("switched", "mode=run was idle, again run", mode::idle, mode::run);
+	logged<started>("started", "started");
+	logged<braces>("braces", "{braces} -7 0x2a true Z", std::int8_t{-7}, 42U, true, 'Z');
+	logged<eight>("eight", "1 2 3 4 5 6 7 8.25", 1, 2, 3, 4, 5, 6, 7, 8.25);
 #ifdef KYMO_TEST_BAD_TEXT
 	trace::emit(wrong{1});
 #endif

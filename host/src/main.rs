@@ -270,10 +270,7 @@ fn snapshot(mut arguments: impl Iterator<Item = String>) -> Result<()> {
     let (bytes, after) = match (copy, backend) {
         (Some(copy), None) => {
             let bytes = std::fs::read(&copy).map_err(|error| format!("{}: {error}", copy.display()))?;
-            let after = bytes
-                .get(ring.write_index_offset as usize..)
-                .and_then(|rest| rest.first_chunk::<4>())
-                .map(|word| u32::from_le_bytes(*word))
+            let after = snapshot::counters(ring, &bytes)
                 .ok_or_else(|| format!("{}: not a copy of {}", copy.display(), ring.name))?;
             (bytes, after)
         }
@@ -292,6 +289,19 @@ fn snapshot(mut arguments: impl Iterator<Item = String>) -> Result<()> {
             ));
         }
     };
+    if after.write_index == 0 {
+        eprintln!(
+            "warning: the ring's write index reads 0: nothing written yet, or a part whose core sleeps \
+             in WFI reads as zeros to the probe"
+        );
+    }
+    if clock.is_none() {
+        eprintln!(
+            "warning: without --clock, a snapshot has no host time to measure the frequency by: \
+             its seconds are not known, and two events more than half a turn of the cycle counter \
+             apart are dated as if less"
+        );
+    }
     let taken = snapshot::of_copy(&catalogue, ring, &bytes, after)?;
     let elf = match elf_ref {
         Some(place) => capture::Elf::Reference(capture::reference(&place)?),
@@ -303,6 +313,10 @@ fn snapshot(mut arguments: impl Iterator<Item = String>) -> Result<()> {
     let (events, lost) = taken.items.iter().fold((0, 0), |(events, lost), item| match item {
         snapshot::Item::Event(..) => (events + 1, lost),
         snapshot::Item::Lost { from, to } => (events, lost + to.wrapping_sub(*from)),
+        snapshot::Item::Suspect { writers, .. } => {
+            eprintln!("warning: {writers} writers lapped while the probe read the ring: events near them may be wrong");
+            (events, lost)
+        }
     });
     eprintln!(
         "{events} events, {lost} slots lost, indexes {} to {}, in {}",
@@ -400,11 +414,17 @@ fn warned(catalogue: events::Catalogue) -> Result<events::Catalogue> {
 }
 
 fn run() -> Result<ExitCode> {
-    // Asked for anywhere on the line, the help and the version are what is
-    // printed, on the standard output.
-    for argument in std::env::args().skip(1) {
+    // Asked for first, or last after a command (`kymo record --help`), the
+    // help and the version are what is printed, on the standard output; not
+    // as the value of an option.
+    let given: Vec<String> = std::env::args().skip(1).collect();
+    let asked = given
+        .first()
+        .into_iter()
+        .chain(given.last().filter(|_| given.len() > 1));
+    for argument in asked {
         match argument.as_str() {
-            "--help" | "-h" | "help" => {
+            "--help" | "-h" | "help" if argument != "help" || given.len() == 1 => {
                 print!("{USAGE}");
                 return Ok(ExitCode::SUCCESS);
             }

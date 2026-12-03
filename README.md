@@ -105,23 +105,28 @@ field the event lacks, or gives a field a specification its type does not take.
 Nothing in the program reads the text: in an unnamed namespace, Clang warns
 that it is unused, which `[[maybe_unused]]` silences.
 
-A message needs no type: `KYMO_LOG` (`kymo/message.hpp`) writes a text and
-its arguments where they happen, as `defmt` does in Rust:
+A message is a text whose fields are its arguments, as `defmt` has them in
+Rust: its structure declares only the text, and `trace::log` gives the
+arguments where they happen (`kymo/message.hpp`):
 
 ```cpp
-#include <kymo/message.hpp>
+struct pressure
+{
+    static constexpr char kymo_text[] = "pressure {} kPa, valve at {:.1f}%";
+};
 
-KYMO_LOG(trace, "pressure {} kPa, valve at {:.1f}%", pressure, opening);
+trace::log<pressure>(kpa, opening);
 ```
 
 Its fields are numbered, in order (`{}`) or by position (`{1:#x}`), with the
 specifications of an event's text, and take up to eight integers, `bool`,
 `char`, floating-point numbers or enumerations. The compiler checks that the
-text and the arguments agree in number. The text is in the DWARF only: a
-message costs what the emit of a structure of its arguments costs, in
-`family::application`. The host names it after its function and line,
-`main:42`, and writes its text, as `kymo decode` writes an event's. One
-KYMO_LOG per line: two on the same line of a function are not told apart.
+text and the arguments agree in number. The text is in the DWARF only: a log
+costs what the emit of a structure of its arguments costs, in
+`family::application` unless the structure declares `kymo_family`. The host
+names it after its structure, `pressure` (`pressure#2` for the same text
+logged with other argument types), and writes its text, as `kymo decode`
+writes an event's.
 
 An event type is also a duration. `trace::begin` opens one with the event's
 fields and `trace::end<Event>()` closes the last one of that type still open;
@@ -242,6 +247,10 @@ reads; a capture of another format is refused. Then:
 ```sh
 kymo events app.elf                     # the event types the ELF declares
 kymo record --probe probe-rs --chip STM32H563ZITx --elf app.elf --out run.kymo
+kymo record ... --out run.kymo --quiet  # the same, no line printed: for long runs and CI
+kymo snapshot --probe probe-rs --chip STM32H563ZITx --elf app.elf --out crash.kymo
+                                        # the ring as it stands, after a crash or kymo::freeze()
+kymo snapshot --copy ring.bin --elf app.elf --out crash.kymo   # the same, from a dump of the ring
 kymo decode run.kymo                    # the events, one line each, then the SWO's exceptions
 kymo decode run.kymo --meaning          # the kernel's spans and wakes
 kymo stats run.kymo [--json]            # latencies, durations, periods, shares, values
@@ -268,7 +277,12 @@ The capture holds the ELF given to `record`, so it reads back on its own.
 `--elf` on the other commands reads a capture with another ELF. An ELF named by an
 http(s) URL is fetched, and `kymo-ui` opens a capture from its URL too.
 
-`kymo` with no argument prints every command and option. The JSON of
+`record` stops on Enter, after `--duration`, or once the target is reset:
+what was written before and not read yet is reported lost. A snapshot is
+a capture of the ring's last lap, which every command reads; it has no
+host time to measure the frequency by, so give it `--clock`.
+
+`kymo --help` prints every command and option. The JSON of
 `stats --json` and the rules of `check` are described by
 `host/schema/stats.schema.json` and `host/schema/check.schema.json`.
 

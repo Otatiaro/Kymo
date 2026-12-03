@@ -74,6 +74,7 @@ fn items(snapshot: &Snapshot) -> Vec<String> {
         .map(|item| match item {
             Item::Event(event, _) => format!("e{}", event.index),
             Item::Lost { from, to } => format!("l{from}-{to}"),
+            Item::Suspect { writers, .. } => format!("s{writers}"),
         })
         .collect()
 }
@@ -86,7 +87,16 @@ fn holds_the_last_lap_of_a_stopped_ring() {
     // written, the ring holds 4..20.
     let (bytes, starts) = copy(&[1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 2], &[]);
     assert_eq!(starts, [0, 1, 3, 4, 6, 7, 9, 10, 12, 13, 15, 16, 18]);
-    let snapshot = of_copy(&catalogue, ring, &bytes, 20).unwrap();
+    let snapshot = of_copy(
+        &catalogue,
+        ring,
+        &bytes,
+        After {
+            write_index: 20,
+            lapped: 0,
+        },
+    )
+    .unwrap();
     assert_eq!((snapshot.first, snapshot.next), (4, 20));
     assert_eq!(
         items(&snapshot),
@@ -107,10 +117,20 @@ fn loses_what_the_ring_went_past_or_had_not_published() {
     // The event at 10 left unpublished, its second slot at 11 with it; and
     // the ring moved on by 3 while the probe read it: 4 and 6 are past.
     let (bytes, _) = copy(&[1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 1, 2, 2], &[10]);
-    let snapshot = of_copy(&catalogue, ring, &bytes, 23).unwrap();
+    // Two writers counted lapped meanwhile: suspect.
+    let snapshot = of_copy(
+        &catalogue,
+        ring,
+        &bytes,
+        After {
+            write_index: 23,
+            lapped: 2,
+        },
+    )
+    .unwrap();
     assert_eq!(
         items(&snapshot),
-        ["l4-7", "e7", "e9", "l10-12", "e12", "e13", "e15", "e16", "e18"]
+        ["l4-7", "e7", "e9", "l10-12", "e12", "e13", "e15", "e16", "e18", "s2"]
     );
 }
 
@@ -119,7 +139,16 @@ fn a_ring_not_filled_once_starts_at_zero() {
     let catalogue = catalogue();
     let ring = &catalogue.rings[0];
     let (bytes, _) = copy(&[2, 1, 1], &[]);
-    let snapshot = of_copy(&catalogue, ring, &bytes, 4).unwrap();
+    let snapshot = of_copy(
+        &catalogue,
+        ring,
+        &bytes,
+        After {
+            write_index: 4,
+            lapped: 0,
+        },
+    )
+    .unwrap();
     assert_eq!((snapshot.first, snapshot.next), (0, 4));
     assert_eq!(items(&snapshot), ["e0", "e2", "e3"]);
 }

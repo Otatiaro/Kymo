@@ -23,12 +23,14 @@ use std::collections::VecDeque;
 const TURN: f64 = 4_294_967_296.0;
 /// The host time the events must span before their frequency is measured.
 const MEASURED_SPAN_NS: f64 = 1e9;
-/// The host time the events must span before their frequency counts the
-/// turns of a silence, until it is measured. A pass every millisecond or so
-/// bounds each event's host time: over 20 ms, the slope is within a few per
-/// cent, which counts the turns of minutes of silence at 480 MHz, where
-/// half a turn is 4.5 s.
+/// The host time the events must span, and the different host times the
+/// passes must give them, before their frequency counts the turns of a
+/// silence, until it is measured. A pass every millisecond or so bounds each
+/// event's host time: over 20 ms and ten passes, the slope is within a few
+/// per cent, which counts the turns of minutes of silence at 480 MHz, where
+/// half a turn is 4.5 s. Slower passes take longer to get there.
 const PROVISIONAL_SPAN_NS: f64 = 20e6;
+const PROVISIONAL_HOSTS: u32 = 10;
 
 pub struct Timeline {
     given: Option<f64>,
@@ -61,12 +63,17 @@ struct Fit {
     mean_cycles: f64,
     products: f64,
     squares: f64,
+    /// The different host times the events were given.
+    hosts: u32,
 }
 
 impl Fit {
     fn add(&mut self, host: f64, cycles: f64) {
         if self.count == 0.0 {
             self.first = host;
+            self.hosts = 1;
+        } else if host != self.last {
+            self.hosts += 1;
         }
         self.last = host;
         self.count += 1.0;
@@ -85,6 +92,9 @@ impl Fit {
     /// Cycles per second, roughly, once the events span `PROVISIONAL_SPAN_NS`:
     /// enough to count the turns across a silence.
     fn provisional(&self) -> Option<f64> {
+        if self.hosts < PROVISIONAL_HOSTS {
+            return None;
+        }
         self.slope(PROVISIONAL_SPAN_NS)
     }
 
