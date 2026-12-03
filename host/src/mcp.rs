@@ -71,6 +71,7 @@ impl Server {
             captures: Captures {
                 parse,
                 kept: VecDeque::new(),
+                catalogues: Default::default(),
             },
         }
     }
@@ -201,14 +202,18 @@ pub struct Loaded {
 struct Captures {
     parse: Parse,
     kept: VecDeque<(Key, Rc<Loaded>)>,
+    /// The catalogues read, by their image's hash and length and the SVD file.
+    catalogues: std::cell::RefCell<std::collections::HashMap<Image, &'static Catalogue>>,
 }
+
+/// An image read: its hash and length, and the SVD file it was read with.
+type Image = (u64, usize, Option<PathBuf>);
 
 impl Captures {
     /// The capture `options` name, read now unless it is kept as it stands.
     ///
-    /// A trace borrows its catalogue, which is leaked: each capture read
-    /// keeps its catalogue to the end of the server, as each capture opened
-    /// in kymo-ui does.
+    /// A trace borrows its catalogue, which is leaked: each image read keeps
+    /// its catalogue to the end of the server, once (catalogue).
     fn get(&mut self, options: &Options) -> Result<Rc<Loaded>, String> {
         let path = options.path;
         let metadata = std::fs::metadata(path).map_err(|error| format!("{path}: {error}"))?;
@@ -234,6 +239,23 @@ impl Captures {
         Ok(loaded)
     }
 
+    /// The catalogue of `image`, read once per image and SVD file: a trace
+    /// borrows it for as long as the server runs, so each one parsed stays,
+    /// and a capture read again, one still being recorded among them, reuses
+    /// it rather than parse the DWARF anew.
+    fn catalogue(&self, image: &[u8], name: &str, svd: Option<&Path>) -> target::Result<&'static Catalogue> {
+        use std::hash::{Hash, Hasher};
+        let mut hasher = std::collections::hash_map::DefaultHasher::new();
+        image.hash(&mut hasher);
+        let key = (hasher.finish(), image.len(), svd.map(Path::to_path_buf));
+        if let Some(&catalogue) = self.catalogues.borrow().get(&key) {
+            return Ok(catalogue);
+        }
+        let catalogue: &'static Catalogue = Box::leak(Box::new((self.parse)(image, name, svd)?));
+        self.catalogues.borrow_mut().insert(key, catalogue);
+        Ok(catalogue)
+    }
+
     fn read(&self, options: &Options) -> target::Result<Loaded> {
         let path = options.path;
         let bytes = std::fs::read(path).map_err(|error| format!("{path}: {error}"))?;
@@ -241,7 +263,7 @@ impl Captures {
             return Err(format!("{path} is not a capture of kymo record").into());
         }
         let (image, name) = capture::elf(path, &bytes, options.elf)?;
-        let catalogue: &'static Catalogue = Box::leak(Box::new((self.parse)(&image, &name, options.svd)?));
+        let catalogue = self.catalogue(&image, &name, options.svd)?;
         let trace = Trace::read(catalogue, &bytes, options.clock)?;
         let mut places = Vec::with_capacity(trace.elements.len());
         let mut cycles = Vec::with_capacity(trace.elements.len());

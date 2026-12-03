@@ -230,6 +230,10 @@ pub fn elf(name: &str, bytes: &[u8], given: Option<&str>) -> Result<(Vec<u8>, St
     }
 }
 
+/// The most bytes an ELF fetched from a URL may take: a server that sends
+/// more, or without end, is refused rather than read into memory.
+const MOST_FETCHED: u64 = 1 << 30;
+
 /// The bytes at `place`: an http(s) URL, fetched whole, or a file.
 pub fn fetch(place: &str) -> Result<Vec<u8>> {
     if !is_url(place) {
@@ -245,7 +249,7 @@ pub fn fetch(place: &str) -> Result<Vec<u8>> {
     let bytes = response
         .body_mut()
         .with_config()
-        .limit(u64::MAX)
+        .limit(MOST_FETCHED)
         .read_to_vec()
         .map_err(failed)?;
     Ok(bytes)
