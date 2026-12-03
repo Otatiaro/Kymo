@@ -78,16 +78,19 @@ set(machine_cortex-m7 mps2-an500)
 set(script_cortex-m7 ${CMAKE_CURRENT_SOURCE_DIR}/qemu/armv7m.ld)
 
 # An image for QEMU, at an optimisation level, with link-time optimisation
-# when it ends in -lto (Os-lto):
-#   kymo_qemu_image(<name> <cpu> <level> SOURCES <files> [DEFINITIONS <defs>])
+# when it ends in -lto (Os-lto), linked by the machine's script or a board's:
+#   kymo_qemu_image(<name> <cpu> <level> SOURCES <files> [DEFINITIONS <defs>] [SCRIPT <ld>])
 function(kymo_qemu_image name cpu level)
-	cmake_parse_arguments(PARSE_ARGV 3 arg "" "" "SOURCES;DEFINITIONS")
+	cmake_parse_arguments(PARSE_ARGV 3 arg "" "SCRIPT" "SOURCES;DEFINITIONS")
 	set(lto "")
 	if(level MATCHES "-lto$")
 		string(REPLACE "-lto" "" level ${level})
 		set(lto -${level} -flto)
 	endif()
 	set(script ${script_${cpu}})
+	if(arg_SCRIPT)
+		set(script ${arg_SCRIPT})
+	endif()
 	add_executable(${name} ${arg_SOURCES} qemu/startup.cpp)
 	set_target_properties(${name} PROPERTIES SUFFIX ".elf"
 		LINK_DEPENDS "${script};${CMAKE_CURRENT_SOURCE_DIR}/qemu/sections.ld")
@@ -261,6 +264,23 @@ foreach(cpu ${KYMO_CPUS})
 		endif()
 	endforeach()
 endforeach()
+
+# - board-h743: the record image on a NUCLEO-H743ZI (Cortex-M7), both caches
+#   on and the ring in cached SRAM, recorded through probe-rs and checked as
+#   record does (board/board.py). Built always, so that its board code keeps
+#   compiling; recorded with -DKYMO_BOARD_H743=<VID:PID:SERIAL of its ST-Link>.
+#   Out of the CI: it needs the board.
+kymo_qemu_image(record-h743-Os cortex-m7 Os SOURCES record/record.cpp board/h743.cpp
+	SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/board/h743.ld)
+set(KYMO_BOARD_H743 "" CACHE STRING "probe-rs VID:PID:SERIAL of the NUCLEO-H743ZI's ST-Link, to record board/")
+if(KYMO_BOARD_H743)
+	find_program(KYMO_PROBE_RS probe-rs REQUIRED)
+	add_test(NAME board-h743
+		COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/board/board.py
+			--image $<TARGET_FILE:record-h743-Os> --host ${KYMO_HOST}
+			--probe-rs ${KYMO_PROBE_RS} --probe-id ${KYMO_BOARD_H743})
+	set_tests_properties(board-h743 PROPERTIES TIMEOUT 180)
+endif()
 
 # - channels: two rings in one image, each event in the ring of its family,
 #   each ring read by its name; without a name, the host lists both.

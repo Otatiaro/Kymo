@@ -119,6 +119,11 @@ extern "C" void Fault_Handler()
 	qemu::finish(false);
 }
 
+/// A board defines it (board/).
+[[gnu::weak]] void board_setup()
+{
+}
+
 /// An image that needs SysTick defines it (preempt.cpp does).
 extern "C" [[gnu::weak, gnu::alias("Fault_Handler")]] void SysTick_Handler();
 
@@ -166,6 +171,7 @@ extern "C" void Reset_Handler()
 	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr): VTOR, a register at a fixed address
 	*reinterpret_cast<std::uint32_t volatile*>(0xE000ED08U) = reinterpret_cast<std::uintptr_t>(&vectors);
 
+	board_setup();
 	test_main();
 	qemu::write("test_main returned\n");
 	qemu::finish(false);
