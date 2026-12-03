@@ -226,6 +226,9 @@ def slope(x: list[int], y: list[float]) -> float:
 
 
 def main() -> int:
+    # The host's report holds ≤ and µ, which a Windows console's code page,
+    # where only a board runs this, cannot write.
+    sys.stdout.reconfigure(encoding="utf-8")
     parser = argparse.ArgumentParser()
     parser.add_argument("--image", required=True)
     parser.add_argument("--host", required=True)
