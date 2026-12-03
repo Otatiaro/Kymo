@@ -7,7 +7,7 @@
 //! An image with a kernel adapter shows its meaning instead: a row per task,
 //! the idle task, each interrupt handler and each mutex, drawn as spans; its
 //! events are in the event list below. The lines stretch to fill the height
-//! the bottom panel leaves.
+//! the bottom panel leaves; past it, they scroll under the CPU's line.
 
 mod bookmarks;
 mod draw;

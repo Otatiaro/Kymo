@@ -33,32 +33,47 @@ names, or the one --elf gives; an http(s) URL is fetched. Without a
 capture, the window offers to open one: its Open button (Ctrl+O), a
 capture dropped on it, its URL pasted in the URL menu, or the list of those
 opened recently, kept for the next runs; another one replaces the timeline.
-A capture whose ELF is not found says why, and waits for the ELF, chosen,
-dropped or its URL pasted. An error shows above the window, which stays.
+A capture loads on a thread of its own, its progress shown, and can be
+cancelled. A capture whose ELF is not found says why, and waits for the
+ELF, chosen, dropped or its URL pasted. An error shows above the window,
+which stays.
 
 The timeline: one row per event type of the
 image, the gaps (slots lost) marked across the rows in grey edged in red, a
 red line where narrower than a pixel, and the overrun writes (a write
 interrupted for a full ring lap: events recorded near it may be wrong) in
-light orange. Wheel: zoom at the pointer; drag or horizontal wheel: scroll;
-double click: the whole capture. Hovering an event shows its time, index
-and fields, a subject by the name its row shows.
+light orange. Wheel: zoom at the pointer, about a quarter a notch; + and -
+zoom at the middle; drag or horizontal wheel: scroll; Home or double click:
+the whole capture; Alt+Left and Alt+Right: the views left behind, and back.
+Lines past the window's height scroll under the CPU's, which stays: the
+wheel over the names, Page Up and Page Down, or the bar at the right. The
+column of names is as wide as its edge is dragged; a name too long is cut
+in its middle. A faint line follows the pointer, its time in the ruler.
+Hovering an event shows its time, index and fields, a subject by the name
+its row shows: three cards at most, the others counted; a click keeps them
+all in a window, to copy from. M bookmarks the instant under the pointer:
+named in the toolbar's Bookmarks menu, which goes to them, kept for the
+next runs by capture, and drawn in the ruler. ? lists the shortcuts.
 
 An image with a kernel adapter (OpSy's or FreeRTOS's) shows, instead of
 the event rows (its events are in the event list), lines that fill the
 height the bottom panel leaves: a row per task, by its last priority,
-highest first, and the idle task, where it holds the core; a row per
+highest first, its name followed by its priority, or the range of those it
+took, and the idle task, where it holds the core; a row per
 interrupt handler, a nested one in the lower half, the
 whole row from a loss to the next task switch, the nesting unknown; a row
 per mutex, held, with its owner named where it fits, or waited for
-(fainter). Handlers and mutexes follow their namespace, then their name.
+(hatched). Handlers and mutexes follow their namespace, then their name.
+A task, a handler or a mutex without a span in the capture, such as a
+handler the adapter traces where SWO traces it too, has no row unless the
+toolbar's Rows menu shows the lines without activity.
 Hovering a span shows its start, end and duration; a task's, its priority
 at the pointer, left out until an event gives it and from a loss to the
 next, and the last events up to the switch that ends it. An application
 event (outside kymo::) is a flag at the head of the row of the context that
 emitted it: the innermost handler open but the kernel's, else the task on
-the core, else the CPU's row. Hovering a flag shows its time, index, fields
-and context.
+the core, else the CPU's row; flags closer than their width are a thin rule
+instead. Hovering a flag shows its time, index, fields and context.
 
 An image whose events include begins (kymo::begin_of, keyed_begin_of)
 shows, last, a line per type of duration, by namespace: each duration a
@@ -88,28 +103,39 @@ handler or task that woke it. A handler without Kymo's hooks is seen as the
 task it interrupts.
 
 Their first row is the CPU's load: in each bin (16 pixels wide by default,
-set in the toolbar), the time handlers run, then tasks other than idle,
-stacked, then the time unknown, around losses, in the losses' colour;
-idle is the empty part above. Zoomed out, the other rows show their load
-too, chosen in the toolbar: Auto, once a row shows more than a span per 4
-pixels; Bars; or Load. A row's bar is
+set in the toolbar's Rows menu), the time handlers run, then tasks other
+than idle, stacked, then the time unknown, around losses, in the losses'
+colour; idle is the empty part above. Zoomed out, the other rows show their
+load too, chosen in the Rows menu: Auto, once a row shows more than a span
+per 4 pixels; Bars; or Load. A row's bar is
 its share of the time known, the mean of the bin or, as chosen in the
-toolbar, the median, min or max of its sub-bins; a bin with no time known
-stays empty. Hovering a bin shows its share, how much of it is known, and
-the longest span in it.
+Rows menu, the median, min or max of its sub-bins; a bin with no time known
+stays empty. A handler's bar is scaled to its highest bin in view, that
+peak written at the row's right. Hovering a bin shows its share, how much
+of it is known, and the longest span in it.
 
-Below, the events of the range selected (shift and drag; Esc clears it) or
-else of the view once it stands still, by time, a line each as kymo decode
-prints it; a gap or an overrun write stands after the event recorded before
-it, marked in its colour. Clicking a line centres the timeline on it at the
-same zoom.
+The toolbar gives the range shown, the selection's or else the view's,
+from, to, and how long between them. Shift and drag selects a range; an
+edge of the selection dragged moves it; Esc clears it.
+
+Below, the events of the range selected or else of the view once it stands
+still, by time, a line each as kymo decode prints it; a gap or an overrun
+write stands after the event recorded before it, marked in its colour.
+Clicking a line centres the timeline on it at the same zoom; Ctrl+C copies
+it, a right click copies it or every line listed as CSV, and Export saves
+those as a CSV file. The search (Ctrl+F) keeps the lines whose type or
+fields hold one of its plain words, every word after +, none after -.
 
 With a kernel adapter, a second tab shows the statistics of the kernel's
 instances, as kymo stats computes them, over the same range: a row per
-subject and metric, sorted by the column clicked,
-the p99 and the max marked \"≥\" when instances were excluded. Clicking a
-min or a max, or one of the worst instances a subject lists when clicked,
-centres the timeline on that instance and frames it.
+subject and metric, those without an instance left out unless asked,
+sorted by the column clicked; the mean, the total and, for a metric that
+has one, its share of the time known; the p99, the max and the total
+marked \"≥\" when instances were excluded. Hovering a metric says what it
+measures. Clicking a min or a max, or one of the worst instances a subject
+lists when clicked, centres the timeline on that instance and frames it.
+The status bar's counts of gaps, overrun writes and events against the
+kernel's order, clicked, go to the next one.
 
 The toolbar's Namespaces button opens the tree of the namespaces of the
 image's subjects and event types, a box each, all ticked at first; it is
@@ -120,10 +146,11 @@ unticked; the CPU's and idle's rows stay. Its \"only\" button ticks it alone,
 with its nested ones; All ticks them all. The namespaces unticked are kept
 for the next runs, those of the image.
 
-The toolbar names the capture and the range shown, the selection's or else
-the view's; its × clears the selection, its Whole button shows the whole
-capture. The theme follows the system's unless chosen in its menu; the
-choice is kept for the next runs.
+The toolbar names the capture and the range shown; its × clears the
+selection, its Whole button shows the whole capture. The theme follows the
+system's unless chosen in its menu; the choice is kept for the next runs,
+as are the Rows menu's, the bottom panel's tab and the width of the column
+of names.
 
   --clock <Hz>  the cycle counter's frequency, as for kymo decode
   --svd <file>  names the interrupts the image's DWARF does not, as for
