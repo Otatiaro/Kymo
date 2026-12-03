@@ -21,13 +21,16 @@ pub struct At {
 }
 
 /// An exception's handler running, `depth` exceptions below it: `None`
-/// where the start of a stretch hides which ones were open.
+/// where the start of a stretch hides which ones were open. `delayed` when
+/// a packet of its bounds is dated by a delayed timestamp: a bound may be
+/// late by up to hundreds of cycles.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Line {
     pub exception: u16,
     pub depth: Option<usize>,
     pub from: At,
     pub to: At,
+    pub delayed: bool,
 }
 
 /// The exceptions' spans, in the order they end, and the cycles of the
@@ -92,7 +95,7 @@ pub fn nest(exceptions: &[Exception], coverage: &[(i64, i64)]) -> Nested {
 /// The exceptions open, innermost last, each with its entry and depth.
 #[derive(Default)]
 struct Nesting {
-    open: Vec<(u16, At, Option<usize>)>,
+    open: Vec<(u16, At, Option<usize>, bool)>,
     /// Whether every exception open is in `open`: false from the start of a
     /// stretch to the next return to thread mode.
     known: bool,
@@ -111,12 +114,13 @@ impl Nesting {
     /// Ends the stretch at `cycles`: the exceptions open end in what follows.
     fn end(&mut self, cycles: i64) {
         let to = At { cycles, lost: true };
-        while let Some((exception, from, depth)) = self.open.pop() {
+        while let Some((exception, from, depth, delayed)) = self.open.pop() {
             self.nested.lines.push(Line {
                 exception,
                 depth,
                 from,
                 to,
+                delayed,
             });
         }
     }
@@ -130,15 +134,15 @@ impl Nesting {
         match packet.function {
             Function::Entered => {
                 let depth = self.known.then_some(self.open.len());
-                self.open.push((number, at, depth));
+                self.open.push((number, at, depth, packet.delayed));
             }
             Function::Exited => {
-                let (from, depth) = match (self.open.last(), self.start) {
-                    (Some(&(open, from, depth)), _) if open == number => {
+                let (from, depth, delayed) = match (self.open.last(), self.start) {
+                    (Some(&(open, from, depth, delayed)), _) if open == number => {
                         self.open.pop();
-                        (from, depth)
+                        (from, depth, delayed)
                     }
-                    (None, Some(start)) if !self.known => (start, None),
+                    (None, Some(start)) if !self.known => (start, None, false),
                     _ => return self.nested.contradictions.push(at.cycles),
                 };
                 self.nested.lines.push(Line {
@@ -146,6 +150,7 @@ impl Nesting {
                     depth,
                     from,
                     to: at,
+                    delayed: delayed || packet.delayed,
                 });
             }
             Function::Returned if number == 0 => {

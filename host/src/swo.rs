@@ -258,12 +258,13 @@ pub fn date(bytes: &[u8], anchor: u8, watches: &[Watch], expected: &[Expected]) 
                 _ => dated.dropped.push((watch, from.cycles)),
             }
         }
-        for (number, function, itm) in between.iter().filter_map(exception) {
+        for (number, function, itm, delayed) in between.iter().filter_map(exception) {
             match itm {
                 Some(itm) if sound => dated.exceptions.push(Exception {
                     number,
                     function,
                     cycles: from.cycles + itm as i64 - itm_of(start),
+                    delayed,
                 }),
                 _ => dated.exceptions_dropped += 1,
             }
@@ -305,6 +306,7 @@ fn read(bytes: &[u8]) -> (Vec<Item>, usize) {
                 what,
                 itm: None,
                 alone: false,
+                delayed: false,
             });
             continue;
         }
@@ -313,9 +315,13 @@ fn read(bytes: &[u8]) -> (Vec<Item>, usize) {
             Packet::Timestamp { delta, control } => {
                 clock += u64::from(delta) + 1;
                 for &item in &waiting {
-                    if let Item::Dated { itm, alone, .. } = &mut stream[item] {
+                    if let Item::Dated {
+                        itm, alone, delayed, ..
+                    } = &mut stream[item]
+                    {
                         *itm = Some(clock);
                         *alone = control == 0 && since == 1;
+                        *delayed = control != 0;
                     }
                 }
                 waiting.clear();
@@ -347,15 +353,16 @@ fn sample(item: &Item, watches: &[Watch]) -> Option<(usize, u32, Option<u64>)> {
     }
 }
 
-/// The exception packet `item` is: its number, its function and the ITM's
-/// clock that dates it.
-fn exception(item: &Item) -> Option<(u16, Function, Option<u64>)> {
+/// The exception packet `item` is: its number, its function, the ITM's
+/// clock that dates it, and whether that timestamp is delayed.
+fn exception(item: &Item) -> Option<(u16, Function, Option<u64>, bool)> {
     match *item {
         Item::Dated {
             what: What::Exception { number, function },
             itm,
+            delayed,
             ..
-        } => Some((number, function, itm)),
+        } => Some((number, function, itm, delayed)),
         _ => None,
     }
 }
@@ -413,6 +420,7 @@ pub fn tick(bytes: &[u8], reads: &[Read], watches: &[Watch], ctrl: Option<u32>, 
                 what: What::Tick { .. },
                 itm: Some(_),
                 alone,
+                ..
             } => Some((at, alone)),
             _ => None,
         })
@@ -517,12 +525,13 @@ pub fn tick(bytes: &[u8], reads: &[Read], watches: &[Watch], ctrl: Option<u32>, 
                 None => dropped.push((watch, Some(ticked.segments.len()), from)),
             }
         }
-        for (number, function, itm) in between.iter().filter_map(exception) {
+        for (number, function, itm, delayed) in between.iter().filter_map(exception) {
             match itm {
                 Some(itm) => segment.exceptions.push(Exception {
                     number,
                     function,
                     cycles: at(itm),
+                    delayed,
                 }),
                 None => ticked.exceptions_dropped += 1,
             }
@@ -677,8 +686,14 @@ pub struct Segment {
 #[derive(Clone, Copy, Debug)]
 enum Item {
     /// A packet the timestamp after it dates, the ITM's clock at that
-    /// timestamp, and whether it is synchronous and dates this packet alone.
-    Dated { what: What, itm: Option<u64>, alone: bool },
+    /// timestamp, whether it is synchronous and dates this packet alone, and
+    /// whether it is delayed (its control not 0).
+    Dated {
+        what: What,
+        itm: Option<u64>,
+        alone: bool,
+        delayed: bool,
+    },
     /// An overflow or a malformed packet: packets may be missing.
     Broken,
 }
@@ -708,6 +723,9 @@ pub struct Exception {
     pub number: u16,
     pub function: Function,
     pub cycles: i64,
+    /// Whether its timestamp is delayed (its control not 0): its cycles may
+    /// be late by up to hundreds of cycles.
+    pub delayed: bool,
 }
 
 /// The samples of a stream, dated.

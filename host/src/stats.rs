@@ -474,7 +474,7 @@ pub fn of_trace(catalogue: &Catalogue, trace: &Trace, range: Range, worst: usize
     let mut report = compute(trace, found, range, worst);
     report.values = sampled(trace, &values, range);
     report.curves = values.curves;
-    report.warnings.extend(kernel.double_trace());
+    report.warnings.extend(kernel.warnings());
     Ok(report)
 }
 

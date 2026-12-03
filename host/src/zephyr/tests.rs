@@ -399,6 +399,54 @@ fn a_wake_in_systick_is_elapsed() {
 }
 
 #[test]
+fn the_swo_gives_the_wakes_their_handler_when_the_adapter_traces_none() {
+    use crate::opsy::tests::{ENTERED, EXITED, RETURNED, watched};
+    // The interrupts family off: the SWO alone sees SysTick wake pong, TIM2
+    // wake it, then SVCall, the kernel's, while main runs.
+    let steps = started(&[
+        ("thread_sleep_ticks_enter", &[5]),
+        ("thread_switched_in", &[A]),
+        ("thread_sched_ready", &[B]),
+        ("thread_switched_in", &[B]),
+        ("sem_take_blocking", &[S]),
+        ("thread_switched_in", &[A]),
+        ("thread_sched_ready", &[B]),
+        ("thread_switched_in", &[B]),
+        ("sem_take_blocking", &[S]),
+        ("thread_switched_in", &[A]),
+        ("thread_sched_ready", &[B]),
+    ]);
+    let packets = [
+        (0, RETURNED, 60),
+        (15, ENTERED, 95),
+        (15, EXITED, 105),
+        (0, RETURNED, 105),
+        (61, ENTERED, 135),
+        (61, EXITED, 145),
+        (0, RETURNED, 145),
+        (11, ENTERED, 175),
+        (11, EXITED, 185),
+        (0, RETURNED, 185),
+    ];
+    let catalogue = catalogue();
+    let mut trace = trace(&catalogue, &steps);
+    trace.watched = Some(watched((50, 200), &packets));
+    let meaning = Meaning::of_trace(&catalogue, &trace).unwrap();
+    let wakes: Vec<String> = lines(&trace, &meaning)
+        .into_iter()
+        .filter(|line| line.starts_with("wake ") && !line.contains("reason=created"))
+        .collect();
+    assert_eq!(
+        wakes,
+        [
+            "wake at=10 task=pong reason=sleep cause=elapsed",
+            "wake at=14 task=pong reason=sem_take cause=handler:TIM2",
+            "wake at=18 task=pong reason=sem_take cause=task:main",
+        ]
+    );
+}
+
+#[test]
 fn a_loss_forgets_a_reported_block() {
     let steps = started(&[
         ("sem_take_blocking", &[S]),

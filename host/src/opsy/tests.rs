@@ -1541,6 +1541,7 @@ pub(crate) fn watched(span: (i64, i64), packets: &[(u16, crate::itm::Function, i
                 number,
                 function,
                 cycles,
+                delayed: false,
             })
             .collect(),
         ..Default::default()
@@ -1785,7 +1786,8 @@ fn the_swo_gives_a_wake_the_handler_the_adapter_does_not_trace() {
         [
             "wake at=1 task=0x20000200 reason=notified cause=handler:IRQ47",
             "wake at=3 task=0x20000400 reason=notified cause=task:0x20000100",
-            "wake at=5 task=0x20000500 reason=notified cause=handler:0x08000401 (TIM2)",
+            // Both channels trace TIM2: its SWO subject.
+            "wake at=5 task=0x20000500 reason=notified cause=handler:TIM2 (0x08000401)",
             "wake at=6 task=0x20000600 reason=notified cause=handler:IRQ46",
             "wake at=8 task=0x20000700 reason=notified cause=task:0x20000100",
         ]
@@ -1801,7 +1803,7 @@ fn the_swo_gives_a_wake_the_handler_the_adapter_does_not_trace() {
         [
             "handler:IRQ47",
             "task:0x20000100",
-            "handler:0x08000401 (TIM2)",
+            "handler:TIM2 (0x08000401)",
             "handler:IRQ46",
             "task:0x20000100",
         ]
@@ -1811,6 +1813,14 @@ fn the_swo_gives_a_wake_the_handler_the_adapter_does_not_trace() {
         (instant.edge.element, meaning.place(instant.context)),
         (2, ("handler", "TIM2 (0x08000401)".to_owned()))
     );
+    // The handlers the SWO has open at 60, outermost first; none at 75.
+    let open: Vec<&str> = meaning
+        .swo_open_at(60)
+        .iter()
+        .map(|interrupt| meaning.handlers.list[interrupt.handler].name.as_str())
+        .collect();
+    assert_eq!(open, ["TIM2 (0x08000401)", "IRQ46"]);
+    assert_eq!(meaning.swo_open_at(75), []);
     // Without the SWO, the handlers the adapter does not trace hide in A.
     let mut alone = Meaning::new(&catalogue, 0).unwrap();
     alone.add(&trace.elements, 0);
@@ -1845,4 +1855,169 @@ fn a_delay_that_runs_out_stays_the_cause_in_a_handler_of_the_swo() {
     let catalogue = catalogue();
     let (_, meaning) = with_exceptions(&catalogue, &steps, watched((0, 40), &packets));
     assert_eq!(meaning.wakes[0].cause, Cause::Elapsed);
+}
+
+/// The causes of the wakes of `steps`, once the exceptions `watched` traced
+/// are taken in.
+fn swo_causes(steps: &[(&str, &[u32])], watched: crate::swo::Watched) -> Vec<String> {
+    let catalogue = catalogue();
+    let (_, meaning) = with_exceptions(&catalogue, steps, watched);
+    meaning.wakes.iter().map(|wake| meaning.cause(wake.cause)).collect()
+}
+
+/// A wake at 10, 20 and 30 cycles while A runs.
+const THREE_WAKES: [(&str, &[u32]); 4] = [
+    ("task_started", &[A]),
+    ("task_ready", &[B, NOTIFIED]),
+    ("task_ready", &[C, NOTIFIED]),
+    ("task_ready", &[D, NOTIFIED]),
+];
+
+#[test]
+fn the_kernel_s_handlers_on_the_swo_leave_a_wake_to_the_task() {
+    // SVCall at 10, PendSV at 20, SysTick at 30: OpSy's, all three.
+    let packets = [
+        (0, RETURNED, 1),
+        (11, ENTERED, 5),
+        (11, EXITED, 15),
+        (14, ENTERED, 15),
+        (14, EXITED, 25),
+        (15, ENTERED, 25),
+        (15, EXITED, 35),
+        (0, RETURNED, 35),
+    ];
+    assert_eq!(
+        swo_causes(&THREE_WAKES, watched((0, 50), &packets)),
+        ["task:0x20000100"; 3]
+    );
+}
+
+#[test]
+fn a_handler_of_the_swo_open_at_the_wake_s_cycles_is_its_cause() {
+    // IRQ47 from 10 to 20: the wake at its entry is in it, the one at its
+    // exit is not.
+    let packets = [(0, RETURNED, 1), (63, ENTERED, 10), (63, EXITED, 20), (0, RETURNED, 20)];
+    assert_eq!(
+        swo_causes(&THREE_WAKES[..3], watched((0, 50), &packets)),
+        ["handler:IRQ47", "task:0x20000100"]
+    );
+}
+
+#[test]
+fn a_handler_of_the_swo_entered_with_the_adapter_s_is_not_within_it() {
+    // The adapter enters TIM2 at 10, when the SWO enters IRQ46: IRQ46 is not
+    // nested in it, and the wake is TIM2's, under its SWO subject.
+    let steps: [(&str, &[u32]); 4] = [
+        ("task_started", &[A]),
+        ("isr_enter", &[H, 61]),
+        ("task_ready", &[B, NOTIFIED]),
+        ("isr_exit", &[H]),
+    ];
+    let packets = [
+        (0, RETURNED, 1),
+        (61, ENTERED, 5),
+        (62, ENTERED, 10),
+        (62, EXITED, 25),
+        (61, RETURNED, 25),
+        (61, EXITED, 32),
+        (0, RETURNED, 32),
+    ];
+    assert_eq!(
+        swo_causes(&steps, watched((0, 50), &packets)),
+        ["handler:TIM2 (0x08000401)"]
+    );
+}
+
+#[test]
+fn at_a_stretch_s_start_the_handler_that_exits_first_is_the_innermost() {
+    // IRQ46 and TIM2 open before the coverage starts: IRQ46 exits first.
+    let packets = [(62, EXITED, 15), (61, EXITED, 25), (0, RETURNED, 25)];
+    assert_eq!(
+        swo_causes(&THREE_WAKES[..2], watched((0, 50), &packets)),
+        ["handler:IRQ46"]
+    );
+}
+
+#[test]
+fn the_swo_gives_a_wake_hidden_by_a_loss_its_handler() {
+    let steps: [(&str, &[u32]); 4] = [
+        ("task_started", &[A]),
+        ("lost", &[]),
+        ("task_ready", &[B, NOTIFIED]),
+        ("task_ready", &[C, NOTIFIED]),
+    ];
+    let packets = [(0, RETURNED, 1), (63, ENTERED, 15), (63, EXITED, 25), (0, RETURNED, 25)];
+    assert_eq!(
+        swo_causes(&steps, watched((0, 50), &packets)),
+        ["handler:IRQ47", "unknown"]
+    );
+}
+
+#[test]
+fn a_gap_of_the_swo_hides_its_handlers() {
+    // IRQ47 from 5 to 35, the SWO's gap from 10 to 30: the wake at 20 is
+    // A's, the one at 30 IRQ47's.
+    let packets = [(0, RETURNED, 1), (63, ENTERED, 5), (63, EXITED, 35), (0, RETURNED, 35)];
+    let watched = crate::swo::Watched {
+        gaps: vec![(10, 30)],
+        ..watched((0, 50), &packets)
+    };
+    let steps: [(&str, &[u32]); 4] = [
+        ("task_started", &[A]),
+        ("tick", &[]),
+        ("task_ready", &[B, NOTIFIED]),
+        ("task_ready", &[C, NOTIFIED]),
+    ];
+    assert_eq!(swo_causes(&steps, watched), ["task:0x20000100", "handler:IRQ47"]);
+}
+
+#[test]
+fn a_handler_dated_by_a_delayed_timestamp_decides_nothing() {
+    let packets = [(0, RETURNED, 1), (63, ENTERED, 5), (63, EXITED, 15), (0, RETURNED, 15)];
+    let mut watched = watched((0, 50), &packets);
+    watched.exceptions[2].delayed = true;
+    let catalogue = catalogue();
+    let (_, meaning) = with_exceptions(&catalogue, &THREE_WAKES[..2], watched);
+    assert_eq!(meaning.cause(meaning.wakes[0].cause), "task:0x20000100");
+    assert_eq!(meaning.uncertain, 1);
+    assert_eq!(
+        meaning.warnings(),
+        [
+            "1 wakes, application events or faults in a handler SWO dates by a delayed timestamp keep the \
+          adapter's context"
+        ]
+    );
+}
+
+#[test]
+fn a_fault_in_an_exception_only_the_swo_traces_is_in_its_handler() {
+    let interrupted = fault(0xffff_fff1, 63);
+    let steps: [(&str, &[u32]); 2] = [("task_started", &[A]), ("fault", &interrupted)];
+    let packets = [(0, RETURNED, 1), (63, ENTERED, 5), (63, EXITED, 15), (0, RETURNED, 15)];
+    let catalogue = catalogue();
+    let (_, meaning) = with_exceptions(&catalogue, &steps, watched((0, 50), &packets));
+    assert_eq!(
+        meaning.place(meaning.faults[0].context),
+        ("handler", "IRQ47".to_owned())
+    );
+}
+
+#[test]
+fn an_edge_of_the_swo_follows_the_latest_cycles_of_the_events() {
+    // The event at index 2 was preempted between its timestamp and its
+    // slot: its cycles, 10, step back from 30. The SWO's entry at 25 falls
+    // after event 0, before the cycles first reach past it.
+    let steps = [("tick", &[] as &[u32]); 5];
+    let catalogue = catalogue();
+    let mut trace = trace(&catalogue, 0, &steps);
+    for (element, cycles) in [0, 30, 10, 20, 40].into_iter().enumerate() {
+        if let Element::Event { cycles: at, .. } = &mut trace.elements[element] {
+            *at = cycles;
+        }
+    }
+    let packets = [(0, RETURNED, 1), (63, ENTERED, 25), (63, EXITED, 45), (0, RETURNED, 45)];
+    trace.watched = Some(watched((0, 50), &packets));
+    let meaning = Meaning::of_trace(&catalogue, &trace).unwrap();
+    let span = meaning.closed.interrupts[0].span;
+    assert_eq!((span.from.element, span.to.element), (0, 4));
 }

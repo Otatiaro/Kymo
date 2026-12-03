@@ -651,6 +651,54 @@ fn the_swo_gives_the_wakes_their_handler_when_the_adapter_traces_none() {
 }
 
 #[test]
+fn the_swo_s_innermost_handler_decides_between_the_tick_and_another() {
+    use crate::opsy::tests::{ENTERED, EXITED, RETURNED, watched};
+    let steps = started(&[
+        // 8: woken in SVCall, the kernel's: PONG's.
+        ("task_delay", &[5]),
+        ("task_switched_in", &[B]),
+        ("moved_task_to_ready_state", &[A]),
+        ("task_switched_in", &[A]),
+        // 12: woken in TIM2 nested in SysTick: TIM2's.
+        ("task_delay", &[5]),
+        ("task_switched_in", &[B]),
+        ("moved_task_to_ready_state", &[A]),
+        ("task_switched_in", &[A]),
+        // 16: woken in SysTick nested in TIM2: a delay that ran out.
+        ("task_delay", &[5]),
+        ("task_switched_in", &[B]),
+        ("moved_task_to_ready_state", &[A]),
+    ]);
+    let packets = [
+        (0, RETURNED, 60),
+        (11, ENTERED, 95),
+        (11, EXITED, 105),
+        (0, RETURNED, 105),
+        (15, ENTERED, 135),
+        (61, ENTERED, 138),
+        (61, EXITED, 145),
+        (15, RETURNED, 145),
+        (15, EXITED, 150),
+        (0, RETURNED, 150),
+        (61, ENTERED, 175),
+        (15, ENTERED, 178),
+        (15, EXITED, 185),
+        (61, RETURNED, 185),
+        (61, EXITED, 190),
+        (0, RETURNED, 190),
+    ];
+    let catalogue = catalogue();
+    let mut trace = trace(&catalogue, &steps);
+    trace.watched = Some(watched((50, 200), &packets));
+    let meaning = Meaning::of_trace(&catalogue, &trace).unwrap();
+    let causes: Vec<String> = meaning.wakes[2..]
+        .iter()
+        .map(|wake| meaning.cause(wake.cause))
+        .collect();
+    assert_eq!(causes, ["task:PONG", "handler:TIM2", "elapsed"]);
+}
+
+#[test]
 fn an_image_with_both_adapters_is_refused() {
     let mut catalogue = catalogue();
     let mut opsy = catalogue.events[&1].clone();

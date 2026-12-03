@@ -10,6 +10,7 @@ fn packets(list: &[(u16, Function, i64)]) -> Vec<Exception> {
             number,
             function,
             cycles,
+            delayed: false,
         })
         .collect()
 }
@@ -28,6 +29,7 @@ fn line(exception: u16, depth: Option<usize>, from: At, to: At) -> Line {
         depth,
         from,
         to,
+        delayed: false,
     }
 }
 

@@ -159,6 +159,7 @@ fn a_trace_of_swo_alone_shows_its_exceptions_within_its_ticks() {
         number: 15,
         function,
         cycles,
+        delayed: false,
     };
     let watched = Watched {
         span: Some((1_000, 5_000)),
@@ -223,6 +224,7 @@ fn the_exceptions_replace_the_spans_of_the_events() {
         number: 15,
         function,
         cycles,
+        delayed: false,
     };
     let watched = Watched {
         span: Some((1_000, 5_000)),

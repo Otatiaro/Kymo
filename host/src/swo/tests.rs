@@ -335,6 +335,7 @@ fn exception(number: u16, function: Function, cycles: i64) -> Exception {
         number,
         function,
         cycles,
+        delayed: false,
     }
 }
 
@@ -367,6 +368,25 @@ fn exceptions_are_dated_between_anchors() {
         ]
     );
     assert_eq!((dated.exceptions_dropped, dated.exceptions_undated), (0, 2));
+}
+
+#[test]
+fn an_exception_dated_by_a_delayed_timestamp_says_so() {
+    // The exit's timestamp is delayed; shared by the return, the entry's is
+    // not.
+    let stream = Stream::default()
+        .anchor(0x100)
+        .stamp(10)
+        .exception(61, ENTERED)
+        .stamp(100)
+        .exception(61, EXITED)
+        .exception(0, RETURNED)
+        .delayed(200)
+        .anchor(0x200)
+        .stamp(700);
+    let dated = date(&stream.0, 0, &[LEVEL], &expected(&[(1_000, 0x100), (2_000, 0x200)]));
+    let delayed: Vec<bool> = dated.exceptions.iter().map(|exception| exception.delayed).collect();
+    assert_eq!(delayed, [false, true, true]);
 }
 
 #[test]
@@ -657,6 +677,7 @@ fn ticks_date_the_exception_packets() {
             number: 16,
             function: Function::Entered,
             cycles: 40,
+            delayed: false,
         }]
     );
 }
@@ -947,6 +968,7 @@ fn ticks_date_a_capture_of_swo_alone() {
             number: 16,
             function: Function::Entered,
             cycles: 2_078,
+            delayed: false,
         }]
     );
     assert_eq!(watched.span, Some((0, 4_096)));

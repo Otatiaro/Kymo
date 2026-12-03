@@ -549,6 +549,9 @@ fn summary(captures: &mut Captures, arguments: &Arguments) -> Result<String, Str
         Ok(kernel) if !kernel.traced() => lines.push("kernel: no adapter events".to_owned()),
         Ok(mut kernel) => {
             kernel.add(&trace.elements, 0);
+            if let Some(watched) = &trace.watched {
+                kernel.exceptions(watched, &trace.elements);
+            }
             let names = |subjects: &meaning::Subjects| {
                 let names: Vec<_> = subjects.list.iter().map(|subject| subject.name.as_str()).collect();
                 if names.is_empty() {
@@ -681,13 +684,17 @@ fn edge(loaded: &Loaded, edge: Edge) -> String {
     }
 }
 
-/// The kernel adapter's meaning of `elements`, from the capture's start.
+/// The kernel adapter's meaning of `elements`, from the capture's start, the
+/// exceptions the SWO traced taken in.
 fn kernel(loaded: &Loaded, elements: &[Element]) -> Result<Meaning<'static>, String> {
     let mut kernel = Meaning::new(loaded.catalogue, loaded.trace.first).map_err(|error| error.to_string())?;
     if !kernel.traced() {
         return Err("the image has no kernel adapter events".to_owned());
     }
     kernel.add(elements, 0);
+    if let Some(watched) = &loaded.trace.watched {
+        kernel.exceptions(watched, elements);
+    }
     Ok(kernel)
 }
 
@@ -730,8 +737,10 @@ fn state(loaded: &Loaded, last: usize, event: usize) -> Vec<String> {
                 Some(run) => format!("core: {} {}", task(run.task), since(run.span.from)),
                 None => "core: unknown, a loss hides it or no switch came yet".to_owned(),
             });
+            // The adapter's handlers open, and the SWO's that hold the instant.
             let mut interrupts = open.interrupts.clone();
-            interrupts.sort_by_key(|interrupt| interrupt.span.from.element);
+            interrupts.extend(kernel.swo_open_at(now));
+            interrupts.sort_by_key(|interrupt| (interrupt.span.from.element, interrupt.span.from.cycles));
             if interrupts.is_empty() {
                 lines.push("handlers open: none".to_owned());
             }
@@ -812,6 +821,9 @@ fn fault(captures: &mut Captures, arguments: &Arguments) -> Result<String, Strin
     let elements = &loaded.trace.elements;
     let mut kernel = Meaning::new(loaded.catalogue, loaded.trace.first).map_err(|error| error.to_string())?;
     kernel.add(elements, 0);
+    if let Some(watched) = &loaded.trace.watched {
+        kernel.exceptions(watched, elements);
+    }
     let count = kernel.faults.len();
     if count == 0 {
         return Err("the capture holds no fault".to_owned());

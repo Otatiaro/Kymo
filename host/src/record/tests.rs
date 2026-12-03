@@ -1076,6 +1076,7 @@ fn decode_prints_the_swo_span_and_gaps_then_its_exception_packets() {
         number,
         function,
         cycles,
+        delayed: false,
     };
     let watched = Watched {
         span: Some((100, 400)),
