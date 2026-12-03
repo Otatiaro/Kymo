@@ -18,7 +18,12 @@
  *
  * The scenarios are FreeRTOS's bench's (target/freertos/tests/bench), under
  * the same names, less the task notification, which Zephyr has not.
+ *
+ * Built for a NUCLEO-H563ZI (KYMO_BENCH_BOARD), the lines give each
+ * scenario's cycles, as OpSy's and FreeRTOS's bench images do on the same
+ * board (bench.hpp).
  */
+#include "bench.hpp"
 #include "qemu.hpp"
 
 #include <zephyr/irq.h>
@@ -61,15 +66,19 @@ constexpr unsigned device_irq = CONFIG_NUM_IRQS - 1;
 /// bodies apart, so no two are merged into one address.
 scenario volatile measuring = scenario::count;
 
+timings<static_cast<std::size_t>(scenario::count), iterations> results;
+
 template<scenario S>
 [[gnu::noinline]] void begin()
 {
 	measuring = S;
+	results.begin();
 }
 
 template<scenario S>
 [[gnu::noinline]] void end()
 {
+	results.end(static_cast<std::size_t>(S));
 	measuring = scenario::count;
 }
 
@@ -134,8 +143,11 @@ template<scenario S, typename Once>
 void run(Once once)
 {
 	pending = S;
-	for (std::size_t iteration = 0; iteration < iterations; ++iteration)
+	for (std::size_t i = 0; i < iterations; ++i)
+	{
+		results.iteration(i);
 		once();
+	}
 	pending = scenario::count;
 }
 
@@ -190,13 +202,7 @@ void driver()
 		k_sleep(K_TICKS(1));                 // and get back into its take: we preempted it inside its give
 	});
 
-	// profile.py takes the scenarios' names from these lines, in enum order.
-	for (auto const* name : names)
-	{
-		qemu::write("BENCH ");
-		qemu::write(name);
-		qemu::write(" done\n");
-	}
+	results.report(names);
 	qemu::finish(true);
 }
 
@@ -227,6 +233,9 @@ int main()
 	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-cstyle-cast,misc-redundant-expression,bugprone-signed-bitwise,misc-const-correctness): the kernel's macro
 	IRQ_CONNECT(bench::device_irq, 1, device_handler, nullptr, 0);
 	irq_enable(bench::device_irq);
+#ifdef KYMO_BENCH_BOARD
+	bench::start_cycle_counter();
+#endif
 	bench::driver();
 	return 0;
 }

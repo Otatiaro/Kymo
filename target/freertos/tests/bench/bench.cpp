@@ -15,9 +15,18 @@
  * that gets woken; `other`, the lower one, is the side that wakes it,
  * directly or by pending the interrupt whose handler does. Nothing else
  * runs: SysTick, and the idle task when both wait.
+ *
+ * Built with KYMO_BENCH_BOARD for a NUCLEO-H563ZI, the clock goes to 250 MHz
+ * and the lines give each scenario's cycles, as OpSy's and Zephyr's bench
+ * images do on the same board (bench.hpp).
  */
+#include "bench.hpp"
 #include "platform.hpp"
 #include "qemu.hpp"
+
+#ifdef KYMO_BENCH_BOARD
+#include "board/h563_clock.hpp"
+#endif
 
 #include <FreeRTOS.h>
 #include <semphr.h>
@@ -54,15 +63,19 @@ constexpr std::size_t iterations = 8;
 /// bodies apart, so no two are merged into one address.
 scenario volatile measuring = scenario::count;
 
+timings<static_cast<std::size_t>(scenario::count), iterations> results;
+
 template<scenario S>
 [[gnu::noinline]] void begin()
 {
 	measuring = S;
+	results.begin();
 }
 
 template<scenario S>
 [[gnu::noinline]] void end()
 {
+	results.end(static_cast<std::size_t>(S));
 	measuring = scenario::count;
 }
 
@@ -149,8 +162,11 @@ template<scenario S, typename Once>
 void run(Once once)
 {
 	pending = S;
-	for (std::size_t iteration = 0; iteration < iterations; ++iteration)
+	for (std::size_t i = 0; i < iterations; ++i)
+	{
+		results.iteration(i);
 		once();
+	}
 	pending = scenario::count;
 }
 
@@ -211,13 +227,7 @@ void driver(void* /*unused*/)
 		vTaskDelay(1);   // and get back into its take: we preempted it inside its give
 	});
 
-	// profile.py takes the scenarios' names from these lines, in enum order.
-	for (auto const* name : names)
-	{
-		qemu::write("BENCH ");
-		qemu::write(name);
-		qemu::write(" done\n");
-	}
+	results.report(names);
 	qemu::finish(true);
 }
 
@@ -236,6 +246,10 @@ extern "C" void application_assert(char const* file, int line)
 void test_main()
 {
 	using namespace bench;
+#ifdef KYMO_BENCH_BOARD
+	board::clock_250mhz();
+	start_cycle_counter();
+#endif
 	platform::prepare(&systick, &device_handler);
 
 	other_go = xSemaphoreCreateBinaryStatic(&other_go_storage);

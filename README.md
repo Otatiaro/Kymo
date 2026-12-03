@@ -303,6 +303,34 @@ On an STM32H5, record through probe-rs, not through the ST-Link library:
 STM32CubeProgrammer, attaching to an H5 even in hot-plug mode, halts the core
 and disables every interrupt, so the program being recorded stops.
 
+## Comparing kernels on a board
+
+The cost benches of the FreeRTOS and Zephyr adapters
+(`target/freertos/tests/bench`, `target/zephyr/tests/bench`) run the same
+scenarios as [OpSy](https://github.com/Otatiaro/OpSy)'s bench image, under
+the same names, and print the same lines: `BENCH <name> min= median= max=`.
+Under QEMU every figure is 0 and the measure is the instructions OpSy's
+`profile.py` counts between the markers, which the CI holds against
+`overhead-*.json`. On a NUCLEO-H563ZI the markers read the cycle counter,
+and the untraced images of the three kernels compare in cycles:
+
+```sh
+# FreeRTOS: the CMake project of target/freertos/tests builds it
+probe-rs run --chip STM32H563ZITx build/freertos/freertos-bench-h563-untraced.elf
+# Zephyr
+west build -b nucleo_h563zi -d build/bench-h563 target/zephyr/tests/bench
+probe-rs run --chip STM32H563ZITx build/bench-h563/zephyr/zephyr.elf
+# OpSy: -DOPSY_BENCH_BOARD=stm32h563zi, see its tests/README.md
+```
+
+What the three share: 250 MHz, the FPU on and its context saved per task,
+the instruction cache on, a 1 kHz tick without time slicing, no assertions,
+one compiler (GCC 16, `-Os`). What each keeps of its own: OpSy and FreeRTOS
+run from the 32 MHz HSI with flash prefetch on and a two-way cache, which
+their images set; Zephyr runs as its board support sets it, from the HSE,
+prefetch off, the cache direct-mapped, and the MPU guarding each thread's
+stack, which it reprograms on every switch.
+
 ## License
 
 [MIT](LICENSE). `kymo-ui` embeds the Inter font, under the SIL Open Font

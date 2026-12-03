@@ -589,6 +589,19 @@ jobs:
           west build -b ${{ matrix.board }} -d "$GITHUB_WORKSPACE/build-bench-traced" "$GITHUB_WORKSPACE/target/zephyr/tests/bench" \
             -- -DEXTRA_CONF_FILE=traced.conf
 
+      # The bench for the NUCLEO-H563ZI, plain and traced, built only: it
+      # needs the board to run (README, comparing kernels on a board). Once,
+      # on the GCC 16 build of one board; the STM32 HAL is its module.
+      - name: Build the bench for the NUCLEO-H563ZI
+        if: matrix.compiler == 'gcc16' && matrix.cpu == 'm33'
+        working-directory: zephyrproject
+        run: |
+          set -euo pipefail
+          west update --narrow -o=--depth=1 hal_stm32
+          west build -b nucleo_h563zi -d "$GITHUB_WORKSPACE/build-bench-h563" "$GITHUB_WORKSPACE/target/zephyr/tests/bench"
+          west build -b nucleo_h563zi -d "$GITHUB_WORKSPACE/build-bench-h563-traced" "$GITHUB_WORKSPACE/target/zephyr/tests/bench" \
+            -- -DEXTRA_CONF_FILE=traced.conf
+
       - name: clang-tidy over the bench
         if: matrix.compiler == 'gcc16'
         run: python3 target/tidy.py --clang-tidy clang-tidy --build build-bench-traced target/zephyr/tests/bench/bench.cpp
