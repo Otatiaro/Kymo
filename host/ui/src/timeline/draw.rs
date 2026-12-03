@@ -408,13 +408,17 @@ impl Timeline {
                     // A handler's bar scaled to its highest bin in view, that
                     // share written at the row's right: a handler's load is
                     // often a few percent.
+                    let peak = match line {
+                        Line::Handler(_) => load::peak(&bins),
+                        _ => None,
+                    };
                     let full = match line {
-                        Line::Handler(_) => load::scaled(load::peak(&bins)),
+                        Line::Handler(_) => load::scaled(peak),
                         _ => 1.0,
                     };
                     load::paint(bars.mesh, &bins, area, (high, low), load::GAP, &colors, unknown, full);
-                    if full < 1.0 {
-                        scales.push((top, format!("peak {}", percent(full))));
+                    if let Some(peak) = peak.filter(|_| full < 1.0) {
+                        scales.push((top, format!("peak {}", percent(peak))));
                     }
                     drawn_rows.push((n, bins));
                     continue;
@@ -559,9 +563,17 @@ impl Timeline {
             }
         }
         painter.add(egui::Shape::mesh(mesh));
+        // A wait too narrow for its stripes is a translucent bar, all of them
+        // in one mesh: a pixel's wait each would be a shape each.
+        let mut thin = egui::Mesh::default();
         for rect in hatched {
-            hatch(&painter, rect, palette.wait);
+            if rect.width() < 2.0 * HATCH {
+                thin.add_colored_rect(rect, palette.wait.gamma_multiply(THIN));
+            } else {
+                hatch(&painter, rect, palette.wait);
+            }
         }
+        painter.add(egui::Shape::mesh(thin));
         for mark in marks {
             painter.circle_filled(mark, DOT, palette.event);
         }
@@ -876,11 +888,12 @@ impl Timeline {
 /// How far each heading indents the names under it, in pixels.
 const GUIDE: f32 = 16.0;
 
-/// A share in percent, to a decimal under ten.
+/// A share in percent, to a decimal under ten, to two under one.
 fn percent(share: f64) -> String {
-    match share < 0.1 {
-        true => format!("{:.1} %", share * 100.0),
-        false => format!("{:.0} %", share * 100.0),
+    match share {
+        _ if share < 0.01 => format!("{:.2} %", share * 100.0),
+        _ if share < 0.1 => format!("{:.1} %", share * 100.0),
+        _ => format!("{:.0} %", share * 100.0),
     }
 }
 
@@ -1094,6 +1107,9 @@ impl Bars<'_> {
 
 /// The gap between the stripes of a hatched span, in pixels.
 const HATCH: f32 = 5.0;
+
+/// The opacity of a wait too narrow to hatch.
+const THIN: f32 = 0.5;
 
 /// `rect` hatched in `color`: outlined, and striped across at 45°.
 fn hatch(painter: &egui::Painter, rect: Rect, color: Color32) {

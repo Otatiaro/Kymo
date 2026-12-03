@@ -93,7 +93,8 @@ impl Timeline {
     }
 }
 
-/// `n` and the noun that counts it: `one` for 1, `many` otherwise.
+/// `n`, its digits grouped by three, and the noun that counts it: `one`
+/// for 1, `many` otherwise.
 pub fn counted(n: u64, one: &str, many: &str) -> String {
-    format!("{n} {}", if n == 1 { one } else { many })
+    format!("{} {}", times::grouped(n as f64, 0), if n == 1 { one } else { many })
 }

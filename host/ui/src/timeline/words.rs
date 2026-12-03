@@ -4,8 +4,9 @@
 
 #[derive(Default)]
 pub(super) struct Words {
-    /// The text typed.
+    /// The text typed, and the one its words were last read from.
     pub text: String,
+    pub read: String,
     some: Vec<String>,
     wanted: Vec<String>,
     unwanted: Vec<String>,
@@ -18,8 +19,33 @@ impl Words {
         self.read();
     }
 
+    /// Whether everything the words of `self` keep, those of `before` keep
+    /// too: each plain word holds one of `before`'s, or `before` had none;
+    /// each word after `+` of `before` is in one of `self`'s; each word after
+    /// `-` of `before` holds one of `self`'s. Then the lines `before` kept
+    /// are enough to filter again.
+    pub fn narrows(&self, before: &Words) -> bool {
+        let holds = |longer: &String, shorter: &String| longer.contains(shorter.as_str());
+        let some = before.some.is_empty()
+            || (!self.some.is_empty()
+                && self
+                    .some
+                    .iter()
+                    .all(|word| before.some.iter().any(|old| holds(word, old))));
+        let wanted = before
+            .wanted
+            .iter()
+            .all(|old| self.wanted.iter().any(|word| holds(word, old)));
+        let unwanted = before
+            .unwanted
+            .iter()
+            .all(|old| self.unwanted.iter().any(|word| holds(old, word)));
+        some && wanted && unwanted
+    }
+
     /// Reads the words of `self.text`, after it was typed in.
     pub fn read(&mut self) {
+        self.read.clone_from(&self.text);
         self.some.clear();
         self.wanted.clear();
         self.unwanted.clear();

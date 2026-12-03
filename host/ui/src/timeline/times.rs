@@ -45,18 +45,22 @@ pub fn short(cycles: i64, hz: Option<f64>) -> String {
         return format!("{} cycles", grouped(cycles as f64, 0));
     };
     let seconds = cycles as f64 / hz;
+    // 999.9996 µs reads 1.000 ms, not 1000.000 µs.
     let (unit, suffix) = unit(seconds.abs());
-    format!("{:.3} {suffix}", seconds / unit)
+    format!("{} {suffix}", grouped(seconds / unit, 3))
 }
 
 /// The unit of a duration of `seconds`, and its symbol: the largest that
-/// keeps it at least one.
+/// keeps it at least one once rounded to three decimals.
 pub fn unit(seconds: f64) -> (f64, &'static str) {
+    // 999.9995 of the unit below rounds to 1000.000 of it: half a
+    // thousandth of that unit short of one of this one.
+    let at_least = |unit: f64| seconds / unit >= 1.0 - 5e-7;
     match seconds {
-        s if s < 1e-6 => (1e-9, "ns"),
-        s if s < 1e-3 => (1e-6, "µs"),
-        s if s < 1.0 => (1e-3, "ms"),
-        _ => (1.0, "s"),
+        _ if at_least(1.0) => (1.0, "s"),
+        _ if at_least(1e-3) => (1e-3, "ms"),
+        _ if at_least(1e-6) => (1e-6, "µs"),
+        _ => (1e-9, "ns"),
     }
 }
 
@@ -87,5 +91,17 @@ mod tests {
         assert_eq!(short(12, hz), "12.000 ns");
         assert_eq!(short(2_500_000_000, hz), "2.500 s");
         assert_eq!(short(4096, None), "4 096 cycles");
+    }
+
+    /// A duration that rounds up to a thousand of its unit takes the next
+    /// one; a negative one its magnitude's; past a thousand seconds, the
+    /// digits are grouped.
+    #[test]
+    fn a_duration_rounded_up_takes_the_next_unit() {
+        let hz = Some(1e10);
+        assert_eq!(short(9_999_996, hz), "1.000 ms");
+        assert_eq!(short(9_999_940, hz), "999.994 µs");
+        assert_eq!(short(-5_000, Some(1e9)), "-5.000 µs");
+        assert_eq!(short(1_234_000_000_000, Some(1e9)), "1 234.000 s");
     }
 }

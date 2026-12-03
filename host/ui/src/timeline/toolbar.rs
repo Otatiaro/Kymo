@@ -29,7 +29,12 @@ impl Timeline {
                 .into_iter()
                 .max()
                 .unwrap_or(0);
-            let long = times::short(widest.ceil() as i64, self.frequency()).chars().count();
+            // The widest duration: the view's widest, or one of three digits
+            // and three decimals in a finer unit.
+            let long = times::short(widest.ceil() as i64, self.frequency())
+                .chars()
+                .count()
+                .max(if self.frequency().is_some() { "999.999 ms".chars().count() } else { 0 });
             let text = range(
                 selection,
                 view,

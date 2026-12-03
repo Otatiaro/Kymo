@@ -5,6 +5,7 @@ use super::hover::marked;
 use super::status::counted;
 use super::times::grouped;
 use super::view::centred;
+use super::words::Words;
 use super::{Kept, Timeline};
 use crate::filter::Filter;
 use crate::listing::Entry;
@@ -33,7 +34,7 @@ fn stays(row: Option<usize>, words: impl FnOnce(usize) -> bool, namespaces: impl
 
 /// How many lines the list shows of how many in its range.
 fn of_all(shown: u64, all: u64) -> String {
-    format!("{shown} / {}", counted(all, "line", "lines"))
+    format!("{} / {}", grouped(shown as f64, 0), counted(all, "line", "lines"))
 }
 
 /// The width of the bar that marks a loss or a suspect line, in pixels.
@@ -45,6 +46,23 @@ const WORDS: f32 = 260.0;
 
 /// A line's fields, and where in them each task is named, with its shade.
 type Fields = (String, Vec<(Range<usize>, Shade)>);
+
+/// A field of a CSV line, quoted, its quotes doubled.
+fn quoted(text: &str) -> String {
+    format!("\"{}\"", text.replace('"', "\"\""))
+}
+
+/// The file a capture's lines are exported to by default: its name, the
+/// extension CSV's.
+fn exported(capture: &str) -> String {
+    std::path::Path::new(capture)
+        .with_extension("csv")
+        .display()
+        .to_string()
+}
+
+/// How long the typing pauses before the search reads its words.
+const SETTLE: std::time::Duration = std::time::Duration::from_millis(150);
 
 /// The most lines copied as CSV at once: past them, Export writes a file.
 const COPIED: usize = 100_000;
@@ -179,8 +197,14 @@ impl Timeline {
     /// The lines of `entries` as CSV, a header first: time in seconds or
     /// cycles, index, type and fields, quoted.
     fn csv(&self, entries: &[Entry]) -> String {
-        let quoted = |text: &str| format!("\"{}\"", text.replace('"', "\"\""));
-        let mut out = String::from("time,index,type,fields\n");
+        let mut out = Vec::new();
+        self.write_csv(entries, &mut out).expect("a Vec takes any write");
+        String::from_utf8(out).expect("the CSV is text")
+    }
+
+    /// Writes the lines of `entries` as CSV to `out`, a line at a time.
+    fn write_csv(&self, entries: &[Entry], out: &mut impl std::io::Write) -> std::io::Result<()> {
+        writeln!(out, "time,index,type,fields")?;
         for entry in entries {
             let (index, kind, (fields, _), _) = self.cells(entry);
             let time = (entry.cycles - self.origin()) as f64;
@@ -188,9 +212,9 @@ impl Timeline {
                 Some(hz) => format!("{:.9}", time / hz),
                 None => format!("{time:.0}"),
             };
-            out.push_str(&format!("{time},{index},{},{}\n", quoted(&kind), quoted(&fields)));
+            writeln!(out, "{time},{index},{},{}", quoted(&kind), quoted(&fields))?;
         }
-        out
+        out.flush()
     }
 
     fn list(&mut self, ui: &mut egui::Ui) {
@@ -365,15 +389,33 @@ impl Timeline {
         if ui.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
             typed.request_focus();
         }
+        // The words read once the typing pauses: each read may go through
+        // every line of the range.
         if typed.changed() {
-            self.words.read();
+            self.typed = Some(std::time::Instant::now());
+        }
+        if let Some(at) = self.typed {
+            match SETTLE.checked_sub(at.elapsed()) {
+                Some(left) if !left.is_zero() && !typed.lost_focus() => ui.ctx().request_repaint_after(left),
+                _ => {
+                    self.words.read();
+                    self.typed = None;
+                }
+            }
         }
         self.keep(from, to);
+        // The dialog at the next frame, as the window's own dialogs: none
+        // blocks the frame that drew the button.
+        if self.exporting {
+            self.exporting = false;
+            self.export(from, to);
+        }
         let export = ui
             .button("Export…")
             .on_hover_text("Save the lines listed as CSV: time, index, type and fields");
         if export.clicked() {
-            self.export(from, to);
+            self.exporting = true;
+            ui.ctx().request_repaint();
         }
         let all = self.list.within(from, to).len() as u64;
         let Some(kept) = &self.kept else {
@@ -395,12 +437,12 @@ impl Timeline {
     }
 
     /// Saves the lines listed from `from` to `to` cycles as CSV, in the file
-    /// a dialog asks for; an error writing it shows in a dialog too.
+    /// a dialog asks for, a line at a time; an error writing it shows in a
+    /// dialog too.
     fn export(&mut self, from: i64, to: i64) {
-        let name = format!("{}.csv", self.capture.trim_end_matches(".kcap"));
         let Some(path) = rfd::FileDialog::new()
             .set_title("Export the lines listed")
-            .set_file_name(name)
+            .set_file_name(exported(&self.capture))
             .add_filter("CSV", &["csv"])
             .save_file()
         else {
@@ -410,7 +452,9 @@ impl Timeline {
             Some(kept) => kept.entries.as_slice(),
             None => self.list.within(from, to),
         };
-        if let Err(error) = std::fs::write(&path, self.csv(entries)) {
+        let written =
+            std::fs::File::create(&path).and_then(|file| self.write_csv(entries, &mut std::io::BufWriter::new(file)));
+        if let Err(error) = written {
             rfd::MessageDialog::new()
                 .set_level(rfd::MessageLevel::Error)
                 .set_title("Export")
@@ -427,9 +471,12 @@ impl Timeline {
             return;
         }
         let generation = self.filter.generation();
-        if self.kept.as_ref().is_some_and(|kept| {
-            kept.range == (from, to) && kept.generation == generation && kept.words == self.words.text
-        }) {
+        let same = |kept: &Kept| kept.range == (from, to) && kept.generation == generation;
+        if self
+            .kept
+            .as_ref()
+            .is_some_and(|kept| same(kept) && kept.words == self.words.read)
+        {
             return;
         }
         // The types the words keep on their names alone; the others' events
@@ -440,7 +487,17 @@ impl Timeline {
             .values()
             .map(|event| self.words.keeps(&event.name))
             .collect();
-        let entries = self.list.within(from, to);
+        // Words that only narrow the last ones filter the lines they kept,
+        // not the whole range again.
+        let narrowed = self.kept.take().filter(|kept| {
+            let mut before = Words::default();
+            before.set(&kept.words);
+            same(kept) && self.words.narrows(&before)
+        });
+        let entries = match &narrowed {
+            Some(kept) => kept.entries.as_slice(),
+            None => self.list.within(from, to),
+        };
         let entries = entries
             .iter()
             .copied()
@@ -449,7 +506,7 @@ impl Timeline {
         self.kept = Some(Kept {
             range: (from, to),
             generation,
-            words: self.words.text.clone(),
+            words: self.words.read.clone(),
             entries,
         });
     }
@@ -526,6 +583,25 @@ mod tests {
         assert!(!stays(Some(0), |_| true, |_| false));
     }
 
+    /// The lines as CSV: a header, then each line, its time in cycles
+    /// without a frequency, its text quoted, its quotes doubled; a loss's
+    /// without index nor type.
+    #[test]
+    fn the_lines_read_as_csv() {
+        let timeline = crate::timeline::jump::tests::timeline(&[Some(1000), None, Some(1500)]);
+        let entries = timeline.list.within(i64::MIN, i64::MAX);
+        let csv = timeline.csv(entries);
+        let lines: Vec<&str> = csv.lines().collect();
+        assert_eq!(lines.len(), 4, "{csv}");
+        assert_eq!(lines[0], "time,index,type,fields");
+        assert!(lines[1].starts_with("0,0,\""), "{csv}");
+        assert!(lines[2].starts_with("0,,\"\",\"gap between indexes 0 and 3"), "{csv}");
+        assert!(lines[3].starts_with("500,2,\""), "{csv}");
+        assert_eq!(quoted(r#"a "b""#), r#""a ""b""""#);
+        assert_eq!(exported("run.kymo"), "run.csv");
+        assert_eq!(exported("run"), "run.csv");
+    }
+
     /// Ctrl + C reaches the list as the copy event the window makes of it,
     /// not as a key.
     #[test]
@@ -547,7 +623,8 @@ mod tests {
 
     #[test]
     fn the_count_is_of_the_lines_shown_and_of_all() {
-        assert_eq!(of_all(3, 12580), "3 / 12580 lines");
+        assert_eq!(of_all(3, 12580), "3 / 12 580 lines");
+        assert_eq!(of_all(12580, 12580), "12 580 / 12 580 lines");
         assert_eq!(of_all(0, 1), "0 / 1 line");
     }
 }

@@ -147,8 +147,12 @@ pub struct Timeline {
     filtering: bool,
     spaces: Spaces,
     kept: Option<Kept>,
-    /// The text filter of the event list.
+    /// The text filter of the event list, and when it was last typed in
+    /// while its words wait to be read.
     words: Words,
+    typed: Option<std::time::Instant>,
+    /// Whether the next frame asks where to export the lines listed.
+    exporting: bool,
     /// The headings of the column of names folded, by section and path.
     folded: BTreeSet<String>,
     /// The last jump's target, in cycles, and the view it left: its start
@@ -267,6 +271,8 @@ impl Timeline {
             spaces: Spaces::default(),
             kept: None,
             words: Words::default(),
+            typed: None,
+            exporting: false,
             folded: BTreeSet::new(),
             jumped: None,
             shortcuts: false,
