@@ -323,7 +323,8 @@ impl Timeline {
             });
         // Ctrl + C copies the line chosen, unless a text field has the keyboard:
         // the window turns it into a copy event, not a key.
-        if !ui.ctx().egui_wants_keyboard_input()
+        if self.keyboard
+            && !ui.ctx().egui_wants_keyboard_input()
             && ui.input(copy_asked)
             && let Some(element) = self.chosen
             && let Some(&entry) = entries.iter().find(|entry| entry.element == element)
@@ -355,7 +356,7 @@ impl Timeline {
                 "Keeps the lines whose type or fields hold one of the plain words, every word after +, \
                  none after -; case aside",
             );
-        if ui.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
+        if self.keyboard && ui.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
             typed.request_focus();
         }
         // The words read once the typing pauses: each read may go through
@@ -373,12 +374,7 @@ impl Timeline {
             }
         }
         self.keep(from, to);
-        // The dialog at the next frame, as the window's own dialogs: none
-        // blocks the frame that drew the button.
-        if self.exporting {
-            self.exporting = false;
-            self.export(from, to);
-        }
+        // The dialog at the head of the next frame (Timeline::ui).
         let export = ui
             .button("Export…")
             .on_hover_text("Save the lines listed as CSV: time, index, type and fields");

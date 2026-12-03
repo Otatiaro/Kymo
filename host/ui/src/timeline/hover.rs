@@ -240,6 +240,7 @@ impl Timeline {
             });
         if !open {
             self.pinned = None;
+            self.unpinned = None;
         }
     }
 

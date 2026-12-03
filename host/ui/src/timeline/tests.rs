@@ -1,5 +1,6 @@
 use super::*;
 use std::collections::HashMap as Map;
+use std::sync::Arc;
 
 #[derive(Default)]
 struct Saved(Map<String, String>);
@@ -49,6 +50,37 @@ fn what_is_saved_is_restored() {
     other.identify(b"two");
     other.restore(|key| eframe::Storage::get_string(&saved, key));
     assert!(other.bookmarks.is_empty());
+}
+
+/// The lines laid out are kept until what they depend on changes: the same
+/// ones frame after frame, others once the lines without activity show or
+/// a namespace is unticked.
+#[test]
+fn the_lines_are_laid_out_again_only_when_needed() {
+    let mut timeline = jump::tests::timeline(&[Some(1000), Some(2000)]);
+    let first = timeline.laid();
+    assert!(Arc::ptr_eq(&first, &timeline.laid()));
+    timeline.quiet = true;
+    let quiet = timeline.laid();
+    assert!(!Arc::ptr_eq(&first, &quiet));
+    let node = timeline.filter.node("app").expect("the namespace of app::tick");
+    timeline.filter.toggle(node);
+    let filtered = timeline.laid();
+    assert!(!Arc::ptr_eq(&quiet, &filtered));
+    assert!(filtered.lines.len() < first.lines.len(), "{:?}", filtered.lines);
+}
+
+/// Esc is the timeline's while its keys are read and no text field nor
+/// menu had the keyboard as the last frame ended.
+#[test]
+fn esc_is_the_timeline_s_unless_a_field_had_the_keyboard() {
+    let mut timeline = jump::tests::timeline(&[Some(1000)]);
+    assert!(timeline.escapes());
+    timeline.typing = true;
+    assert!(!timeline.escapes());
+    timeline.typing = false;
+    timeline.keyboard = false;
+    assert!(!timeline.escapes());
 }
 
 /// A value saved out of its bounds comes back within them, one that does

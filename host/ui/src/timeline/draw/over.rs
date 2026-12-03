@@ -8,7 +8,7 @@ use super::super::rows;
 use super::super::view::{edged, ticks};
 use super::super::{RULER, Timeline};
 use super::lines::Drawn;
-use super::{FAULT, Frame, INSTANT, SCROLLBAR, plate};
+use super::{FAULT, INSTANT, Layout, SCROLLBAR, plate};
 use crate::palette::{BAND, Palette};
 use eframe::egui::{self, Align2, Color32, FontId, Rect, Stroke};
 use kymo::model::Element;
@@ -29,7 +29,7 @@ impl Timeline {
         &self,
         ui: &egui::Ui,
         painter: &egui::Painter,
-        frame: &Frame,
+        frame: &Layout,
         drawn: &Drawn,
         palette: &Palette,
         pointer: Option<egui::Pos2>,
@@ -65,9 +65,9 @@ impl Timeline {
         if let Some(meaning) = &self.meaning {
             // Small enough that the descenders stay inside the bar's 14 pixels.
             let small = FontId::proportional(11.0);
-            for &(from, to, y, owner) in &drawn.owners {
-                let name = &meaning.names[0][owner];
-                let (from, to) = (from.max(area.left()), to.min(area.right()));
+            for owner in &drawn.owners {
+                let name = &meaning.names[0][owner.task];
+                let (from, to, y) = (owner.from.max(area.left()), owner.to.min(area.right()), owner.y);
                 // An estimate of the name's width: a narrower bar stays bare.
                 if to - from >= 6.0 * name.chars().count() as f32 + 6.0 {
                     painter.text(
@@ -134,7 +134,7 @@ impl Timeline {
     /// zoomed out, a thin rule across their columns ticked at its ends, a
     /// density, not a band that reads as data. A fault: a red diamond,
     /// outlined, on the row it came in.
-    fn instants(&self, painter: &egui::Painter, frame: &Frame, palette: &Palette) {
+    fn instants(&self, painter: &egui::Painter, frame: &Layout, palette: &Palette) {
         let Some(meaning) = &self.meaning else {
             return;
         };
@@ -173,13 +173,14 @@ impl Timeline {
             }
         }
         for faulted in &meaning.kernel.faults {
-            let Some(n) = rows::context_row(shown, &frame.laid.lines, faulted.context) else {
-                continue;
-            };
+            // Out of view first: its line need not be looked for.
             let x = view.column(faulted.edge.cycles) + 0.5;
             if x < area.left() || x >= area.right() {
                 continue;
             }
+            let Some(n) = rows::context_row(shown, &frame.laid.lines, faulted.context) else {
+                continue;
+            };
             let centre = egui::pos2(x, frame.middle(n));
             let points = [(0.0, -FAULT), (FAULT, 0.0), (0.0, FAULT), (-FAULT, 0.0)]
                 .map(|(dx, dy)| centre + egui::vec2(dx, dy))
@@ -196,7 +197,7 @@ impl Timeline {
     /// edged in red, or a red line where it is a pixel wide; a suspect line
     /// a light band, the data readable through it. Their marks in the
     /// ruler, to draw over it: each one's column and colour.
-    fn marks_over(&self, painter: &egui::Painter, frame: &Frame, palette: &Palette) -> Vec<(f32, Color32)> {
+    fn marks_over(&self, painter: &egui::Painter, frame: &Layout, palette: &Palette) -> Vec<(f32, Color32)> {
         let column = |from: f32, to: f32, color: Color32| {
             painter.rect_filled(
                 Rect::from_min_max(egui::pos2(from, frame.area.top()), egui::pos2(to, frame.bottom)),
@@ -234,7 +235,7 @@ impl Timeline {
     fn ruler(
         &self,
         painter: &egui::Painter,
-        frame: &Frame,
+        frame: &Layout,
         palette: &Palette,
         visuals: &egui::Visuals,
         pointer: Option<egui::Pos2>,
@@ -267,7 +268,8 @@ impl Timeline {
             }
             down(x, palette.instant.gamma_multiply(0.6));
             let galley = painter.layout_no_wrap(bookmark.name.clone(), small.clone(), palette.surface);
-            let at = egui::pos2(x + 6.0, rule - 3.0 - galley.size().y);
+            // The plate's left edge on the line, the name inside it.
+            let at = egui::pos2(x + 2.0, rule - 3.0 - galley.size().y);
             plate(painter, at, galley, palette.instant, 2.0);
         }
         if let Some(pointer) = pointer
@@ -291,7 +293,7 @@ impl Timeline {
 
     /// Over the column of names: a name cut or shortened, in full, with what
     /// a handler's "?" means; a heading folded or unfolded by a click.
-    pub(super) fn names_hover(&mut self, ui: &egui::Ui, response: &egui::Response, frame: &Frame, elided: &[bool]) {
+    pub(super) fn names_hover(&mut self, ui: &egui::Ui, response: &egui::Response, frame: &Layout, elided: &[bool]) {
         let Some(pointer) = response.hover_pos() else {
             return;
         };
@@ -331,12 +333,11 @@ impl Timeline {
     /// line of what woke the task to the task's line, both shown, at the
     /// wake's column. Clicked, what is hovered stays in a window of its
     /// own; what it held comes back if the click turns out a double click.
-    #[allow(clippy::too_many_arguments)]
     pub(super) fn hover(
         &mut self,
         response: egui::Response,
         painter: &egui::Painter,
-        frame: &Frame,
+        frame: &Layout,
         open: &kymo::meaning::Spans,
         drawn: &Drawn,
         palette: &Palette,

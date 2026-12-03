@@ -46,6 +46,11 @@ impl Timeline {
         if self.glide(dt, width, response.is_pointer_button_down_on()) {
             ui.ctx().request_repaint();
         }
+        // A click forgets what the click before replaced in the window: a
+        // double click gives back only what its own first click replaced.
+        if response.clicked() && !response.double_clicked() {
+            self.unpinned = None;
+        }
         // Double clicked over the data or the ruler, not the column of names
         // whose headings fold at a click: the whole capture, and what the
         // first click kept let go.
@@ -71,8 +76,9 @@ impl Timeline {
             }
         }
         let let_go = response.drag_stopped() && self.anchor.take().is_none();
-        // Esc that leaves a text field or a menu leaves the selection.
-        if !ui.ctx().egui_wants_keyboard_input() && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
+        // Esc clears the selection, unless it leaves a text field or a menu:
+        // one that had the keyboard as the last frame ended.
+        if self.escapes() && ui.input(|input| input.key_pressed(egui::Key::Escape)) {
             self.selection = None;
             self.picked = None;
         }
@@ -87,6 +93,12 @@ impl Timeline {
             ui.ctx().request_repaint();
         }
         self.moving |= self.glide.is_some();
+    }
+
+    /// Whether Esc is the timeline's: its keys read, and no text field nor
+    /// menu had the keyboard as the last frame ended.
+    pub(in crate::timeline) fn escapes(&self) -> bool {
+        self.keyboard && !self.typing
     }
 
     /// A drag starting with shift held selects a range; one starting on an

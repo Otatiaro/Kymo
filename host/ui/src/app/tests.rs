@@ -172,6 +172,87 @@ fn a_loading_replaced_or_cancelled_gives_nothing() {
     assert_eq!(app.error, None);
 }
 
+/// Esc over the loading cancels it, as its button does; another key not.
+#[test]
+fn esc_cancels_the_loading() {
+    let (_done, receiver) = mpsc::channel();
+    let loading = Loading {
+        place: "run.kcap".to_owned(),
+        step: Arc::new(Mutex::new("decoding the trace")),
+        cancelled: Arc::new(AtomicBool::new(false)),
+        began: Instant::now(),
+        done: receiver,
+    };
+    let pressed = |key: egui::Key| {
+        let ctx = egui::Context::default();
+        let input = egui::RawInput {
+            events: vec![egui::Event::Key {
+                key,
+                physical_key: Some(key),
+                pressed: true,
+                repeat: false,
+                modifiers: egui::Modifiers::NONE,
+            }],
+            ..Default::default()
+        };
+        let mut cancelled = false;
+        let mut output = ctx.run_ui(input, |ui| cancelled = progress(ui.ctx(), &loading));
+        output.textures_delta.clear();
+        cancelled
+    };
+    assert!(pressed(egui::Key::Escape));
+    assert!(!pressed(egui::Key::A));
+}
+
+/// A reading cancelled stops at its next step, in error.
+#[test]
+fn a_reading_cancelled_stops_at_its_next_step() {
+    let reader = app().reader();
+    assert!(reader.step("one").is_ok());
+    reader.cancelled.store(true, Ordering::Relaxed);
+    assert_eq!(reader.step("two").unwrap_err().to_string(), CANCELLED);
+}
+
+/// Curves asked for a capture waiting for its ELF wait with it, and show
+/// once the ELF is given.
+#[test]
+fn the_curves_wait_with_a_capture_for_its_elf() {
+    let directory = directory("curves");
+    let path = directory.join("run.kcap");
+    let elf = directory.join("app.elf");
+    capture(&path, Elf::Reference(at(&elf)));
+    let mut app = App::new(
+        Options {
+            background: true,
+            ..Options::default()
+        },
+        parse,
+    );
+    let settle = |app: &mut App| {
+        let began = Instant::now();
+        while app.loading.is_some() {
+            assert!(began.elapsed().as_secs() < 10, "still loading");
+            app.poll(None);
+            std::thread::yield_now();
+        }
+    };
+    app.open_later(&at(&path), None, None).unwrap();
+    app.choose(&["a.curve".to_owned()]).unwrap();
+    settle(&mut app);
+    assert!(shown(&app).contains("waits"), "{}", shown(&app));
+    assert_eq!(app.values, ["a.curve"]);
+    std::fs::write(&elf, b"elf").unwrap();
+    app.give(&at(&elf), None).unwrap();
+    settle(&mut app);
+    assert_eq!(shown(&app), "timeline of run.kcap");
+    // The catalogue has no curve: the error names it.
+    assert!(
+        app.error.as_deref().is_some_and(|error| error.contains("a.curve")),
+        "{:?}",
+        app.error
+    );
+}
+
 /// Curves asked for a capture that fails to load leave its error shown.
 #[test]
 fn a_failed_loading_keeps_its_error_over_the_curves() {

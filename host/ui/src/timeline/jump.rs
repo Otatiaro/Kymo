@@ -35,7 +35,7 @@ pub(super) const SHORTCUTS: [(&str, &str); 17] = [
     ("Shift + → / ←", "next / previous loss"),
     ("Shift + drag", "select a range"),
     ("F", "frame the range selected"),
-    ("Esc", "clear the selection"),
+    ("Esc", "clear the selection; cancel a capture loading"),
     ("Ctrl + F", "search the events listed"),
     ("Ctrl + C", "copy the event chosen in the list"),
     ("?", "show or hide this list"),
@@ -81,7 +81,7 @@ impl Timeline {
     /// pointer, `at` the cycles under it over the data, `open` the kernel's
     /// spans still open.
     pub(super) fn keys(&mut self, ui: &egui::Ui, line: Option<Line>, at: Option<i64>, open: &Open) {
-        if ui.ctx().egui_wants_keyboard_input() {
+        if !self.keyboard || ui.ctx().egui_wants_keyboard_input() {
             return;
         }
         // M bookmarks the instant under the pointer, or the view's middle.

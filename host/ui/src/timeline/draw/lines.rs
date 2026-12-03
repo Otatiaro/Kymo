@@ -6,7 +6,7 @@ use super::super::Timeline;
 use super::super::load::{self, Drawn as Bins};
 use super::super::rows::{self, Line};
 use super::super::view::View;
-use super::Frame;
+use super::Layout;
 use crate::band::Layer;
 use crate::durations::Durations;
 use crate::palette::Palette;
@@ -38,9 +38,8 @@ const THIN: f32 = 0.5;
 /// What drawing the lines leaves for what goes over them and for the
 /// pointer.
 pub(super) struct Drawn {
-    /// A mutex's holders, named in their bars wide enough: the bar's
-    /// columns, its middle and the task.
-    pub owners: Vec<(f32, f32, f32, usize)>,
+    /// A mutex's holders, named in their bars wide enough.
+    pub owners: Vec<Owner>,
     /// The load drawn, by line: the bins the pointer reads.
     pub rows: Vec<(usize, Vec<Bins>)>,
     /// Whether each name shown was cut.
@@ -52,13 +51,21 @@ pub(super) struct Drawn {
     pub scales: Vec<(f32, String)>,
 }
 
+/// A hold's bar, to name its holder in: its columns, its middle, the task.
+pub(super) struct Owner {
+    pub from: f32,
+    pub to: f32,
+    pub y: f32,
+    pub task: usize,
+}
+
 impl Timeline {
     /// Draws each line of `frame` and its name.
     pub(super) fn draw_lines(
         &self,
         ui: &egui::Ui,
         painter: &egui::Painter,
-        frame: &Frame,
+        frame: &Layout,
         open: &kymo::meaning::Spans,
         palette: &Palette,
     ) -> Drawn {
@@ -308,12 +315,22 @@ impl Timeline {
                         for n in band.spans {
                             let (from, to, which) = closed.expect("bands come from spans").columns(n, view);
                             let task = meaning.kernel.closed.holds[which].task;
-                            drawn.owners.push((from, to, middle, task));
+                            drawn.owners.push(Owner {
+                                from,
+                                to,
+                                y: middle,
+                                task,
+                            });
                         }
                     }
                     for hold in open {
                         let (from, to) = open_columns(hold.span, view);
-                        drawn.owners.push((from, to, middle, hold.task));
+                        drawn.owners.push(Owner {
+                            from,
+                            to,
+                            y: middle,
+                            task: hold.task,
+                        });
                     }
                 }
             }

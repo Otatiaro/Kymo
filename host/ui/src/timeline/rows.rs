@@ -7,7 +7,6 @@ use crate::meaning::Meaning;
 use crate::names;
 use kymo::meaning::Context;
 use kymo::model::Element;
-use std::cell::RefCell;
 use std::collections::BTreeSet;
 use std::sync::Arc;
 
@@ -140,17 +139,15 @@ pub(super) struct Laid {
 }
 
 /// What the lines laid out depend on, besides the capture.
-#[derive(PartialEq)]
 pub(super) struct Keyed {
     generation: u64,
     folded: BTreeSet<String>,
     quiet: bool,
     chosen: BTreeSet<usize>,
-    events: usize,
 }
 
 /// The lines last laid out, and what they were laid out for.
-pub(super) type Cache = RefCell<Option<(Keyed, Arc<Laid>)>>;
+pub(super) type Cache = Option<(Keyed, Arc<Laid>)>;
 
 /// The lines of an image with a kernel adapter, of the `tasks`, `handlers`
 /// and `mutexes` in order, those `shown` keeps: the CPU's load first and
@@ -505,29 +502,30 @@ impl Timeline {
     }
 
     /// The lines laid out, as `layout` gives them, computed again only when
-    /// what they depend on changed: the filters, the headings folded, the
-    /// curves chosen, or the events taken in.
-    pub(super) fn laid(&self) -> Arc<Laid> {
+    /// what they depend on changed: the namespace filter, the headings
+    /// folded, whether the lines without activity show, the curves chosen.
+    /// The rest is the capture's, taken in once. Compared in place, cloned
+    /// only when laid out again.
+    pub(super) fn laid(&mut self) -> Arc<Laid> {
+        let no_curve = BTreeSet::new();
+        let chosen = self.values.as_ref().map_or(&no_curve, |values| &values.chosen);
+        if let Some((kept, laid)) = &self.laid
+            && kept.generation == self.filter.generation()
+            && kept.folded == self.folded
+            && kept.quiet == self.quiet
+            && kept.chosen == *chosen
+        {
+            return laid.clone();
+        }
         let key = Keyed {
             generation: self.filter.generation(),
             folded: self.folded.clone(),
             quiet: self.quiet,
-            chosen: self
-                .values
-                .as_ref()
-                .map(|values| values.chosen.clone())
-                .unwrap_or_default(),
-            events: self.events,
+            chosen: chosen.clone(),
         };
-        let mut cache = self.laid.borrow_mut();
-        if let Some((kept, laid)) = cache.as_ref()
-            && *kept == key
-        {
-            return laid.clone();
-        }
         let (lines, names) = self.layout();
         let laid = Arc::new(Laid { lines, names });
-        *cache = Some((key, laid.clone()));
+        self.laid = Some((key, laid.clone()));
         laid
     }
 

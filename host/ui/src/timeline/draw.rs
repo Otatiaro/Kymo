@@ -25,9 +25,9 @@ pub(super) const INSTANT: f32 = 4.0;
 /// The width of the scroll bar of the lines, in pixels.
 const SCROLLBAR: f32 = 8.0;
 
-/// A frame's lines: the view, those laid out and those shown, where each
-/// one's top is, and the scroll bar.
-pub(super) struct Frame {
+/// A frame's layout: the view, the lines laid out and those shown, where
+/// each one's top is, and the scroll bar.
+pub(super) struct Layout {
     /// The whole timeline, and its data: right of the names, under the
     /// ruler.
     rect: Rect,
@@ -49,7 +49,7 @@ pub(super) struct Frame {
     thumb: Option<Rect>,
 }
 
-impl Frame {
+impl Layout {
     /// The name of line `n` shown.
     fn name(&self, n: usize) -> &Name {
         &self.laid.names[self.shown_lines[n]]
@@ -108,7 +108,7 @@ impl Timeline {
     /// The lines laid out and those that fit `area`, those pinned first,
     /// then those scrolled to; the scroll bar read, its thumb dragged or its
     /// track clicked.
-    fn lay_out(&mut self, ui: &egui::Ui, rect: Rect, area: Rect) -> Frame {
+    fn lay_out(&mut self, ui: &egui::Ui, rect: Rect, area: Rect) -> Layout {
         let laid = self.laid();
         let (shown_lines, scroll, furthest) = rows::visible(&laid.lines, area.height(), self.scroll);
         self.scroll = scroll;
@@ -134,7 +134,7 @@ impl Timeline {
         if let Some(thumb) = thumb {
             self.scrollbar(ui, track, thumb, scrolled, furthest);
         }
-        Frame {
+        Layout {
             rect,
             area,
             view: self.view(area),
@@ -152,7 +152,7 @@ impl Timeline {
     /// The backgrounds: the column of names and the headers on the surface,
     /// every other data row striped by its place among all the lines, so
     /// that the stripes scroll with them; then the grid, under the data.
-    fn backgrounds(&self, painter: &egui::Painter, frame: &Frame, visuals: &egui::Visuals, palette: &Palette) {
+    fn backgrounds(&self, painter: &egui::Painter, frame: &Layout, visuals: &egui::Visuals, palette: &Palette) {
         let (rect, area) = (frame.rect, frame.area);
         let grid = Stroke::new(1.0, visuals.widgets.noninteractive.bg_stroke.color);
         painter.rect_filled(

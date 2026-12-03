@@ -297,7 +297,8 @@ impl App {
     }
 
     /// Takes in the capture loading, once read; an error shows. The curves
-    /// asked for show once a timeline is.
+    /// asked for show once a timeline is; a capture waiting for its ELF
+    /// keeps them for when it is given.
     fn poll(&mut self, storage: Store<'_>) {
         let Some(loading) = &self.loading else {
             return;
@@ -309,16 +310,19 @@ impl App {
         };
         let place = loading.place.clone();
         self.loading = None;
-        let values = std::mem::take(&mut self.values);
         match result {
             Ok(loaded) => {
                 self.loaded(&place, loaded, storage);
                 if matches!(self.shown, Shown::Timeline(_)) {
+                    let values = std::mem::take(&mut self.values);
                     let result = self.choose(&values);
                     self.attempt(result);
                 }
             }
-            Err(error) => self.attempt::<()>(Err(error)),
+            Err(error) => {
+                self.values.clear();
+                self.attempt::<()>(Err(error));
+            }
         }
     }
 
@@ -527,6 +531,8 @@ impl eframe::App for App {
             }
         }
         let mut request = None;
+        // Behind the loading's modal, the timeline takes no key.
+        let keyboard = self.loading.is_none();
         let Self {
             shown,
             recent,
@@ -537,7 +543,7 @@ impl eframe::App for App {
         let mut files = |ui: &mut egui::Ui| files(ui, recent, url, &mut request);
         let asked = match shown {
             Shown::Timeline(timeline) => {
-                timeline.ui(ui, frame, &mut files);
+                timeline.ui(ui, frame, &mut files, keyboard);
                 None
             }
             Shown::Nothing => empty(ui, &mut files, recent, None),
@@ -573,8 +579,10 @@ impl eframe::App for App {
 /// whether it was clicked, or Esc pressed.
 fn progress(ctx: &egui::Context, loading: &Loading) -> bool {
     let step = loading.step.lock().map(|step| *step).unwrap_or_default();
-    let mut cancelled = false;
-    let modal = egui::Modal::new(egui::Id::unique("loading")).show(ctx, |ui| {
+    // Read before the modal is shown: closing it would consume Esc. A click
+    // beside it cancels nothing.
+    let mut cancelled = ctx.input(|input| input.key_pressed(egui::Key::Escape));
+    egui::Modal::new(egui::Id::unique("loading")).show(ctx, |ui| {
         ui.horizontal(|ui| {
             ui.spinner();
             ui.strong(format!("Opening {}", last(&loading.place)));
@@ -584,7 +592,7 @@ fn progress(ctx: &egui::Context, loading: &Loading) -> bool {
             cancelled = true;
         }
     });
-    cancelled || modal.should_close() && ctx.input(|input| input.key_pressed(egui::Key::Escape))
+    cancelled
 }
 
 /// The toolbar's file controls: Open, the URL of a capture, and the recent

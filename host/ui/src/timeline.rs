@@ -154,6 +154,10 @@ pub struct Timeline {
     typed: Option<std::time::Instant>,
     /// Whether the next frame asks where to export the lines listed.
     exporting: bool,
+    /// Whether the timeline reads its keys this frame, and whether a text
+    /// field or a menu had the keyboard when the last one ended.
+    keyboard: bool,
+    typing: bool,
     /// The headings of the column of names folded, by section and path.
     folded: BTreeSet<String>,
     /// The lines last laid out.
@@ -276,6 +280,8 @@ impl Timeline {
             words: Words::default(),
             typed: None,
             exporting: false,
+            keyboard: true,
+            typing: false,
             folded: BTreeSet::new(),
             laid: Default::default(),
             jumped: None,
@@ -528,14 +534,29 @@ impl Timeline {
     }
 
     /// The timeline in `ui`, the window's controls `files` draws first in
-    /// its toolbar.
-    pub fn ui(&mut self, ui: &mut egui::Ui, frame: &mut eframe::Frame, files: &mut dyn FnMut(&mut egui::Ui)) {
+    /// its toolbar; its keys read only when `keyboard`, none while a
+    /// capture loads over it.
+    pub fn ui(
+        &mut self,
+        ui: &mut egui::Ui,
+        frame: &mut eframe::Frame,
+        files: &mut dyn FnMut(&mut egui::Ui),
+        keyboard: bool,
+    ) {
         if self.measure.is_some() {
             self.measure_frame(ui.ctx(), frame.info().cpu_usage.unwrap_or_default());
         }
-        let frame = egui::Frame::side_top_panel(ui.style()).inner_margin(egui::Margin::symmetric(8, 6));
+        self.keyboard = keyboard;
+        // The export's dialog at the head of a frame, as the window's own
+        // dialogs: none opens in the middle of one.
+        if std::mem::take(&mut self.exporting)
+            && let Some((from, to)) = self.listed
+        {
+            self.export(from, to);
+        }
+        let panel = egui::Frame::side_top_panel(ui.style()).inner_margin(egui::Margin::symmetric(8, 6));
         egui::Panel::top("toolbar")
-            .frame(frame)
+            .frame(panel)
             .show(ui, |ui| self.toolbar(ui, files));
         egui::Panel::bottom("status").show(ui, |ui| {
             ui.horizontal(|ui| self.status(ui));
@@ -560,6 +581,11 @@ impl Timeline {
         self.show_pinned(ui.ctx());
         self.history
             .settle((self.start, self.span), self.moving || self.glide.is_some());
+        // Whether a text field or a menu has the keyboard as this frame
+        // ends: Esc leaving one in the next frame is theirs, egui having
+        // already let the field go when the frame starts.
+        let ctx = ui.ctx();
+        self.typing = ctx.egui_wants_keyboard_input() || egui::Popup::is_any_open(ctx);
         // The panel came before the view moved: it shows the new range next frame.
         if self.behind() {
             ui.ctx().request_repaint();
