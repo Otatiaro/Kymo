@@ -12,7 +12,9 @@
 //! between them, however many there are.
 //!
 //! The frequency is the one given, or else measured: the slope of the events'
-//! cycles against their host time, once they span a second.
+//! cycles against their host time, once they span a second. Until then, the
+//! slope over 20 ms counts the turns: a silence longer than half a turn
+//! before the events span 20 ms is not told from a shorter one.
 
 use std::collections::VecDeque;
 
@@ -20,6 +22,12 @@ use std::collections::VecDeque;
 const TURN: f64 = 4_294_967_296.0;
 /// The host time the events must span before their frequency is measured.
 const MEASURED_SPAN_NS: f64 = 1e9;
+/// The host time the events must span before their frequency counts the
+/// turns of a silence, until it is measured. A pass every millisecond or so
+/// bounds each event's host time: over 20 ms, the slope is within a few per
+/// cent, which counts the turns of minutes of silence at 480 MHz, where
+/// half a turn is 4.5 s.
+const PROVISIONAL_SPAN_NS: f64 = 20e6;
 
 pub struct Timeline {
     given: Option<f64>,
@@ -70,8 +78,18 @@ impl Fit {
 
     /// Cycles per second, once the events span `MEASURED_SPAN_NS`.
     fn frequency(&self) -> Option<f64> {
+        self.slope(MEASURED_SPAN_NS)
+    }
+
+    /// Cycles per second, roughly, once the events span `PROVISIONAL_SPAN_NS`:
+    /// enough to count the turns across a silence.
+    fn provisional(&self) -> Option<f64> {
+        self.slope(PROVISIONAL_SPAN_NS)
+    }
+
+    fn slope(&self, span_ns: f64) -> Option<f64> {
         let hz = self.products / self.squares * 1e9;
-        (self.last - self.first >= MEASURED_SPAN_NS && hz > 0.0).then_some(hz)
+        (self.last - self.first >= span_ns && hz > 0.0).then_some(hz)
     }
 }
 
@@ -125,7 +143,8 @@ impl Timeline {
             }
             Some(last) => {
                 let delta = i64::from(timestamp.wrapping_sub(last.timestamp) as i32);
-                let turns = match (self.frequency(), host, last.host) {
+                let hz = self.frequency().or_else(|| self.fit.provisional());
+                let turns = match (hz, host, last.host) {
                     (Some(hz), Some(now), Some(then)) => ((now - then) * hz / 1e9 - delta as f64) / TURN,
                     _ => 0.0,
                 };
