@@ -2,7 +2,7 @@
 
 use kymo::model::{Element, Trace};
 use kymo::target::{self, Backend, Connection, Result};
-use kymo::{capture, check, decode, events, meaning, record, stats, swo};
+use kymo::{capture, check, decode, events, meaning, record, snapshot, stats, swo};
 use std::path::{Path, PathBuf};
 use std::process::ExitCode;
 use std::time::Duration;
@@ -12,6 +12,8 @@ usage: kymo --help | --version
        kymo events <elf> [--svd <file>]
        kymo decode <ring or capture> [--elf <file or URL>] [--channel <ring>] [--clock <Hz>] [--meaning] [--svd <file>]
        kymo record --probe <probe-rs|jlink|stlink|qemu> --elf <file> [options]
+       kymo snapshot (--probe <...> [--probe-id <id>] [--chip <name>] | --copy <ring>) --elf <file> --out <capture>
+                     [--elf-ref <file or URL>] [--channel <ring>] [--clock <Hz>]
        kymo stats <capture> [--elf <file or URL>] [--from <s>] [--to <s>] [--clock <Hz>] [--svd <file>] [--worst <n>] [--json]
        kymo check <capture> <rules.json> [--elf <file or URL>] [--from <s>] [--to <s>] [--clock <Hz>] [--svd <file>]
        kymo mcp
@@ -100,6 +102,13 @@ record options:
                      without it, measured
   --quiet            print no event, loss or suspect line: the capture
                      --out writes holds them
+
+snapshot: what the ring holds now, as a capture --out writes: read through
+the probe from a target stopped, crashed or frozen (kymo::freeze()), or from
+--copy, a copy of the ring dumped from one. decode --meaning, stats, check
+and mcp read it as a recording of the ring's last lap. Read from a target
+that still runs, an event the ring went past while the probe read it is
+lost, as is every index of the last lap no event holds.
 
 stats: the kernel's statistics over a capture of an image built with a Kymo
 kernel adapter, or over its range from --from to --to seconds after its
@@ -225,6 +234,82 @@ fn stats(copy: &str, mut arguments: impl Iterator<Item = String>) -> Result<()> 
             println!("{line}");
         }
     }
+    Ok(())
+}
+
+/// `kymo snapshot`: the ring of a target, or of a copy of it, as a capture.
+fn snapshot(mut arguments: impl Iterator<Item = String>) -> Result<()> {
+    let (mut backend, mut probe, mut chip, mut speed_khz) = (None, None, None, 24_000);
+    let (mut copy, mut elf, mut elf_ref, mut out, mut clock, mut channel) = (None, None, None, None, None, None);
+    while let Some(option) = arguments.next() {
+        let value = arguments.next();
+        let given = || -> Result<String> { parsed(&option, value.clone()) };
+        match option.as_str() {
+            "--probe" => {
+                let name = given()?;
+                backend = Some(Backend::parse(&name).ok_or_else(|| usage(format!("unknown probe {name}")))?);
+            }
+            "--probe-id" => probe = Some(given()?),
+            "--chip" => chip = Some(given()?),
+            "--speed" => speed_khz = parsed(&option, value)?,
+            "--copy" => copy = Some(PathBuf::from(given()?)),
+            "--elf" => elf = Some(PathBuf::from(given()?)),
+            "--elf-ref" => elf_ref = Some(given()?),
+            "--out" => out = Some(PathBuf::from(given()?)),
+            "--clock" => clock = Some(parsed(&option, value)?),
+            "--channel" => channel = Some(given()?),
+            _ => return Err(usage(format!("unknown option {option}\n\n{USAGE}"))),
+        }
+    }
+    let (elf_path, out) = match (elf, out) {
+        (Some(elf), Some(out)) => (elf, out),
+        _ => return Err(usage("snapshot needs --elf and --out")),
+    };
+    let catalogue = catalogue(&elf_path, None)?;
+    let ring = catalogue.ring(channel.as_deref())?;
+    let (bytes, after) = match (copy, backend) {
+        (Some(copy), None) => {
+            let bytes = std::fs::read(&copy).map_err(|error| format!("{}: {error}", copy.display()))?;
+            let after = bytes
+                .get(ring.write_index_offset as usize..)
+                .and_then(|rest| rest.first_chunk::<4>())
+                .map(|word| u32::from_le_bytes(*word))
+                .ok_or_else(|| format!("{}: not a copy of {}", copy.display(), ring.name))?;
+            (bytes, after)
+        }
+        (None, Some(backend)) => {
+            let connection = Connection {
+                backend,
+                probe,
+                chip,
+                speed_khz,
+            };
+            snapshot::read(target::open(&connection)?.as_mut(), ring)?
+        }
+        _ => {
+            return Err(usage(
+                "snapshot reads a target through --probe, or a copy of its ring with --copy",
+            ));
+        }
+    };
+    let taken = snapshot::of_copy(&catalogue, ring, &bytes, after)?;
+    let elf = match elf_ref {
+        Some(place) => capture::Elf::Reference(capture::reference(&place)?),
+        None => capture::Elf::Embedded(
+            std::fs::read(&elf_path).map_err(|error| format!("{}: {error}", elf_path.display()))?,
+        ),
+    };
+    snapshot::write(&taken, ring, &out, elf, clock)?;
+    let (events, lost) = taken.items.iter().fold((0, 0), |(events, lost), item| match item {
+        snapshot::Item::Event(..) => (events + 1, lost),
+        snapshot::Item::Lost { from, to } => (events, lost + to.wrapping_sub(*from)),
+    });
+    eprintln!(
+        "{events} events, {lost} slots lost, indexes {} to {}, in {}",
+        taken.first,
+        taken.next,
+        out.display()
+    );
     Ok(())
 }
 
@@ -423,6 +508,10 @@ fn run() -> Result<ExitCode> {
                 return Err(usage(USAGE));
             };
             stats(&copy, arguments)?;
+            return Ok(ExitCode::SUCCESS);
+        }
+        Some("snapshot") => {
+            snapshot(arguments)?;
             return Ok(ExitCode::SUCCESS);
         }
         _ => return Err(usage(USAGE)),

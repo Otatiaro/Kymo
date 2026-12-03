@@ -94,6 +94,20 @@ def main() -> int:
             file.write(ring)
         host = subprocess.run([args.host, "decode", dump, "--elf", args.image], stdout=subprocess.PIPE,
                               stderr=subprocess.STDOUT, text=True, timeout=TIMEOUT_SECONDS)
+        # The same copy as a capture (kymo snapshot --copy): decoded, it holds
+        # the same events, but for the seconds, which a capture has none of
+        # without a clock either.
+        capture = os.path.join(directory, "snapshot.kymo")
+        taken = subprocess.run([args.host, "snapshot", "--copy", dump, "--elf", args.image, "--out", capture],
+                               stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=TIMEOUT_SECONDS)
+        replay = subprocess.run([args.host, "decode", capture], stdout=subprocess.PIPE,
+                                stderr=subprocess.STDOUT, text=True, timeout=TIMEOUT_SECONDS)
+    snapshot = [line for line in replay.stdout.splitlines() if line.startswith("event ")]
+    if taken.returncode != 0 or replay.returncode != 0 or snapshot != lines:
+        failed = True
+        print(taken.stdout)
+        print("kymo snapshot --copy, decoded, says:")
+        print(replay.stdout)
     found = host.stdout.splitlines()
     if host.returncode == 0 and found == expected:
         print("\n".join(found))
