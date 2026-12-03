@@ -166,7 +166,7 @@ void report(char const* label)
 /// KYMO_LOG of @p format and its arguments, reported by logged(): one line,
 /// so that KYMO_LOG and logged() see the same __LINE__.
 // NOLINTNEXTLINE(cppcoreguidelines-macro-usage): KYMO_LOG is a macro, and the line is the message's name
-#define LOGGED(written, format, ...) do { std::uint32_t const index = trace_ring.write_index.load(std::memory_order_relaxed); KYMO_LOG(trace, format, __VA_ARGS__); logged(index, __LINE__, format, written); } while (false)
+#define LOGGED(written, ...) do { std::uint32_t const index = trace_ring.write_index.load(std::memory_order_relaxed); KYMO_LOG(trace, __VA_ARGS__); logged(index, __LINE__, KYMO_DETAIL_FIRST(__VA_ARGS__), written); } while (false)
 
 void test_main()
 {

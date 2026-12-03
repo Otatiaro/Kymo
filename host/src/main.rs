@@ -439,7 +439,13 @@ fn run() -> Result<ExitCode> {
             if arguments.next().is_some() {
                 return Err(usage(USAGE));
             }
-            events::print(&catalogue(&elf, svd.as_deref())?);
+            let catalogue = catalogue(&elf, svd.as_deref())?;
+            events::print(&catalogue);
+            // A text that does not suit its fields: the image is refused here,
+            // where it is checked, and read by the other commands.
+            if let Some(refused) = catalogue.refused_texts().next() {
+                return Err(refused.clone().into());
+            }
             return Ok(ExitCode::SUCCESS);
         }
         Some("decode") => {

@@ -225,7 +225,8 @@ pub fn parse(data: &[u8], image: &str) -> Result<Catalogue> {
             )
         })
     };
-    let events = ids
+    let mut refused = Vec::new();
+    let mut events: BTreeMap<u16, Event> = ids
         .into_iter()
         .map(|(id, name)| {
             let (size, mut fields, mut template) = layout(&name, id)?;
@@ -247,10 +248,16 @@ pub fn parse(data: &[u8], image: &str) -> Result<Catalogue> {
                 }));
                 template = text;
             }
-            let text = template
-                .map(|template| Text::parse(&template, &fields))
-                .transpose()
-                .map_err(|error| format!("{name}: {}: {error}", text::MEMBER))?;
+            // A text that does not suit the fields is warned of, and the event
+            // written by its fields: the image stays readable, and `kymo
+            // events` refuses it (text_refused).
+            let text = match template.map(|template| Text::parse(&template, &fields)).transpose() {
+                Ok(text) => text,
+                Err(error) => {
+                    refused.push(format!("{name}: {}: {error}", text::MEMBER));
+                    None
+                }
+            };
             let name = message_name(&name).unwrap_or(name);
             Ok((
                 id,
@@ -264,6 +271,16 @@ pub fn parse(data: &[u8], image: &str) -> Result<Catalogue> {
             ))
         })
         .collect::<Result<_>>()?;
+    warnings.extend(refused);
+    // Two messages on one line of a function: `f:42`, then `f:42#2`.
+    let mut seen: BTreeMap<String, usize> = BTreeMap::new();
+    for event in events.values_mut() {
+        let count = seen.entry(event.name.clone()).or_default();
+        *count += 1;
+        if *count > 1 {
+            event.name = format!("{}#{count}", event.name);
+        }
+    }
     let interrupts = match debug.irq_enumerations.as_slice() {
         [enumerators] => Interrupts::from_enumerators(enumerators),
         [] => Interrupts::default(),
@@ -287,6 +304,13 @@ pub fn parse(data: &[u8], image: &str) -> Result<Catalogue> {
 }
 
 impl Catalogue {
+    /// The warnings of texts that do not suit their events' fields: those
+    /// events are written by their fields, and `kymo events` refuses the image.
+    pub fn refused_texts(&self) -> impl Iterator<Item = &String> {
+        let member = format!(": {}: ", text::MEMBER);
+        self.warnings.iter().filter(move |warning| warning.contains(&member))
+    }
+
     /// The ring named `channel`, or else the image's only ring.
     pub fn ring(&self, channel: Option<&str>) -> Result<&Ring> {
         let names = || {
@@ -322,9 +346,11 @@ fn type_ids(file: &object::File) -> Result<BTreeMap<u16, String>> {
         let Some(mangled) = symbol.name()?.strip_suffix(ID_SUFFIX) else {
             continue;
         };
+        // Without the return types of function templates, which name the
+        // types local to them in the symbol and not in the DWARF.
         let demangled = cpp_demangle::Symbol::new(mangled)
             .map_err(|error| format!("{mangled}: {error}"))?
-            .demangle()
+            .demangle_with_options(&cpp_demangle::DemangleOptions::new().no_return_type())
             .map_err(|error| format!("{mangled}: {error}"))?;
         // The demangler closes a template within a template with "> >", as
         // the DWARF does, leaving a space before the anchor's ">".
@@ -460,11 +486,22 @@ fn debug_info(file: &object::File, wanted: Vec<&str>) -> Result<DebugInfo> {
     // The symbols and the DWARF spell some names apart (canonical): found
     // as they are, or else in their common spelling.
     let canonicals: BTreeMap<String, &String> = definitions.keys().map(|name| (canonical(name), name)).collect();
+    // A message, else, by its line, count and arguments, when no other has them.
+    let mut messages: BTreeMap<(String, String), Vec<&String>> = BTreeMap::new();
+    for name in definitions.keys() {
+        if let Some(key) = message_key(name) {
+            messages.entry(key).or_default().push(name);
+        }
+    }
     let mut layouts: BTreeMap<String, Layout> = BTreeMap::new();
     for name in wanted {
         let found = definitions
             .get(name)
-            .or_else(|| canonicals.get(&canonical(name)).and_then(|name| definitions.get(*name)));
+            .or_else(|| canonicals.get(&canonical(name)).and_then(|name| definitions.get(*name)))
+            .or_else(|| match message_key(name).and_then(|key| messages.get(&key)) {
+                Some(only) if only.len() == 1 => definitions.get(only[0]),
+                _ => None,
+            });
         for &die in found.into_iter().flatten() {
             let (unit, offset) = locate(&units, die)?;
             if !matches!(
@@ -527,26 +564,57 @@ fn debug_info(file: &object::File, wanted: Vec<&str>) -> Result<DebugInfo> {
     })
 }
 
-/// The name of a message (kymo/message.hpp), `kymo::message<f()::kymo_log_N,
+/// The name of a message (kymo/message.hpp), `kymo::message<f()::kymo_log_N_C,
 /// ...>`: the function it is written in and its line, `f:N`.
 fn message_name(name: &str) -> Option<String> {
-    let inside = name.strip_prefix(MESSAGE_PREFIX)?.strip_suffix('>')?;
-    let mut depth = 0;
-    let end = inside
-        .char_indices()
-        .find_map(|(at, c)| {
+    let inside = name.strip_prefix(MESSAGE_PREFIX)?;
+    let at = inside.find(MESSAGE_TAG)?;
+    let line: String = inside[at + MESSAGE_TAG.len()..]
+        .chars()
+        .take_while(char::is_ascii_digit)
+        .collect();
+    (!line.is_empty()).then(|| format!("{}:{line}", function_of(&inside[..at])))
+}
+
+/// The function `scope` ends with, without its parameters and qualifiers:
+/// `app::step(int) const` is `app::step`.
+fn function_of(scope: &str) -> &str {
+    let mut scope = scope.trim_end();
+    while let Some(rest) = [" const", " volatile", " noexcept", " &&", " &"]
+        .iter()
+        .find_map(|qualifier| scope.strip_suffix(qualifier))
+    {
+        scope = rest.trim_end();
+    }
+    if scope.ends_with(')') {
+        let mut depth = 0;
+        let open = scope.char_indices().rev().find_map(|(at, c)| {
             match c {
-                '<' | '(' => depth += 1,
-                '>' | ')' => depth -= 1,
-                ',' if depth == 0 => return Some(at),
+                ')' => depth += 1,
+                '(' => depth -= 1,
                 _ => {}
             }
-            None
-        })
-        .unwrap_or(inside.len());
-    let tag = without_parameters(inside[..end].trim());
-    let (scope, line) = tag.rsplit_once(MESSAGE_TAG)?;
-    Some(format!("{scope}:{line}"))
+            (depth == 0).then_some(at)
+        });
+        if let Some(open) = open {
+            scope = &scope[..open];
+        }
+    }
+    // A lambda's call operator, which its symbol names: the lambda says it.
+    scope.strip_suffix("::operator()").unwrap_or(scope)
+}
+
+/// What tells a message apart when its name is spelt apart in the symbols
+/// and the DWARF (a lambda's, `{lambda(int)#1}` against `<lambda(int)>`):
+/// the line and count of the type KYMO_LOG declares, and its arguments.
+fn message_key(name: &str) -> Option<(String, String)> {
+    let inside = name.strip_prefix(MESSAGE_PREFIX)?;
+    let at = inside.find(MESSAGE_TAG)? + MESSAGE_TAG.len();
+    let tag: String = inside[at..]
+        .chars()
+        .take_while(|c| c.is_ascii_digit() || *c == '_')
+        .collect();
+    Some((canonical(&inside[at + tag.len()..]), tag))
 }
 
 /// GCC's DWARF spellings of the integer types, longest first, and the
@@ -1239,18 +1307,48 @@ mod tests {
     fn a_message_is_named_by_its_function_and_line() {
         for (name, short) in [
             (
-                "kymo::message<run(int, float)::kymo_log_66, int, float>",
+                "kymo::message<run(int, float)::kymo_log_66_0, int, float>",
                 Some("run:66"),
             ),
-            ("kymo::message<test_main()::kymo_log_7>", Some("test_main:7")),
+            ("kymo::message<test_main()::kymo_log_7_3>", Some("test_main:7")),
             (
-                "kymo::message<app::f<int>(int)::kymo_log_12, int>",
-                Some("app::f<int>:12"),
+                "kymo::message<generic<int>(int)::kymo_log_17_1, int>",
+                Some("generic<int>:17"),
+            ),
+            (
+                "kymo::message<(anonymous namespace)::helper(int)::kymo_log_8_0, int>",
+                Some("(anonymous namespace)::helper:8"),
+            ),
+            (
+                "kymo::message<app::motor::step(int) const::kymo_log_29_2, int>",
+                Some("app::motor::step:29"),
+            ),
+            (
+                "kymo::message<app::motor::operator<<(int)::kymo_log_33_0, int>",
+                Some("app::motor::operator<<:33"),
+            ),
+            (
+                "kymo::message<main()::<lambda(int)>::kymo_log_86_5, int>",
+                Some("main()::<lambda(int)>:86"),
             ),
             ("kymo::begin_of<x>", None),
         ] {
             assert_eq!(message_name(name).as_deref(), short, "{name}");
         }
+    }
+
+    /// A lambda's message is spelt `{lambda(int)#1}::operator()(int) const`
+    /// in its symbol, `<lambda(int)>` in the DWARF: its line, count and
+    /// arguments tell it.
+    #[test]
+    fn a_message_is_known_by_its_line_count_and_arguments() {
+        let symbol = "kymo::message<main::{lambda(int)#1}::operator()(int) const::kymo_log_86_5, unsigned long>";
+        let dwarf = "kymo::message<main()::<lambda(int)>::kymo_log_86_5, long unsigned int>";
+        assert_eq!(message_key(symbol), message_key(dwarf));
+        assert_ne!(
+            message_key(symbol),
+            message_key("kymo::message<main()::<lambda(int)>::kymo_log_86_6, long unsigned int>")
+        );
     }
 
     fn field(name: &str, ty: Type) -> Field {

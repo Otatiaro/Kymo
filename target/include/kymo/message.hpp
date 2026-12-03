@@ -13,11 +13,15 @@
  * `kymo events` each field's specification against its argument's type.
  *
  * KYMO_LOG declares a type of its own where it is written, whose name holds
- * the line: the event is `kymo::message<that type, the arguments' types...>`,
- * which `kymo::type_id` numbers like any other, and whose `kymo_text` holds
- * the text. Nothing of the text reaches the target's memory: an emit costs
- * what the emit of a structure of the same fields costs. Two KYMO_LOG on the
- * same line of the same function are not told apart: one per line.
+ * the line and a count of the unit's KYMO_LOG: the event is
+ * `kymo::message<that type, the arguments' types...>`, which
+ * `kymo::type_id` numbers like any other, and whose `kymo_text` holds the
+ * text. Nothing of the text reaches the target's memory: an emit costs what
+ * the emit of a structure of the same fields costs. The host names a message
+ * after its function and line, `main:42`; two on one line, `main:42` and
+ * `main:42#2`. Two functions of internal linkage with the same name, in two
+ * units, whose KYMO_LOG share a line, a count and argument types, are one
+ * type to the linker: give them different names.
  *
  * A message is in family::application, filtered as its events are.
  */
@@ -262,8 +266,9 @@ struct message<Tag, A0, A1, A2, A3, A4, A5, A6, A7>
  * @brief Emits the message @p Tag declares, with @p arguments, through
  *        @p Trace. KYMO_LOG calls it.
  */
-template<typename Trace, typename Tag, typename... Args>
-[[gnu::always_inline]] inline void log(Args const&... arguments)
+template<typename Trace, typename Tag, std::size_t N, typename... Args>
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays): the format, a string literal, which Tag already holds
+[[gnu::always_inline]] inline void log([[maybe_unused]] char const (&format)[N], Args const&... arguments)
 {
 	constexpr detail::verdict verdict = detail::checks(Tag::text(), sizeof...(Args));
 	static_assert(verdict != detail::verdict::unclosed, "KYMO_LOG: a { is not closed");
@@ -282,20 +287,25 @@ template<typename Trace, typename Tag, typename... Args>
 } // namespace kymo
 
 // NOLINTBEGIN(cppcoreguidelines-macro-usage): a type declared where the message is written needs a macro
-#define KYMO_DETAIL_CONCATENATED(a, b) a##b
-#define KYMO_DETAIL_CONCATENATE(a, b) KYMO_DETAIL_CONCATENATED(a, b)
-
-/**
- * @brief Emits the message @p format, a string literal, with its arguments,
- *        through the tracer @p trace.
- */
-#define KYMO_LOG(trace, format, ...)                                                                   \
+#define KYMO_DETAIL_NAMED(line, count) kymo_log_##line##_##count
+#define KYMO_DETAIL_NAME(line, count) KYMO_DETAIL_NAMED(line, count)
+#define KYMO_DETAIL_FIRST_OF(first, ...) first
+#define KYMO_DETAIL_FIRST(...) KYMO_DETAIL_FIRST_OF(__VA_ARGS__, unused)
+#define KYMO_DETAIL_LOG(trace, tag, ...)                                                               \
 	do                                                                                                 \
 	{                                                                                                  \
-		struct KYMO_DETAIL_CONCATENATE(kymo_log_, __LINE__)                                            \
+		struct tag                                                                                     \
 		{                                                                                              \
-			static constexpr auto& text() { return format; }                                          \
+			static constexpr auto& text() { return KYMO_DETAIL_FIRST(__VA_ARGS__); }                  \
 		};                                                                                             \
-		::kymo::log<trace, KYMO_DETAIL_CONCATENATE(kymo_log_, __LINE__)>(__VA_ARGS__);                \
+		::kymo::log<trace, tag>(__VA_ARGS__);                                                          \
 	} while (false)
+
+/**
+ * @brief Emits a message through the tracer @p trace: its format, a string
+ *        literal, then its arguments. The type it declares is named after
+ *        the line and a count of the unit's KYMO_LOG, so that two on one line
+ *        are two messages.
+ */
+#define KYMO_LOG(trace, ...) KYMO_DETAIL_LOG(trace, KYMO_DETAIL_NAME(__LINE__, __COUNTER__), __VA_ARGS__)
 // NOLINTEND(cppcoreguidelines-macro-usage)
