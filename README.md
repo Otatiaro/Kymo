@@ -295,7 +295,13 @@ them.
 
 ## Targets and probes
 
-Cortex-M33 and Cortex-M4 first, then M3 and M7. Probes: SEGGER J-Link and
+Cortex-M33, Cortex-M4 and Cortex-M7; the tests run on all three under QEMU.
+On a Cortex-M7 the ring needs no particular place: the debugger reads memory
+through the core's AHBD port, which looks the data cache up, so the host reads
+what the core wrote even while it sits in a dirty line. The record image
+checks it on a NUCLEO-H743ZI, the ring in the AXI SRAM, cached write-back
+(`target/tests/board`, `-DKYMO_BOARD_H743=<probe>`), through probe-rs; J-Link
+and the ST-Link library read it the same. Probes: SEGGER J-Link and
 ST-Link (V2-1, V3), through probe-rs and through the vendors' own libraries
 where they bring speed or features. Host: Windows and Linux, x86-64 and ARM64.
 
