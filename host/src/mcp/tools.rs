@@ -85,7 +85,7 @@ pub struct Tool {
     run: fn(&mut Captures, &Arguments) -> Result<String, String>,
 }
 
-const TOOLS: [Tool; 10] = [
+const TOOLS: [Tool; 11] = [
     Tool {
         name: "summary",
         description: "What a capture holds: its events, slots and losses, its span and frequency, how \
@@ -293,6 +293,34 @@ the state after it, as context gives it, and the lines before it.",
             ),
         ],
         run: fault,
+    },
+    Tool {
+        name: "show",
+        description: "Opens kymo-ui, the timeline, on the person's screen, to show them what you found: \
+either an instant at the middle of the view, marked, as wide as zoom (a millisecond by default), or a \
+range, from and to, selected and framed. A note bookmarks the instant or the range's start with your \
+words. The instants are checked against the capture first; then it returns at once, the window the \
+person's. Needs a desktop where kymo-ui runs: beside kymo, on the path, or named by KYMO_UI.",
+        arguments: &[
+            argument(
+                "at",
+                Kind::Instant,
+                "The instant to show, instead of from and to: an index (#1234) or a time (12.5ms).",
+            ),
+            argument(
+                "zoom",
+                Kind::Text,
+                "With at: how wide the view is, a duration with its unit (2ms, 50us).",
+            ),
+            argument("from", Kind::Instant, "The start of the range to show, with to."),
+            argument("to", Kind::Instant, "The end of the range to show, with from."),
+            argument(
+                "note",
+                Kind::Text,
+                "A bookmark's name at the instant or the range's start: what to look at.",
+            ),
+        ],
+        run: show,
     },
 ];
 
@@ -869,6 +897,75 @@ pub(crate) fn state(loaded: &Loaded, last: usize, event: usize) -> Vec<String> {
         ));
     }
     lines
+}
+
+/// Starts kymo-ui on the capture at the instant or the range asked, once
+/// each instant is found in the capture: an index an event's, a time with
+/// the frequency.
+fn show(captures: &mut Captures, arguments: &Arguments) -> Result<String, String> {
+    let loaded = load(captures, arguments)?;
+    let (at, zoom) = (arguments.instant("at")?, arguments.text("zoom")?);
+    let (from, to) = (arguments.instant("from")?, arguments.instant("to")?);
+    let note = arguments.text("note")?;
+    let place = match (at, from, to) {
+        (Some(_), None, None) => "at",
+        (None, Some(_), Some(_)) if zoom.is_none() => "range",
+        (None, Some(_), Some(_)) => return Err("zoom goes with at: a range sets its own".to_owned()),
+        _ => return Err("show takes at, or from and to".to_owned()),
+    };
+    if let Some(zoom) = zoom
+        && !matches!(Instant::parse(zoom)?, Instant::Seconds(seconds) if seconds > 0.0)
+    {
+        return Err(format!("{zoom}: zoom is a duration with its unit, 2ms"));
+    }
+    for instant in [at, from, to].into_iter().flatten() {
+        let found = loaded.start(instant)?;
+        if let Instant::Index(index) = instant
+            && !matches!(loaded.trace.elements.get(found), Some(Element::Event { event, .. }) if event.index == index)
+        {
+            return Err(format!("the capture has no event #{index}"));
+        }
+    }
+    let mut line = vec![arguments.text("capture")?.expect("a required argument").to_owned()];
+    let options = [("elf", "--elf"), ("svd", "--svd")];
+    for (name, option) in options {
+        if let Some(value) = arguments.text(name)? {
+            line.extend([option.to_owned(), value.to_owned()]);
+        }
+    }
+    if let Some(clock) = arguments.count("clock")? {
+        line.extend(["--clock".to_owned(), clock.to_string()]);
+    }
+    let asked = [
+        ("at", "--at"),
+        ("zoom", "--zoom"),
+        ("from", "--from"),
+        ("to", "--to"),
+        ("note", "--note"),
+    ];
+    for (name, option) in asked {
+        if let Some(value) = arguments.text(name)? {
+            line.extend([option.to_owned(), value.to_owned()]);
+        }
+    }
+    let id = (captures.launch)(&line).map_err(|error| format!("kymo-ui did not start: {error}"))?;
+    let what = match place {
+        "at" => format!(
+            "at {}, {} wide",
+            arguments.text("at")?.unwrap_or_default(),
+            zoom.unwrap_or("a millisecond")
+        ),
+        _ => format!(
+            "from {} to {}, selected",
+            arguments.text("from")?.unwrap_or_default(),
+            arguments.text("to")?.unwrap_or_default()
+        ),
+    };
+    let note = note.map(|note| format!(", bookmarked \"{note}\"")).unwrap_or_default();
+    Ok(format!(
+        "kymo-ui opened on {} {what}{note} (process {id}). The window is the person's: tell them what to look at.",
+        line[0]
+    ))
 }
 
 fn fault(captures: &mut Captures, arguments: &Arguments) -> Result<String, String> {

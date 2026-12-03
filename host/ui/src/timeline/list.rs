@@ -1,9 +1,12 @@
 //! The bottom panel: the event list of the range (ADR-072) and, with the kernel's
 //! meaning, the statistics.
 
+use super::export::Target;
 use super::hover::marked;
 use super::status::counted;
+use super::times::grouped;
 use super::view::centred;
+use super::words::Words;
 use super::{Kept, Timeline};
 use crate::filter::Filter;
 use crate::listing::Entry;
@@ -24,15 +27,15 @@ fn kept<'a>(filter: &Filter, space: &str, mut subjects: impl Iterator<Item = &'a
 }
 
 /// Whether a line stays: a loss's or a suspect line's, without a `row`,
-/// whatever the filters; an event's when the text filter keeps the type of
-/// its row, by its entry in `types`, and `namespaces` keeps the event.
-fn stays(row: Option<usize>, types: &[bool], namespaces: impl FnOnce(usize) -> bool) -> bool {
-    row.is_none_or(|row| types[row] && namespaces(row))
+/// whatever the filters; an event's when the text filter keeps it, as
+/// `words` says by its row, and `namespaces` keeps it.
+fn stays(row: Option<usize>, words: impl FnOnce(usize) -> bool, namespaces: impl FnOnce(usize) -> bool) -> bool {
+    row.is_none_or(|row| words(row) && namespaces(row))
 }
 
 /// How many lines the list shows of how many in its range.
 fn of_all(shown: u64, all: u64) -> String {
-    format!("{shown} / {}", counted(all, "line", "lines"))
+    format!("{} / {}", grouped(shown as f64, 0), counted(all, "line", "lines"))
 }
 
 /// The width of the bar that marks a loss or a suspect line, in pixels.
@@ -40,12 +43,43 @@ const MARK: f32 = 4.0;
 /// The room a cell leaves around its text, in pixels.
 const CELL: f32 = 16.0;
 /// The width of the text filter's box, in pixels.
-const WORDS: f32 = 220.0;
+const WORDS: f32 = 260.0;
 
-#[derive(Clone, Copy, PartialEq)]
+/// A line's fields, and where in them each task is named, with its shade.
+type Fields = (String, Vec<(Range<usize>, Shade)>);
+
+/// How long the typing pauses before the search reads its words.
+const SETTLE: std::time::Duration = std::time::Duration::from_millis(150);
+
+/// The most lines copied as CSV at once: past them, Export writes a file.
+const COPIED: usize = 100_000;
+
+/// Whether this frame asks for a copy: Ctrl + C, as the window gives it.
+fn copy_asked(input: &egui::InputState) -> bool {
+    input.events.iter().any(|event| matches!(event, egui::Event::Copy))
+}
+
+/// What to copy: a line, or every line listed.
+enum Copy {
+    Line(Entry),
+    All,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Tab {
     Events,
     Statistics,
+}
+
+impl Tab {
+    pub(super) const ALL: [Self; 2] = [Tab::Events, Tab::Statistics];
+
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Tab::Events => "Events",
+            Tab::Statistics => "Statistics",
+        }
+    }
 }
 
 impl Timeline {
@@ -53,8 +87,9 @@ impl Timeline {
     pub(super) fn bottom(&mut self, ui: &mut egui::Ui) {
         if self.panel.is_some() {
             ui.horizontal(|ui| {
-                ui.selectable_value(&mut self.tab, Tab::Events, "Events");
-                ui.selectable_value(&mut self.tab, Tab::Statistics, "Statistics");
+                for tab in Tab::ALL {
+                    ui.selectable_value(&mut self.tab, tab, tab.name());
+                }
             });
             ui.separator();
         }
@@ -78,22 +113,15 @@ impl Timeline {
         }
     }
 
-    /// The range's title: the selection's or the view's, from and to.
+    /// The range's title: the selection's or the view's, whose times the
+    /// toolbar gives.
     pub(super) fn range_title(&self, from: i64, to: i64) -> String {
-        format!(
-            "{} {} to {}",
-            if self.selection == Some((from, to)) {
-                "Selection"
-            } else {
-                "View (shift-drag to select, Esc to clear)"
-            },
-            self.time((from - self.origin()) as f64),
-            self.time((to - self.origin()) as f64)
-        )
+        match self.selection == Some((from, to)) {
+            true => "Of the selection (Esc to clear)".to_owned(),
+            false => "Of the view (shift-drag to select a range)".to_owned(),
+        }
     }
 
-    /// The elements of the range the view had when it last stood still, a
-    /// line each, only those scrolled to written. Clicking one goes to it.
     /// An event's fields, a subject by the name its row shows, anything else
     /// as decode names it.
     pub(super) fn fields(&self, event: &Decoded) -> String {
@@ -126,6 +154,39 @@ impl Timeline {
         (fields, tasks.into_inner())
     }
 
+    /// A line's cells: index, type, fields and where they name tasks; a
+    /// loss's or a suspect line's text in the fields; and the type and
+    /// fields in full when they differ.
+    pub(super) fn cells(&self, entry: &Entry) -> (String, String, Fields, Option<String>) {
+        match &self.trace.elements[entry.element] {
+            Element::Event { event, .. } => {
+                let (fields, tasks) = self.fields_and_tasks(event);
+                let kind = self.rows[self.row_of(event)].name.clone();
+                let mut in_full = String::new();
+                decode::fields(&mut in_full, &self.catalogue.symbols, event);
+                let full = (kind != event.event.name || fields != in_full)
+                    .then(|| format!("{}  {in_full}", event.event.name).trim_end().to_owned());
+                (event.index.to_string(), kind, (fields, tasks), full)
+            }
+            other => (
+                String::new(),
+                String::new(),
+                (marked(other).unwrap_or_default(), Vec::new()),
+                None,
+            ),
+        }
+    }
+
+    /// The row of an event's type.
+    fn row_of(&self, event: &Decoded) -> usize {
+        self.ids
+            .binary_search(&event.event.id)
+            .expect("an event of the catalogue")
+    }
+
+    /// The elements of the range the view had when it last stood still, a
+    /// line each, only those scrolled to written. Clicking one goes to it;
+    /// Ctrl + C or a right click copies it, or every line listed.
     fn list(&mut self, ui: &mut egui::Ui) {
         let reveal = self.reveal.take();
         let range = self.range();
@@ -139,34 +200,7 @@ impl Timeline {
             None => self.list.within(from, to),
         };
         ui.separator();
-        let symbols = &self.catalogue.symbols;
-        // A line's cells: index, type, fields; a loss's or a suspect line's
-        // text in the fields, and the type and fields in full when they
-        // differ.
-        type Fields = (String, Vec<(Range<usize>, Shade)>);
-        let cells = |entry: &Entry| -> (String, String, Fields, Option<String>) {
-            match &self.trace.elements[entry.element] {
-                Element::Event { event, .. } => {
-                    let (fields, tasks) = self.fields_and_tasks(event);
-                    let row = self
-                        .ids
-                        .binary_search(&event.event.id)
-                        .expect("an event of the catalogue");
-                    let kind = self.rows[row].name.clone();
-                    let mut in_full = String::new();
-                    decode::fields(&mut in_full, symbols, event);
-                    let full = (kind != event.event.name || fields != in_full)
-                        .then(|| format!("{}  {in_full}", event.event.name).trim_end().to_owned());
-                    (event.index.to_string(), kind, (fields, tasks), full)
-                }
-                other => (
-                    String::new(),
-                    String::new(),
-                    (marked(other).unwrap_or_default(), Vec::new()),
-                    None,
-                ),
-            }
-        };
+        let cells = |entry: &Entry| self.cells(entry);
         let height = ui.spacing().interact_size.y;
         let palette = Palette::of(ui.visuals());
         let font = egui::TextStyle::Monospace.resolve(ui.style());
@@ -199,12 +233,16 @@ impl Timeline {
         let right = egui::Layout::right_to_left(egui::Align::Center);
         let left = egui::Layout::left_to_right(egui::Align::Center);
         let mut clicked = None;
+        let mut copied = None;
+        let listed = entries.len();
         let mut table = TableBuilder::new(ui)
             .id_salt("events")
             .striped(true)
             .resizable(true)
             .sense(egui::Sense::click())
             .auto_shrink(false)
+            // As short as the panel: by default a table takes 200 pixels at least.
+            .min_scrolled_height(0.0)
             .cell_layout(left)
             .column(Column::initial(time).at_least(CELL))
             .column(Column::initial(index).at_least(CELL))
@@ -266,8 +304,46 @@ impl Timeline {
                     if response.clicked() {
                         clicked = Some(entry);
                     }
+                    response.context_menu(|ui| {
+                        if ui.button("Copy the line").clicked() {
+                            copied = Some(Copy::Line(entry));
+                            ui.close();
+                        }
+                        let all = ui
+                            .add_enabled(listed <= COPIED, egui::Button::new("Copy every line listed, as CSV"))
+                            .on_disabled_hover_text(format!(
+                                "More than {} lines: Export saves them to a file",
+                                grouped(COPIED as f64, 0)
+                            ));
+                        if all.clicked() {
+                            copied = Some(Copy::All);
+                            ui.close();
+                        }
+                    });
                 });
             });
+        // Ctrl + C copies the line chosen, unless a text field has the keyboard:
+        // the window turns it into a copy event, not a key.
+        if self.keyboard
+            && !ui.ctx().egui_wants_keyboard_input()
+            && ui.input(copy_asked)
+            && let Some(element) = self.chosen
+            && let Some(&entry) = entries.iter().find(|entry| entry.element == element)
+        {
+            copied = Some(Copy::Line(entry));
+        }
+        // Every line, as CSV, written on a thread of its own as an export is.
+        let all = match copied {
+            Some(Copy::Line(entry)) => {
+                ui.ctx().copy_text(self.line_text(&entry, "  "));
+                None
+            }
+            Some(Copy::All) => Some(entries.to_vec()),
+            None => None,
+        };
+        if let Some(entries) = all {
+            self.write_lines(entries, Target::Clipboard, ui.ctx());
+        }
         if let Some(entry) = clicked {
             self.go_to_entry(entry);
         }
@@ -278,15 +354,43 @@ impl Timeline {
     /// button that clears the text.
     fn list_header(&mut self, ui: &mut egui::Ui, from: i64, to: i64) {
         ui.strong(self.range_title(from, to));
-        let typed = ui.add(
-            egui::TextEdit::singleline(&mut self.words.text)
-                .hint_text("types: a word, +required, -left out")
-                .desired_width(WORDS),
-        );
+        let typed = ui
+            .add(
+                egui::TextEdit::singleline(&mut self.words.text)
+                    .hint_text("search (Ctrl+F): a word, +required, -left out")
+                    .desired_width(WORDS),
+            )
+            .on_hover_text(
+                "Keeps the lines whose type or fields hold one of the plain words, every word after +, \
+                 none after -; case aside",
+            );
+        if self.keyboard && ui.input_mut(|input| input.consume_key(egui::Modifiers::COMMAND, egui::Key::F)) {
+            typed.request_focus();
+        }
+        // The words read once the typing pauses: each read may go through
+        // every line of the range.
         if typed.changed() {
-            self.words.read();
+            self.typed = Some(std::time::Instant::now());
+        }
+        if let Some(at) = self.typed {
+            match SETTLE.checked_sub(at.elapsed()) {
+                Some(left) if !left.is_zero() && !typed.lost_focus() => ui.ctx().request_repaint_after(left),
+                _ => {
+                    self.words.read();
+                    self.typed = None;
+                }
+            }
         }
         self.keep(from, to);
+        // The dialog at the head of the next frame (Timeline::ui).
+        let export = ui
+            .button("Export…")
+            .on_hover_text("Save the lines listed as CSV: time, index, type and fields");
+        if export.clicked() {
+            self.exporting = true;
+            ui.ctx().request_repaint();
+        }
+        self.writing_ui(ui);
         let all = self.list.within(from, to).len() as u64;
         let Some(kept) = &self.kept else {
             ui.label(counted(all, "line", "lines"));
@@ -314,18 +418,33 @@ impl Timeline {
             return;
         }
         let generation = self.filter.generation();
-        if self.kept.as_ref().is_some_and(|kept| {
-            kept.range == (from, to) && kept.generation == generation && kept.words == self.words.text
-        }) {
+        let same = |kept: &Kept| kept.range == (from, to) && kept.generation == generation;
+        if self
+            .kept
+            .as_ref()
+            .is_some_and(|kept| same(kept) && kept.words == self.words.read)
+        {
             return;
         }
+        // The types the words keep on their names alone; the others' events
+        // are read against their fields too.
         let types: Vec<bool> = self
             .catalogue
             .events
             .values()
             .map(|event| self.words.keeps(&event.name))
             .collect();
-        let entries = self.list.within(from, to);
+        // Words that only narrow the last ones filter the lines they kept,
+        // not the whole range again.
+        let narrowed = self.kept.take().filter(|kept| {
+            let mut before = Words::default();
+            before.set(&kept.words);
+            same(kept) && self.words.narrows(&before)
+        });
+        let entries = match &narrowed {
+            Some(kept) => kept.entries.as_slice(),
+            None => self.list.within(from, to),
+        };
         let entries = entries
             .iter()
             .copied()
@@ -334,7 +453,7 @@ impl Timeline {
         self.kept = Some(Kept {
             range: (from, to),
             generation,
-            words: self.words.text.clone(),
+            words: self.words.read.clone(),
             entries,
         });
     }
@@ -348,12 +467,17 @@ impl Timeline {
             Element::Event { event, .. } => Some(event),
             _ => None,
         };
-        let row = event.map(|event| {
-            self.ids
-                .binary_search(&event.event.id)
-                .expect("an event of the catalogue")
-        });
-        stays(row, types, |row| {
+        let row = event.map(|event| self.row_of(event));
+        // An event whose type the words leave out stays when its type and
+        // fields together keep it.
+        let read = |row: usize| {
+            (types[row] && !self.words.excludes()) || {
+                let event = event.expect("a row is an event's");
+                let text = format!("{} {}", self.catalogue.events[&self.ids[row]].name, self.fields(event));
+                self.words.keeps(&text)
+            }
+        };
+        stays(row, read, |row| {
             let spaces = &self.spaces;
             let payload = &event.expect("a row is an event's").payload;
             let subjects = spaces.pointers[row].iter().filter_map(|&(offset, size)| {
@@ -400,15 +524,58 @@ mod tests {
     /// type; an event leaves when either filter leaves it out.
     #[test]
     fn a_loss_stays_whatever_the_filters() {
-        assert!(stays(None, &[false], |_| false));
-        assert!(stays(Some(0), &[true], |_| true));
-        assert!(!stays(Some(0), &[false], |_| true));
-        assert!(!stays(Some(0), &[true], |_| false));
+        assert!(stays(None, |_| false, |_| false));
+        assert!(stays(Some(0), |_| true, |_| true));
+        assert!(!stays(Some(0), |_| false, |_| true));
+        assert!(!stays(Some(0), |_| true, |_| false));
+    }
+
+    /// The search keeps the events whose type or fields hold its words, and
+    /// a loss whatever they are; words that narrow the last ones filter what
+    /// those kept, and give what the whole range would.
+    #[test]
+    fn the_search_keeps_by_type_and_fields_and_narrows() {
+        let mut timeline = crate::timeline::jump::tests::timeline(&[Some(1000), None, Some(1500)]);
+        let (from, to) = (i64::MIN, i64::MAX);
+        let kept = |timeline: &mut Timeline, text: &str| {
+            timeline.words.set(text);
+            timeline.keep(from, to);
+            timeline.kept.as_ref().map_or(usize::MAX, |kept| kept.entries.len())
+        };
+        // Two ticks and a loss.
+        assert_eq!(kept(&mut timeline, "tick"), 3);
+        assert_eq!(kept(&mut timeline, "tick -tick"), 1);
+        assert_eq!(kept(&mut timeline, "nothing"), 1);
+        // From "tic" to "tick": narrowed, the same as from scratch.
+        kept(&mut timeline, "tic");
+        let narrowed = kept(&mut timeline, "tick");
+        timeline.kept = None;
+        assert_eq!(narrowed, kept(&mut timeline, "tick"));
+    }
+
+    /// Ctrl + C reaches the list as the copy event the window makes of it,
+    /// not as a key.
+    #[test]
+    fn a_copy_is_the_window_s_copy_event() {
+        let asked = |events: Vec<egui::Event>| {
+            let ctx = egui::Context::default();
+            let mut asked = false;
+            let input = egui::RawInput {
+                events,
+                ..Default::default()
+            };
+            let mut output = ctx.run_ui(input, |ui| asked = ui.input(copy_asked));
+            output.textures_delta.clear();
+            asked
+        };
+        assert!(asked(vec![egui::Event::Copy]));
+        assert!(!asked(vec![egui::Event::Text("c".to_owned())]));
     }
 
     #[test]
     fn the_count_is_of_the_lines_shown_and_of_all() {
-        assert_eq!(of_all(3, 12580), "3 / 12580 lines");
+        assert_eq!(of_all(3, 12580), "3 / 12 580 lines");
+        assert_eq!(of_all(12580, 12580), "12 580 / 12 580 lines");
         assert_eq!(of_all(0, 1), "0 / 1 line");
     }
 }

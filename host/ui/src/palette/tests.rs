@@ -162,6 +162,7 @@ fn data(palette: &Palette) -> Vec<(&'static str, Color32)> {
     let tasks = TASKS.into_iter().zip(palette.tasks);
     [
         ("event", palette.event),
+        ("instant", palette.instant),
         ("idle", palette.idle),
         ("interrupt", palette.interrupt),
         ("hold", palette.hold),
@@ -253,6 +254,52 @@ fn the_owner_reads_on_its_hold() {
             })
     });
     assert_eq!(below(4.5, pairs), Vec::<String>::new());
+}
+
+/// An opaque sRGB colour in OKLab: lightness, then the two axes of hue.
+fn oklab(color: Color32) -> [f64; 3] {
+    let linear = |channel: u8| {
+        let c = f64::from(channel) / 255.0;
+        if c <= 0.04045 {
+            c / 12.92
+        } else {
+            ((c + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    let [r, g, b] = [color.r(), color.g(), color.b()].map(linear);
+    let l = (0.412_221_470_8 * r + 0.536_332_536_3 * g + 0.051_445_992_9 * b).cbrt();
+    let m = (0.211_903_498_2 * r + 0.680_699_545_1 * g + 0.107_396_956_6 * b).cbrt();
+    let s = (0.088_302_461_9 * r + 0.281_718_837_6 * g + 0.629_978_700_5 * b).cbrt();
+    [
+        0.210_454_255_3 * l + 0.793_617_785 * m - 0.004_072_046_8 * s,
+        1.977_998_495_1 * l - 2.428_592_205 * m + 0.450_593_709_9 * s,
+        0.025_904_037_1 * l + 0.782_771_766_2 * m - 0.808_675_766 * s,
+    ]
+}
+
+/// How far apart two colours look: their distance in OKLab.
+fn apart(one: Color32, other: Color32) -> f64 {
+    let (one, other) = (oklab(one), oklab(other));
+    one.iter().zip(other).map(|(a, b)| (a - b).powi(2)).sum::<f64>().sqrt()
+}
+
+/// The colours drawn on a task's row or among the tasks, an application
+/// event's flag and a mutex held, look unlike every task's: neither reads
+/// as a task's run.
+#[test]
+fn the_flags_and_the_holds_look_unlike_the_tasks() {
+    let mut close = Vec::new();
+    for (theme, palette) in [("light", LIGHT), ("dark", DARK)] {
+        for (name, color) in [("instant", palette.instant), ("hold", palette.hold)] {
+            for (shade, task) in palette.tasks.iter().enumerate() {
+                let apart = apart(color, *task);
+                if apart < 0.1 {
+                    close.push(format!("{theme} {name} near task {shade}: {apart:.3}"));
+                }
+            }
+        }
+    }
+    assert_eq!(close, Vec::<String>::new());
 }
 
 /// The palette follows the theme.

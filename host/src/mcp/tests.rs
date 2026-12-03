@@ -261,7 +261,8 @@ fn the_protocol_answers_requests_and_drops_notifications() {
             "stats",
             "compare",
             "check",
-            "fault"
+            "fault",
+            "show"
         ]
     );
     for tool in response["result"]["tools"].as_array().unwrap() {
@@ -290,6 +291,71 @@ fn the_protocol_answers_requests_and_drops_notifications() {
                 "params": { "name": "summary", "arguments": [1] } }),
     );
     assert_eq!(error_code(&response), -32602);
+}
+
+/// The command lines `recording` was asked to start, by the tests that use it.
+static LAUNCHED: std::sync::Mutex<Vec<Vec<String>>> = std::sync::Mutex::new(Vec::new());
+
+/// Records the command line instead of starting kymo-ui.
+fn recording(arguments: &[String]) -> std::io::Result<u32> {
+    LAUNCHED.lock().unwrap().push(arguments.to_vec());
+    Ok(42)
+}
+
+/// show starts kymo-ui on the capture, read as the call reads it, at the
+/// instant or the range asked, with its note; an instant the capture does
+/// not hold, or arguments that go not together, start nothing.
+#[test]
+fn show_starts_kymo_ui_where_asked() {
+    let file = File::new();
+    let mut server = server().launching(recording);
+    let mut launched = |arguments: Value| {
+        let mut arguments = arguments;
+        arguments["capture"] = json!(file.name());
+        let (text, error) = call(&mut server, "show", arguments);
+        assert!(!error, "{text}");
+        let line = LAUNCHED
+            .lock()
+            .unwrap()
+            .iter()
+            .rev()
+            .find(|line| line[0] == file.name())
+            .cloned()
+            .expect("a launch");
+        (text, line)
+    };
+    let (text, line) = launched(json!({ "at": "#12", "zoom": "2ms", "note": "look", "clock": CLOCK }));
+    assert!(text.contains("process 42") && text.contains("#12"), "{text}");
+    assert_eq!(
+        line[1..],
+        ["--clock", "1000000", "--at", "#12", "--zoom", "2ms", "--note", "look"]
+    );
+    let (_, line) = launched(json!({ "from": "1ms", "to": "2ms" }));
+    assert_eq!(line[1..], ["--from", "1ms", "--to", "2ms"]);
+    let count = || {
+        LAUNCHED
+            .lock()
+            .unwrap()
+            .iter()
+            .filter(|line| line[0] == file.name())
+            .count()
+    };
+    let before = count();
+    for arguments in [
+        json!({ "at": "#31" }),
+        json!({ "at": "#99" }),
+        json!({}),
+        json!({ "at": "#12", "from": "#1", "to": "#2" }),
+        json!({ "from": "#1" }),
+        json!({ "from": "#1", "to": "#2", "zoom": "1ms" }),
+        json!({ "at": "#12", "zoom": "#3" }),
+    ] {
+        let mut arguments = arguments;
+        arguments["capture"] = json!(file.name());
+        let (text, error) = call(&mut server, "show", arguments.clone());
+        assert!(error, "{arguments}: {text}");
+    }
+    assert_eq!(count(), before, "nothing started");
 }
 
 #[test]

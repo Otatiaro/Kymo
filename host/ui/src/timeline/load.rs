@@ -25,6 +25,16 @@ pub enum Mode {
 const SPAN: f64 = 4.0;
 
 impl Mode {
+    pub(super) const ALL: [Self; 3] = [Mode::Auto, Mode::Bars, Mode::Load];
+
+    pub(super) fn name(self) -> &'static str {
+        match self {
+            Mode::Auto => "Auto",
+            Mode::Bars => "Bars",
+            Mode::Load => "Load",
+        }
+    }
+
     /// Whether the rows show their load in a view `width` pixels wide whose
     /// busiest row shows `busiest` spans: in Auto, when they are more than
     /// one per `SPAN` pixels. Auto decides for all rows at once.
@@ -47,6 +57,8 @@ pub enum Statistic {
 }
 
 impl Statistic {
+    pub(super) const ALL: [Self; 4] = [Statistic::Mean, Statistic::Median, Statistic::Min, Statistic::Max];
+
     pub(super) fn name(self) -> &'static str {
         match self {
             Statistic::Mean => "mean",
@@ -368,19 +380,47 @@ pub(super) fn whole(bin: &Drawn, cpu: bool) -> i64 {
 /// one column.
 pub(super) const GAP: f32 = 1.0;
 
-/// Paints `bins` in `mesh` within `area`, bars from `high` to `low` on whole
-/// pixels, `gap` of them left empty at the right of each bin wide enough:
-/// the layers of their stack in `colors`, one each, then the time unknown in
-/// `unknown`, on the CPU's line alone.
-pub(super) fn paint(
-    mesh: &mut egui::Mesh,
-    bins: &[Drawn],
-    area: Rect,
-    (high, low): (f32, f32),
-    gap: f32,
-    colors: &[Color32],
-    unknown: Option<Color32>,
-) {
+/// The highest share of a row's `bins`, covered over known; none when no
+/// bin covers any time.
+pub(super) fn peak(bins: &[Drawn]) -> Option<f64> {
+    bins.iter()
+        .filter(|bin| bin.known > 0 && bin.covered() > 0)
+        .map(|bin| bin.covered() as f64 / bin.known as f64)
+        .max_by(f64::total_cmp)
+}
+
+/// The share a handler's bar is drawn to, so that its highest bin fills
+/// it: its `peak`, no lower than `LOWEST`, and none above the whole.
+pub(super) fn scaled(peak: Option<f64>) -> f64 {
+    peak.unwrap_or(1.0).clamp(LOWEST, 1.0)
+}
+
+/// The lowest share a handler's bar is scaled to: past it, a load too small
+/// to tell is not blown up.
+const LOWEST: f64 = 0.01;
+
+/// How a line's bins are drawn: bars from `rows.0` to `rows.1` on whole
+/// pixels, `gap` of them left empty at the right of each bin wide enough;
+/// the layers of their stack in `colors`, one each, then the time unknown
+/// in `unknown`, on the CPU's line alone. A row's bar stands for the share
+/// `full` of the time known.
+pub(super) struct Bar<'a> {
+    pub rows: (f32, f32),
+    pub gap: f32,
+    pub colors: &'a [Color32],
+    pub unknown: Option<Color32>,
+    pub full: f64,
+}
+
+/// Paints `bins` in `mesh` within `area`, as `bar` says.
+pub(super) fn paint(mesh: &mut egui::Mesh, bins: &[Drawn], area: Rect, bar: &Bar) {
+    let Bar {
+        rows: (high, low),
+        gap,
+        colors,
+        unknown,
+        full,
+    } = *bar;
     let height = low - high;
     for bin in bins {
         let (left, right) = (bin.left.round(), bin.right.round());
@@ -389,7 +429,13 @@ pub(super) fn paint(
         if left >= right {
             continue;
         }
-        let heights = heights(bin, height, whole(bin, unknown.is_some()));
+        let whole = whole(bin, unknown.is_some());
+        let whole = if unknown.is_some() {
+            whole
+        } else {
+            (whole as f64 * full).round() as i64
+        };
+        let heights = heights(bin, height, whole);
         let rect = |bottom: f32, top: f32| Rect::from_min_max(pos2(left, low - top), pos2(right, low - bottom));
         let mut below = 0.0;
         for (&top, &layer) in heights.stack.iter().zip(colors) {

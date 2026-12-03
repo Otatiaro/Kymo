@@ -27,6 +27,22 @@ fn a_type_stays_with_every_word_after_a_plus_and_none_after_a_minus() {
     assert!(!filter.keeps("kymo::opsy::mutex_taken"));
 }
 
+/// Words that only narrow the last ones filter the lines those kept; words
+/// that widen them, or drop one, do not.
+#[test]
+fn narrower_words_filter_what_the_last_ones_kept() {
+    let narrows = |after: &str, before: &str| words(after).narrows(&words(before));
+    assert!(narrows("logger", "log"));
+    assert!(narrows("log +mutex", "log"));
+    assert!(narrows("log", ""));
+    assert!(narrows("log -wa", "log -wait"));
+    assert!(narrows("+mutex_taken", "+mutex"));
+    assert!(!narrows("log sampler", "log"));
+    assert!(!narrows("", "log"));
+    assert!(!narrows("log", "log +mutex"));
+    assert!(!narrows("log -waiting", "log -wait"));
+}
+
 #[test]
 fn a_sign_alone_or_no_word_leaves_out_nothing() {
     for text in ["", "  ", "-", "+", "- +"] {
