@@ -1,0 +1,89 @@
+name: Release
+
+# A tag v<version> pushed: the host, kymo and kymo-ui, built for each platform
+# the README names, packed with the README and the licence, and published as
+# the tag's release. The tag must match the version of host/Cargo.toml.
+# Linux builds on Ubuntu 22.04, for its older glibc; kymo needs libudev at run
+# time there.
+
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Build (${{ matrix.name }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: true
+      matrix:
+        include:
+          - name: windows-x86_64
+            os: windows-latest
+            exe: .exe
+          - name: linux-x86_64
+            os: ubuntu-22.04
+            exe: ''
+          - name: linux-arm64
+            os: ubuntu-22.04-arm
+            exe: ''
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: The tag is the host's version
+        shell: bash
+        run: |
+          set -euo pipefail
+          version=$(sed -n 's/^version = "\(.*\)"/\1/p' host/Cargo.toml | head -1)
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "tag $GITHUB_REF_NAME, host/Cargo.toml at $version" >&2
+            exit 1
+          fi
+
+      - name: Install libudev
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libudev-dev
+
+      - name: Build kymo and kymo-ui
+        run: cargo build --release --locked --manifest-path host/Cargo.toml -p kymo -p kymo-ui
+
+      - name: Pack
+        shell: bash
+        run: |
+          set -euo pipefail
+          name="kymo-$GITHUB_REF_NAME-${{ matrix.name }}"
+          mkdir -p "dist/$name"
+          cp "host/target/release/kymo${{ matrix.exe }}" "host/target/release/kymo-ui${{ matrix.exe }}" \
+            README.md LICENSE "dist/$name/"
+          cd dist
+          if [ "${{ runner.os }}" = "Windows" ]; then
+            7z a -tzip "$name.zip" "$name" > /dev/null
+          else
+            tar czf "$name.tar.gz" "$name"
+          fi
+          rm -r "$name"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.name }}
+          path: dist/*
+
+  publish:
+    name: Publish
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes

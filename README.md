@@ -232,8 +232,12 @@ must start at least 256 bytes before the end of its readable memory.
 
 The Zephyr adapter records no fault yet.
 
-On the host, build with `cargo build --release --manifest-path host/Cargo.toml`
-(add `-p kymo-ui` for the timeline), then:
+On the host, take `kymo` and `kymo-ui` from a
+[release](https://github.com/Otatiaro/Kymo/releases) (Windows x86-64, Linux
+x86-64 and ARM64; on Linux, `kymo` needs libudev), or build them with Rust:
+`cargo build --release --manifest-path host/Cargo.toml` (add `-p kymo-ui` for
+the timeline). `kymo --version` gives the version and the capture format it
+reads; a capture of another format is refused. Then:
 
 ```sh
 kymo events app.elf                     # the event types the ELF declares
