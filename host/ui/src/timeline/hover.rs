@@ -126,10 +126,56 @@ fn more(cards: &[Card]) -> Option<String> {
         })
         .collect();
     Some(format!(
-        "+ {} more: {}. Zoom in to see them apart.",
+        "+ {} more: {}. Zoom in to see them apart, or click to keep them all.",
         rest.len(),
         names.join(", ")
     ))
+}
+
+impl Hover {
+    /// Every card, in full, as text: a line for the title, then one for each
+    /// fact, note and event.
+    pub(super) fn text(&self) -> String {
+        let mut out = String::new();
+        for card in &self.cards {
+            if !out.is_empty() {
+                out.push('\n');
+            }
+            out.push_str(&card.title);
+            if !card.kind.is_empty() {
+                out.push_str(&format!(" ({})", card.kind));
+            }
+            out.push('\n');
+            for (name, value) in &card.facts {
+                out.push_str(&format!("  {name}: {value}\n"));
+            }
+            for note in &card.notes {
+                out.push_str(&format!("  {note}\n"));
+            }
+            let (heading, events) = &card.events;
+            if !heading.is_empty() {
+                out.push_str(&format!("  {heading}:\n"));
+            }
+            for event in events {
+                out.push_str(&format!("    {event}\n"));
+            }
+        }
+        out
+    }
+
+    /// Every card, a separator between them, in an area that scrolls.
+    pub(super) fn show_all(&self, ui: &mut egui::Ui) {
+        let palette = Palette::of(ui.visuals());
+        egui::ScrollArea::vertical().max_height(420.0).show(ui, |ui| {
+            for (n, card) in self.cards.iter().enumerate() {
+                if n > 0 {
+                    ui.separator();
+                }
+                // Grids of their own, apart from the hover's.
+                card.show(ui, &palette, n + CARDS);
+            }
+        });
+    }
 }
 
 impl Card {
@@ -904,9 +950,23 @@ mod tests {
             .collect();
         assert_eq!(
             more(&cards).as_deref(),
-            Some("+ 3 more: app::log ×2, Gap. Zoom in to see them apart.")
+            Some("+ 3 more: app::log ×2, Gap. Zoom in to see them apart, or click to keep them all.")
         );
         assert_eq!(more(&cards[..3]), None);
+    }
+
+    /// Kept and copied, every card reads as text, facts indented under it.
+    #[test]
+    fn the_cards_copy_as_text() {
+        let mut card = Card::new("app::g_logger".to_owned(), "run", Swatch::Event);
+        card.facts.push(("start", "1.000 s".to_owned()));
+        card.notes.push("A note.".to_owned());
+        let gap = mark_card(&Element::Lost { from: 3, to: 7 }).expect("a card");
+        let hover = Hover { cards: vec![card, gap] };
+        assert_eq!(
+            hover.text(),
+            "app::g_logger (run)\n  start: 1.000 s\n  A note.\n\nGap\n  indexes: 3 to 7\n  lost: 4 slots\n"
+        );
     }
 
     #[test]

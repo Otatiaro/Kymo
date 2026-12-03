@@ -188,6 +188,16 @@ impl Timeline {
             .and_then(|pointer| line_at(pointer.y))
             .map(|n| lines[n]);
         self.keys(ui, pointed, &open);
+        // M bookmarks the instant under the pointer, or the view's middle.
+        let bookmark = !ui.ctx().egui_wants_keyboard_input()
+            && ui.input(|input| input.modifiers.is_none() && input.key_pressed(egui::Key::M));
+        if bookmark {
+            let cycles = match response.hover_pos().filter(|pointer| pointer.x >= area.left()) {
+                Some(pointer) => at(self, pointer.x),
+                None => self.origin() + (self.start + self.span / 2.0).round() as i64,
+            };
+            self.bookmark(cycles);
+        }
 
         let view = View {
             origin: self.origin(),
@@ -708,6 +718,24 @@ impl Timeline {
             ],
             Stroke::new(1.0, grid),
         );
+        // The bookmarks: a line down the rows, a flag and the name in the
+        // ruler.
+        for bookmark in &self.bookmarks {
+            let x = view.column(bookmark.cycles) + 0.5;
+            if x < area.left() || x >= area.right() {
+                continue;
+            }
+            painter.line_segment(
+                [egui::pos2(x, rect.top() + RULER), egui::pos2(x, bottom)],
+                Stroke::new(1.0, palette.instant.gamma_multiply(0.6)),
+            );
+            let galley = painter.layout_no_wrap(bookmark.name.clone(), small.clone(), palette.surface);
+            let plate = Rect::from_min_size(egui::pos2(x, rect.top() + RULER - 2.0 - galley.size().y), galley.size())
+                .expand2(egui::vec2(3.0, 1.0))
+                .translate(egui::vec2(3.0, 0.0));
+            painter.rect_filled(plate, 2.0, palette.instant);
+            painter.galley(plate.min + egui::vec2(3.0, 1.0), galley, palette.surface);
+        }
         // The pointer's time: a faint line down the rows, its time on a
         // plate in the ruler.
         if let Some(pointer) = response.hover_pos()
@@ -810,7 +838,12 @@ impl Timeline {
                     ));
                 }
             }
+            // Clicked, what is under the pointer stays in a window of its own.
+            let clicked = response.clicked();
             response.on_hover_ui_at_pointer(|ui| hovered.show(ui));
+            if clicked {
+                self.pinned = Some(hovered);
+            }
         }
     }
 }

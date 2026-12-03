@@ -17,7 +17,9 @@ use kymo::meaning::Spans as Open;
 use kymo::model::Element;
 
 /// The shortcuts, as `?` lists them: keys and what they do.
-pub(super) const SHORTCUTS: [(&str, &str); 14] = [
+pub(super) const SHORTCUTS: [(&str, &str); 16] = [
+    ("Click", "keep the details of what is under the pointer in a window"),
+    ("M", "bookmark the instant under the pointer"),
     ("Wheel", "zoom at the pointer"),
     ("Drag, horizontal wheel", "scroll in time"),
     ("Wheel over the names, Page Up / Down", "scroll the lines"),
@@ -224,6 +226,31 @@ impl Timeline {
                 sorted(meaning.holds.get(mutex), open.map(|hold| hold.span.from.cycles))
             }
             _ => Vec::new(),
+        }
+    }
+
+    /// What a click kept, in a window that can be moved, copied from and
+    /// closed.
+    pub(super) fn show_pinned(&mut self, ctx: &egui::Context) {
+        let Some(pinned) = &self.pinned else {
+            return;
+        };
+        let mut open = true;
+        egui::Window::new("Details")
+            .open(&mut open)
+            .collapsible(true)
+            .resizable(true)
+            .default_width(560.0)
+            .default_pos(ctx.content_rect().right_top() + egui::vec2(-520.0, 90.0))
+            .show(ctx, |ui| {
+                if ui.button("Copy").on_hover_text("Copy these details as text").clicked() {
+                    ui.ctx().copy_text(pinned.text());
+                }
+                ui.separator();
+                pinned.show_all(ui);
+            });
+        if !open {
+            self.pinned = None;
         }
     }
 

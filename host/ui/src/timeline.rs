@@ -9,6 +9,7 @@
 //! events are in the event list below. The lines stretch to fill the height
 //! the bottom panel leaves.
 
+mod bookmarks;
 mod draw;
 mod history;
 mod hover;
@@ -167,6 +168,11 @@ pub struct Timeline {
     labels: f32,
     /// Whether the subjects' lines without a span in the capture show.
     empty: bool,
+    /// What was under the pointer when the timeline was last clicked, kept
+    /// in a window until closed.
+    pinned: Option<hover::Hover>,
+    /// The instants the user named, by time.
+    bookmarks: Vec<bookmarks::Bookmark>,
 }
 
 /// The namespaces the filter reads (names.rs).
@@ -259,6 +265,8 @@ impl Timeline {
             page: 0,
             labels: LABELS,
             empty: false,
+            pinned: None,
+            bookmarks: Vec::new(),
         };
         timeline.add(0);
         timeline.exceptions();
@@ -324,6 +332,9 @@ impl Timeline {
         }
         if let Some(empty) = saved(EMPTY) {
             self.empty = empty == "shown";
+        }
+        if let Some(bookmarks) = saved(&bookmarks::key(&self.capture)) {
+            self.bookmarks = bookmarks::restored(&bookmarks);
         }
     }
 
@@ -469,6 +480,7 @@ impl Timeline {
         storage.set_string(NAMES, self.labels.to_string());
         let empty = if self.empty { "shown" } else { "hidden" };
         storage.set_string(EMPTY, empty.to_owned());
+        storage.set_string(&bookmarks::key(&self.capture), bookmarks::saved(&self.bookmarks));
     }
 
     /// The timeline in `ui`, the window's controls `files` draws first in
@@ -501,6 +513,7 @@ impl Timeline {
             .show(ui, |ui| self.bottom(ui));
         egui::CentralPanel::default().show(ui, |ui| self.timeline(ui));
         self.show_shortcuts(ui.ctx());
+        self.show_pinned(ui.ctx());
         self.history
             .settle((self.start, self.span), self.moving || self.glide.is_some());
         // The panel came before the view moved: it shows the new range next frame.

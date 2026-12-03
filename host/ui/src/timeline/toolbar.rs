@@ -68,6 +68,11 @@ impl Timeline {
                     .response
                     .on_hover_text("The numeric fields of the application's events, and the variables the DWT watched, to show as curves");
             }
+            ui.separator();
+            let title = format!("Bookmarks ({})", self.bookmarks.len());
+            ui.menu_button(title, |ui| self.bookmarks_menu(ui))
+                .response
+                .on_hover_text("The instants marked with M, kept for this capture");
             if self.meaning.is_some() {
                 ui.separator();
                 let title = format!("Rows: {}", self.mode.name());
