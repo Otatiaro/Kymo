@@ -18,6 +18,7 @@ mod load;
 mod measure;
 mod rows;
 mod status;
+mod times;
 mod toolbar;
 mod tree;
 mod view;
@@ -69,7 +70,7 @@ const NARROWEST: f64 = 100.0;
 /// How near the pointer, in pixels, an event or a mark is hovered.
 const HOVER: f32 = 4.0;
 /// The ruler's spacing between ticks, in pixels, at least.
-const TICK: f64 = 110.0;
+const TICK: f64 = 130.0;
 
 /// How many events a run's hover shows, the switch that ends it last.
 const SWITCH: usize = 4;

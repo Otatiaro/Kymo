@@ -1,7 +1,8 @@
 //! The toolbar: the capture, the range shown, and the view's controls.
 
-use super::Timeline;
 use super::load::{Mode, Statistic};
+use super::view::widest;
+use super::{Timeline, times};
 use crate::values::Values;
 use eframe::egui;
 
@@ -17,7 +18,24 @@ impl Timeline {
                 .selection
                 .map(|(from, to)| ((from - origin) as f64, (to - origin) as f64));
             let view = (self.start, self.start + self.span);
-            ui.label(range(selection, view, |cycles| self.time(cycles)));
+            // In monospace, every time and the duration padded to the widest
+            // the view can reach, so that zooming does not shift what follows.
+            let (first, last) = (self.first(), self.last());
+            let widest = widest(first, last);
+            let width = [first.min(0.0), last + widest]
+                .map(|bound| self.time(bound).chars().count())
+                .into_iter()
+                .max()
+                .unwrap_or(0);
+            let long = times::short(widest.ceil() as i64, self.frequency()).chars().count();
+            let text = range(
+                selection,
+                view,
+                |cycles| format!("{:>width$}", self.time(cycles)),
+                |cycles| format!("{:>long$}", times::short(cycles.round() as i64, self.frequency())),
+            );
+            ui.label(egui::RichText::new(text).monospace())
+                .on_hover_text("From, to, and Δ: how long between them");
             if selection.is_some() && ui.button("×").on_hover_text("Clear the selection (Esc)").clicked() {
                 self.selection = None;
                 self.picked = None;
@@ -69,14 +87,19 @@ impl Timeline {
     }
 }
 
-/// The range shown, from and to: the selection when there is one, else the
-/// view.
-fn range(selection: Option<(f64, f64)>, view: (f64, f64), time: impl Fn(f64) -> String) -> String {
+/// The range shown, from and to, and how long it lasts: the selection when
+/// there is one, else the view; its name padded so that the times stay put.
+fn range(
+    selection: Option<(f64, f64)>,
+    view: (f64, f64),
+    time: impl Fn(f64) -> String,
+    duration: impl Fn(f64) -> String,
+) -> String {
     let (name, (from, to)) = match selection {
         Some(selection) => ("Selection", selection),
         None => ("View", view),
     };
-    format!("{name} {} to {}", time(from), time(to))
+    format!("{name:<9} {} to {}  Δ {}", time(from), time(to), duration(to - from))
 }
 
 /// A box per curve the image declares, ticked when shown, in a list that
@@ -149,7 +172,7 @@ mod tests {
 
     #[test]
     fn the_range_is_the_selection_when_there_is_one() {
-        assert_eq!(range(Some((3.0, 4.0)), (1.0, 9.0), time), "Selection 3 to 4");
-        assert_eq!(range(None, (1.0, 9.0), time), "View 1 to 9");
+        assert_eq!(range(Some((3.0, 4.0)), (1.0, 9.0), time, time), "Selection 3 to 4  Δ 1");
+        assert_eq!(range(None, (1.0, 9.0), time, time), "View      1 to 9  Δ 8");
     }
 }

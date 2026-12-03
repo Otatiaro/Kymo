@@ -546,15 +546,14 @@ impl Timeline {
             );
         }
         // The ruler's labels, over the bands and the selection.
+        // A label that would run past the right edge is left out, not cut.
         let small = FontId::proportional(11.0);
         for (at, label) in ticks {
-            painter.text(
-                egui::pos2(view.x(at) + 3.0, rect.top() + 2.0),
-                Align2::LEFT_TOP,
-                label,
-                small.clone(),
-                visuals.weak_text_color(),
-            );
+            let galley = painter.layout_no_wrap(label, small.clone(), visuals.weak_text_color());
+            let x = view.x(at) + 3.0;
+            if x + galley.size().x <= area.right() {
+                painter.galley(egui::pos2(x, rect.top() + 2.0), galley, visuals.weak_text_color());
+            }
         }
         painter.line_segment(
             [

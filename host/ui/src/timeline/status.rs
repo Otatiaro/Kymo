@@ -1,23 +1,20 @@
 //! The status bar, and the times and durations it and the hovers print.
 
-use super::Timeline;
+use super::{Timeline, times};
 use crate::palette::Palette;
 use eframe::egui;
 
 impl Timeline {
     /// `cycles` as a duration, in seconds when the frequency is known.
     pub(super) fn duration(&self, cycles: i64) -> String {
-        let Some(hz) = self.frequency() else {
-            return format!("{cycles} cycles");
-        };
-        let seconds = cycles as f64 / hz;
-        let (unit, suffix) = match seconds.abs() {
-            s if s < 1e-6 => (1e-9, "ns"),
-            s if s < 1e-3 => (1e-6, "µs"),
-            s if s < 1.0 => (1e-3, "ms"),
-            _ => (1.0, "s"),
-        };
-        format!("{:.3} {suffix} ({cycles} cycles)", seconds / unit)
+        match self.frequency() {
+            Some(_) => format!(
+                "{} ({} cycles)",
+                times::short(cycles, self.frequency()),
+                times::grouped(cycles as f64, 0)
+            ),
+            None => times::short(cycles, None),
+        }
     }
 
     /// The status bar's segments: the counts in weak text, what may be wrong
@@ -72,10 +69,7 @@ impl Timeline {
 
     /// `cycles` from the origin, as seconds when the frequency is known.
     pub(super) fn time(&self, cycles: f64) -> String {
-        match self.frequency() {
-            Some(hz) => format!("{:.9} s", cycles / hz),
-            None => format!("{cycles:.0} cycles"),
-        }
+        times::time(cycles, self.frequency())
     }
 }
 
