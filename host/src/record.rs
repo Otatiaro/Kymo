@@ -844,6 +844,7 @@ pub fn run(
     duration: Option<Duration>,
     out: Option<(PathBuf, capture::Elf)>,
     clock: Option<u64>,
+    quiet: bool,
 ) -> Result<()> {
     let stop = stop_on_enter();
     raise_priority();
@@ -870,7 +871,8 @@ pub fn run(
         .transpose()?;
     let (passes, received) = std::sync::mpsc::channel::<Pass>();
     std::thread::scope(|scope| {
-        let writer = scope.spawn(move || write(catalogue, received, capture, clock).map_err(|error| error.to_string()));
+        let writer =
+            scope.spawn(move || write(catalogue, received, capture, clock, quiet).map_err(|error| error.to_string()));
         let mut count = 0u64;
         let drained = loop {
             let done = stop.load(Ordering::Relaxed) || duration.is_some_and(|duration| started.elapsed() >= duration);
@@ -981,15 +983,21 @@ struct Written {
     suspects: u64,
 }
 
-/// Dates, prints and writes the passes as they come, until the drain stops.
+/// Dates, writes and prints the passes as they come, until the drain stops:
+/// each record in the capture before its line on the standard output, which
+/// is buffered and flushed once a pass, or left out when `quiet`. A console
+/// slower than the target then delays the lines, not the capture.
 fn write(
     catalogue: &Catalogue,
     passes: std::sync::mpsc::Receiver<Pass>,
     mut capture: Option<Writer>,
     clock: Option<u64>,
+    quiet: bool,
 ) -> Result<Written> {
+    use std::io::Write as _;
     let mut timeline = Timeline::new(clock);
     let (mut events, mut lost, mut suspects) = (0u64, 0u64, 0u64);
+    let mut out = std::io::BufWriter::new(std::io::stdout().lock());
     for pass in passes {
         if let Some(write_index) = pass.write_index {
             timeline.pass(pass.host_ns, write_index);
@@ -1001,36 +1009,42 @@ fn write(
             }
         }
         for item in pass.items {
-            let record = match &item {
+            let (record, line) = match &item {
                 Item::Event(event, slots) => {
                     events += 1;
                     let cycles = timeline.event(event.index, event.timestamp);
-                    let seconds = timeline.seconds(cycles, timeline.frequency());
-                    println!("{}", decode::line(&catalogue.symbols, event, cycles, seconds));
-                    Record::Event {
+                    let line = (!quiet).then(|| {
+                        let seconds = timeline.seconds(cycles, timeline.frequency());
+                        decode::line(&catalogue.symbols, event, cycles, seconds)
+                    });
+                    let record = Record::Event {
                         index: event.index,
                         slots,
-                    }
+                    };
+                    (record, line)
                 }
                 Item::Lost { from, to } => {
                     lost += u64::from(to.wrapping_sub(*from));
-                    println!("lost {from} {to}");
-                    Record::Lost { from: *from, to: *to }
+                    (Record::Lost { from: *from, to: *to }, Some(format!("lost {from} {to}")))
                 }
                 Item::Suspect { from, to, writers } => {
                     suspects += u64::from(*writers);
-                    println!("suspect {from} {to} {writers}");
-                    Record::Suspect {
+                    let record = Record::Suspect {
                         from: *from,
                         to: *to,
                         writers: *writers,
-                    }
+                    };
+                    (record, Some(format!("suspect {from} {to} {writers}")))
                 }
             };
             if let Some(capture) = &mut capture {
                 capture.write(&record)?;
             }
+            if let Some(line) = line.filter(|_| !quiet) {
+                writeln!(out, "{line}")?;
+            }
         }
+        out.flush()?;
         if let Some(capture) = &mut capture {
             let (host_ns, bytes) = &pass.swo;
             if !bytes.is_empty() {

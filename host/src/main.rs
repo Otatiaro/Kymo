@@ -8,7 +8,8 @@ use std::process::ExitCode;
 use std::time::Duration;
 
 const USAGE: &str = "\
-usage: kymo events <elf> [--svd <file>]
+usage: kymo --help | --version
+       kymo events <elf> [--svd <file>]
        kymo decode <ring or capture> [--elf <file or URL>] [--channel <ring>] [--clock <Hz>] [--meaning] [--svd <file>]
        kymo record --probe <probe-rs|jlink|stlink|qemu> --elf <file> [options]
        kymo stats <capture> [--elf <file or URL>] [--from <s>] [--to <s>] [--clock <Hz>] [--svd <file>] [--worst <n>] [--json]
@@ -95,6 +96,8 @@ record options:
                      URL
   --clock <Hz>       the cycle counter's frequency, kept in the capture;
                      without it, measured
+  --quiet            print no event, loss or suspect line: the capture
+                     --out writes holds them
 
 stats: the kernel's statistics over a capture of an image built with a Kymo
 kernel adapter, or over its range from --from to --to seconds after its
@@ -310,6 +313,25 @@ fn warned(catalogue: events::Catalogue) -> Result<events::Catalogue> {
 }
 
 fn run() -> Result<ExitCode> {
+    // Asked for anywhere on the line, the help and the version are what is
+    // printed, on the standard output.
+    for argument in std::env::args().skip(1) {
+        match argument.as_str() {
+            "--help" | "-h" | "help" => {
+                print!("{USAGE}");
+                return Ok(ExitCode::SUCCESS);
+            }
+            "--version" | "-V" => {
+                println!(
+                    "kymo {} (capture format {})",
+                    env!("CARGO_PKG_VERSION"),
+                    capture::VERSION
+                );
+                return Ok(ExitCode::SUCCESS);
+            }
+            _ => {}
+        }
+    }
     let mut arguments = std::env::args().skip(1);
     let command = arguments.next();
     match command.as_deref() {
@@ -414,10 +436,18 @@ fn run() -> Result<ExitCode> {
     let mut clock = None;
     let mut channel = None;
     let mut swo_only = false;
+    let mut quiet = false;
     while let Some(option) = arguments.next() {
-        if option == "--swo-only" {
-            swo_only = true;
-            continue;
+        match option.as_str() {
+            "--swo-only" => {
+                swo_only = true;
+                continue;
+            }
+            "--quiet" => {
+                quiet = true;
+                continue;
+            }
+            _ => {}
         }
         let value = arguments.next();
         let given = || -> Result<String> { parsed(&option, value.clone()) };
@@ -431,7 +461,15 @@ fn run() -> Result<ExitCode> {
             "--elf" => elf = Some(PathBuf::from(given()?)),
             "--elf-ref" => elf_ref = Some(given()?),
             "--speed" => speed_khz = parsed(&option, value)?,
-            "--duration" => duration = Some(Duration::from_secs_f64(parsed(&option, value)?)),
+            "--duration" => {
+                let seconds: f64 = parsed(&option, value)?;
+                duration = Some(
+                    Duration::try_from_secs_f64(seconds)
+                        .ok()
+                        .filter(|duration| !duration.is_zero())
+                        .ok_or_else(|| usage(format!("--duration: {seconds} is not a length of time")))?,
+                );
+            }
             "--out" => out = Some(PathBuf::from(given()?)),
             "--clock" => clock = Some(parsed(&option, value)?),
             "--channel" => channel = Some(given()?),
@@ -461,7 +499,7 @@ fn run() -> Result<ExitCode> {
     };
     let mut target = target::open(&connection)?;
     match ring {
-        Some(ring) => record::run(target.as_mut(), &catalogue, ring, duration, out, clock)?,
+        Some(ring) => record::run(target.as_mut(), &catalogue, ring, duration, out, clock, quiet)?,
         None => record::run_swo(target.as_mut(), &catalogue, duration, out, clock)?,
     }
     Ok(ExitCode::SUCCESS)

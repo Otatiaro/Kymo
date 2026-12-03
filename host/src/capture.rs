@@ -40,7 +40,8 @@ use std::path::Path;
 use std::time::Duration;
 
 const MAGIC: &[u8; 8] = b"KYMOCAP\0";
-const VERSION: u32 = 1;
+/// The version of the capture format: a capture of another is refused.
+pub const VERSION: u32 = 1;
 const SLOT_BYTES: usize = 16;
 
 pub struct Header {
