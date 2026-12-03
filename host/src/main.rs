@@ -71,7 +71,9 @@ from the host time of the probe's passes once the events span a second.
 
 record: prints the events of a running target as it writes them, drained
 from its trace ring through the probe, and the indexes lost when the ring
-overtook the probe; stops on Enter, or after --duration. A line
+overtook the probe; stops on Enter, after --duration, or once the target is
+reset, its write index back behind where it was, what it had written and
+was not read yet reported lost. A line
 \"suspect <from> <to> <n>\" reports n writes overrun: interrupted for a full
 ring lap while its write index went from <from> to <to>, they may have
 written into events the probe read: events recorded near it may be wrong.

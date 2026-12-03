@@ -408,6 +408,51 @@ fn gives_up_a_writer_that_never_publishes_and_yields_what_follows() {
     }
 }
 
+/// A target reset while recording: its write index starts again from 0.
+/// While it reads 0, the core may as well be asleep; once it is behind the
+/// last pass's, recording ends where it stood, every index up to there
+/// settled, what the last pass read and could not settle lost.
+#[test]
+fn ends_where_the_target_was_reset() {
+    let catalogue = catalogue();
+    let ring = &catalogue.rings[0];
+    let mut target = Simulated::new(11);
+    target.stopped = true;
+    let mut recorder = Recorder::start(&mut target, &catalogue, ring).unwrap();
+    let mut items = Vec::new();
+    let write = |target: &mut Simulated| {
+        target.emit();
+        for (word, value) in std::mem::take(&mut target.stores) {
+            target.store(word, value);
+        }
+    };
+    for _ in 0..6 {
+        write(&mut target);
+    }
+    recorder.pass(&mut target, &mut items).unwrap();
+    recorder.pass(&mut target, &mut items).unwrap();
+    let settled = recorder.next();
+    assert_eq!(settled, target.write_index, "{}", recorder.state());
+    write(&mut target);
+    recorder.pass(&mut target, &mut items).unwrap();
+    let read = target.write_index;
+    // The reset: memory cleared, then a first event.
+    target.memory.iter_mut().for_each(|word| *word = 0);
+    target.write_index = 0;
+    assert_eq!(recorder.pass(&mut target, &mut items).unwrap(), None);
+    assert_eq!(recorder.reset(), None, "a write index of 0: asleep, or reset");
+    write(&mut target);
+    assert_eq!(recorder.pass(&mut target, &mut items).unwrap(), None);
+    assert_eq!(recorder.reset(), Some((read, target.write_index)));
+    assert_eq!(recorder.finish(&mut target, &mut items).unwrap(), None);
+    assert_eq!(recorder.next(), read);
+    let last = items.last().map(|item| match *item {
+        Item::Lost { from, to } => Some((from, to)),
+        _ => None,
+    });
+    assert_eq!(last, Some(Some((settled, read))));
+}
+
 /// The same, with writers preempted for more than a full lap: the slots they
 /// reserved are reserved again by newer events before they write them. The
 /// host keeps up, so every lapped writer it reports suspect is one it never

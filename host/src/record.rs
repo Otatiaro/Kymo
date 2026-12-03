@@ -113,6 +113,8 @@ pub struct Recorder<'a> {
     /// The unpublished first slot holding the settling back, and for how
     /// many passes (stalled).
     stall: Option<(u32, u32)>,
+    /// The write indexes before and after a reset of the target (reset_to).
+    reset: Option<(u32, u32)>,
 }
 
 /// The events `start..end`, read unpublished then lapped by the ring: their
@@ -175,6 +177,7 @@ impl<'a> Recorder<'a> {
             window: ring.slots,
             slept: false,
             stall: None,
+            reset: None,
         };
         let (lapped, write_index) = recorder.counters(target)?;
         recorder.lapped = lapped;
@@ -232,6 +235,34 @@ impl<'a> Recorder<'a> {
         Ok((words[1], words[0]))
     }
 
+    /// Whether the target was reset: the write index read, not zero, is
+    /// behind the last pass's, which no ring and no core asleep give. The
+    /// indexes restart from 0, and recording ends where it stood: the loss
+    /// held back is yielded, and `reset` says from where to where.
+    fn reset_to(&mut self, write_index: u32, items: &mut Vec<Item<'a>>) -> bool {
+        if self.reset.is_none() && (write_index == 0 || (write_index.wrapping_sub(self.pass_index) as i32) >= 0) {
+            return false;
+        }
+        if self.reset.is_none() {
+            self.reset = Some((self.pass_index, write_index));
+            // What was written before the reset and not yet settled can no
+            // longer be: no write index read after it says the ring had not
+            // gone past it.
+            if self.pass_index != self.next {
+                self.lost(items, self.next, self.pass_index);
+                self.next = self.pass_index;
+            }
+        }
+        self.flush(items);
+        true
+    }
+
+    /// The write indexes before and after the target was reset, once a pass
+    /// saw it: recording ends there.
+    pub fn reset(&self) -> Option<(u32, u32)> {
+        self.reset
+    }
+
     /// Whether counters read `lapped` and `write_index` are zeros where the
     /// ring had counted. If so, the pass is counted, and the event holding
     /// the last slot of the last pass's read is read again: the core may have
@@ -268,7 +299,7 @@ impl<'a> Recorder<'a> {
     /// counters as zeros.
     pub fn pass(&mut self, target: &mut dyn Target, items: &mut Vec<Item<'a>>) -> Result<Option<u32>> {
         let (lapped, write_index) = self.counters(target)?;
-        if self.read_as_zeros(lapped, write_index) {
+        if self.reset_to(write_index, items) || self.read_as_zeros(lapped, write_index) {
             return Ok(None);
         }
         self.settle(write_index, false, items)?;
@@ -326,7 +357,7 @@ impl<'a> Recorder<'a> {
     /// last pass's read is then left unsettled.
     pub fn finish(&mut self, target: &mut dyn Target, items: &mut Vec<Item<'a>>) -> Result<Option<u32>> {
         let (lapped, write_index) = self.counters(target)?;
-        if self.read_as_zeros(lapped, write_index) {
+        if self.reset_to(write_index, items) || self.read_as_zeros(lapped, write_index) {
             self.flush(items);
             return Ok(None);
         }
@@ -891,6 +922,14 @@ pub fn run(
             if zeros == 0 && recorder.zeros() > 0 {
                 eprintln!("warning: {}", ASLEEP);
             }
+            let reset = recorder.reset();
+            if let Some((before, after)) = reset {
+                eprintln!(
+                    "warning: the target was reset, its write index back from {before} to {after}: \
+                     recording ends at index {}",
+                    recorder.next()
+                );
+            }
             let bytes = (
                 now_ns(),
                 if swo {
@@ -910,7 +949,7 @@ pub fn run(
                 swo: bytes,
             };
             // A writer gone has failed: its error is the one reported.
-            if passes.send(pass).is_err() || done {
+            if passes.send(pass).is_err() || done || reset.is_some() {
                 break Ok(());
             }
         };
