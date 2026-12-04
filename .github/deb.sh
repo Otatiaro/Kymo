@@ -5,7 +5,8 @@
 # writes for a user (host/assets), the probes' udev rules, which let a user
 # of a desktop seat or of the plugdev group open a probe with no sudo, the
 # JSON schemas, the README and the licences. Its dependencies are the
-# libraries the binaries link (dpkg-shlibdeps), libudev among them.
+# libraries the binaries link (dpkg-shlibdeps); the graphics kymo-ui loads
+# at run time are recommended.
 #
 #   deb.sh <version>
 set -euo pipefail
