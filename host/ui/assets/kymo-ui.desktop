@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Kymo
+GenericName=Trace timeline
+Comment=Shows a capture made by kymo record on a timeline
+Exec=kymo-ui %f
+Icon=kymo-ui
+Terminal=false
+Categories=Development;Debugger;
+StartupWMClass=kymo-ui

@@ -1,6 +1,8 @@
-param([string]$Out = (Join-Path $PSScriptRoot 'kymo.ico'))
-# kymo.ico: kymo-small.svg (thick bars) at 16, 24 and 32 px, kymo.svg (rails,
-# bars, cursor) from 48 px on; each size drawn as those SVGs do, PNG-encoded.
+# Kymo's icon at each size it is shown: kymo-small.svg (thick bars) at 16, 24
+# and 32 px, kymo.svg (rails, bars, cursor) from 48 px on, each size drawn as
+# those SVGs do. Writes icons/<size>.png, the images a Linux desktop installs
+# (hicolor) and kymo-ui shows on X11 and macOS, and kymo.ico, the same images
+# for Windows: the executable's and the window's.
 # Windows only (System.Drawing). Keep the shapes below and the SVGs alike.
 Add-Type -AssemblyName System.Drawing
 
@@ -45,6 +47,12 @@ function Draw([int]$size) {
 
 $sizes = 16, 24, 32, 48, 64, 128, 256
 $images = foreach ($size in $sizes) { , (Draw $size) }
+$icons = Join-Path $PSScriptRoot 'icons'
+New-Item -ItemType Directory -Force $icons | Out-Null
+for ($n = 0; $n -lt $sizes.Count; $n++) {
+    [System.IO.File]::WriteAllBytes((Join-Path $icons "$($sizes[$n]).png"), $images[$n])
+}
+$Out = Join-Path $PSScriptRoot 'kymo.ico'
 $file = New-Object System.IO.MemoryStream
 $w = New-Object System.IO.BinaryWriter $file
 $w.Write([uint16]0); $w.Write([uint16]1); $w.Write([uint16]$sizes.Count)

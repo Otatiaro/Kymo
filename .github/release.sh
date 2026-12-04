@@ -2,7 +2,7 @@
 # One platform's part of a release (.github/workflows/release.yml): checks
 # that the tag is the host's version, tests the host, builds kymo and
 # kymo-ui, and packs them with the README, the licence and the JSON schemas
-# into dist/.
+# into dist/; on Linux, with kymo-ui's menu entry and icons too.
 #
 #   release.sh <platform name> <executable suffix>
 set -euo pipefail
@@ -23,6 +23,19 @@ name="kymo-$GITHUB_REF_NAME-$platform"
 mkdir -p "dist/$name/schema"
 cp "host/target/release/kymo$exe" "host/target/release/kymo-ui$exe" README.md LICENSE "dist/$name/"
 cp host/schema/*.json "dist/$name/schema/"
+# On Linux, kymo-ui's menu entry and icons, laid out as ~/.local/share or
+# /usr/share takes them (the README says how).
+if [ -z "$exe" ]; then
+  share="dist/$name/share"
+  mkdir -p "$share/applications" "$share/icons/hicolor/scalable/apps"
+  cp host/ui/assets/kymo-ui.desktop "$share/applications/"
+  cp host/ui/assets/kymo.svg "$share/icons/hicolor/scalable/apps/kymo-ui.svg"
+  for png in host/ui/assets/icons/*.png; do
+    size=$(basename "$png" .png)
+    mkdir -p "$share/icons/hicolor/${size}x${size}/apps"
+    cp "$png" "$share/icons/hicolor/${size}x${size}/apps/kymo-ui.png"
+  done
+fi
 cd dist
 if [ -n "$exe" ]; then
   7z a -tzip "$name.zip" "$name" > /dev/null

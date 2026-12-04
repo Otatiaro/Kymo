@@ -1,0 +1,3 @@
+// kymo-ui.exe's icon, the one Explorer, a shortcut and a pinned taskbar
+// button show: the first icon of the executable.
+1 ICON "assets/kymo.ico"

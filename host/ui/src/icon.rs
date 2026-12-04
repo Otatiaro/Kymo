@@ -1,38 +1,45 @@
-//! The window's icons on Windows, from `assets/kymo.ico`: its thick bars at
-//! 32 px and below, the timeline with its rails and cursor above. Each place
-//! Windows shows the icon takes the image of the size it asks for.
+//! Kymo's icon on the window: its thick bars at 32 px and below, the
+//! timeline with its rails and cursor above (`assets/icons.ps1`).
+//!
+//! On Windows, the executable's icon (`kymo-ui.rc`), each place the system
+//! shows it taking the image of the size it asks for; elsewhere, the image of
+//! 256 px, which the desktop scales. A Linux desktop that takes its icons
+//! from the installed ones (Wayland's) finds them by the window's app id,
+//! `kymo-ui`, the name of `assets/kymo-ui.desktop`.
 
-use raw_window_handle::{HasWindowHandle, RawWindowHandle};
-use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateIconFromResourceEx, GetSystemMetrics, ICON_BIG, ICON_SMALL, LR_DEFAULTCOLOR, SM_CXICON, SM_CXSMICON,
-    SendMessageW, WM_SETICON,
-};
+use eframe::egui::{IconData, ViewportBuilder};
 
-const ICO: &[u8] = include_bytes!("../assets/kymo.ico");
+/// The app id of the window, the `.desktop` file's name.
+pub const APP_ID: &str = "kymo-ui";
 
-/// The image of `ico` for a side of `side` pixels: the smallest at least as
-/// large, or the largest; an image of 256 pixels has 0 for its side.
-fn image(ico: &[u8], side: u32) -> Option<&[u8]> {
-    let count = usize::from(u16::from_le_bytes(ico.get(4..6)?.try_into().ok()?));
-    let entries = (0..count).filter_map(|n| {
-        let entry = ico.get(6 + 16 * n..6 + 16 * (n + 1))?;
-        let width = match entry[0] {
-            0 => 256,
-            width => u32::from(width),
-        };
-        let length = u32::from_le_bytes(entry[8..12].try_into().ok()?) as usize;
-        let offset = u32::from_le_bytes(entry[12..16].try_into().ok()?) as usize;
-        Some((width, ico.get(offset..offset.checked_add(length)?)?))
-    });
-    let (fits, larger): (Vec<_>, Vec<_>) = entries.partition(|&(width, _)| width >= side);
-    fits.into_iter()
-        .min_by_key(|&(width, _)| width)
-        .or_else(|| larger.into_iter().max_by_key(|&(width, _)| width))
-        .map(|(_, image)| image)
+/// `viewport` with Kymo's icon and app id, eframe's own icon left out.
+pub fn viewport(viewport: ViewportBuilder) -> ViewportBuilder {
+    let viewport = viewport.with_app_id(APP_ID);
+    // On Windows, an empty icon: `set` gives the window the executable's.
+    #[cfg(windows)]
+    let icon = IconData::default();
+    #[cfg(not(windows))]
+    let icon = png();
+    viewport.with_icon(icon)
 }
 
-/// Gives the window its icons, small and big, at the sizes the system asks.
-pub fn set(window: &impl HasWindowHandle) {
+/// The icon of 256 px, decoded.
+#[cfg(any(not(windows), test))]
+fn png() -> IconData {
+    eframe::icon_data::from_png_bytes(include_bytes!("../assets/icons/256.png")).expect("the icon is a PNG")
+}
+
+/// Gives the window the executable's icon, small and big, at the sizes the
+/// system asks.
+#[cfg(windows)]
+pub fn set(window: &impl raw_window_handle::HasWindowHandle) {
+    use raw_window_handle::RawWindowHandle;
+    use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetSystemMetrics, ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_DEFAULTCOLOR, LoadImageW, SM_CXICON, SM_CXSMICON,
+        SendMessageW, WM_SETICON,
+    };
+
     let Ok(handle) = window.window_handle() else {
         return;
     };
@@ -40,19 +47,14 @@ pub fn set(window: &impl HasWindowHandle) {
         return;
     };
     for (kind, metric) in [(ICON_SMALL, SM_CXSMICON), (ICON_BIG, SM_CXICON)] {
-        // SAFETY: the handle is the live window eframe made; the icon,
-        // made from bytes of the image that live as long as the process,
-        // stays the window's for its life.
+        // SAFETY: the handle is the live window eframe made; the icon, the
+        // resource 1 of this executable, stays the window's for its life.
         unsafe {
             let side = GetSystemMetrics(metric);
-            let Some(image) = image(ICO, side.max(1) as u32) else {
-                continue;
-            };
-            let icon = CreateIconFromResourceEx(
-                image.as_ptr(),
-                image.len() as u32,
-                1,
-                0x0003_0000,
+            let icon = LoadImageW(
+                GetModuleHandleW(std::ptr::null()),
+                1 as _,
+                IMAGE_ICON,
                 side,
                 side,
                 LR_DEFAULTCOLOR,
@@ -68,17 +70,11 @@ pub fn set(window: &impl HasWindowHandle) {
 mod tests {
     use super::*;
 
-    /// Each size takes the smallest image at least as large, past the
-    /// largest the largest; the images are PNG.
+    /// The icon the window takes off Windows is square, of 256 px.
     #[test]
-    fn a_size_takes_the_image_that_fits() {
-        let side = |side| image(ICO, side).map(|image| (image.len(), &image[1..4]));
-        for want in [16, 20, 24, 32, 40, 48, 96, 256, 512] {
-            let (_, png) = side(want).expect("an image");
-            assert_eq!(png, b"PNG", "{want}");
-        }
-        assert_ne!(side(16), side(48));
-        assert_eq!(side(20), side(24));
-        assert_eq!(side(512), side(256));
+    fn the_icon_is_of_256_px() {
+        let icon = png();
+        assert_eq!((icon.width, icon.height), (256, 256));
+        assert_eq!(icon.rgba.len(), 256 * 256 * 4);
     }
 }

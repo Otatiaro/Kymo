@@ -7,7 +7,6 @@ mod background;
 mod band;
 mod durations;
 mod filter;
-#[cfg(windows)]
 mod icon;
 mod levels;
 mod listing;
@@ -272,16 +271,13 @@ fn run() -> Result<()> {
         app.choose(&values)?;
     }
     let mut options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1600.0, 900.0])
-            .with_title("Kymo"),
+        viewport: icon::viewport(
+            egui::ViewportBuilder::default()
+                .with_inner_size([1600.0, 900.0])
+                .with_title("Kymo"),
+        ),
         ..Default::default()
     };
-    // Kymo's icons, not eframe's: an empty one leaves the window's to `icon`.
-    #[cfg(windows)]
-    {
-        options.viewport = options.viewport.with_icon(egui::IconData::default());
-    }
     if measure {
         options.wgpu_options.surface.present_mode = eframe::wgpu::PresentMode::AutoNoVsync;
         // The window measured is the size above, not the last one used.

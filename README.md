@@ -231,7 +231,9 @@ On the host, take `kymo` and `kymo-ui` from a
 x86-64 and ARM64; on Linux, `kymo` needs libudev), or build them with Rust:
 `cargo build --release --manifest-path host/Cargo.toml` (add `-p kymo-ui` for
 the timeline). `kymo --version` gives the version and the capture format it
-reads; a capture of another format is refused. Then:
+reads; a capture of another format is refused. On Linux, the archive's
+`share` holds kymo-ui's menu entry and icons: with `kymo-ui` on the `PATH`,
+`cp -r share ~/.local/` adds it to the desktop's applications. Then:
 
 ```sh
 kymo events app.elf                     # the event types the ELF declares
