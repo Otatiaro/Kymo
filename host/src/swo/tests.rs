@@ -855,7 +855,13 @@ fn the_period_is_the_spacing_most_seen() {
 
 #[test]
 fn a_stretch_off_its_period_is_a_gap() {
-    for (spacing, gaps) in [(1_024 + 8, 0), (1_024 - 8, 0), (1_024 + 9, 1), (1_024 - 9, 1)] {
+    let tolerance = TOLERANCE as u32;
+    for (spacing, gaps) in [
+        (1_024 + tolerance, 0),
+        (1_024 - tolerance, 0),
+        (1_024 + tolerance + 1, 1),
+        (1_024 - tolerance - 1, 1),
+    ] {
         let stream = Stream::default().ticks(&[1_024, 1_024, spacing, 1_024, 1_024]);
         let ticked = tick(&stream.0, &[], &[], None, None);
         assert_eq!(ticked.gaps, gaps, "a stretch of {spacing} cycles");
