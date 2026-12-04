@@ -36,8 +36,10 @@ pub struct Meaning {
     /// places in it.
     pub readies: Vec<Ready>,
     pub ready: Vec<Spans>,
-    /// The names the rows show: tasks, handlers, mutexes.
+    /// The names the rows show: tasks, handlers, mutexes; and the short
+    /// names of the image they are taken from.
     pub names: Vec<Vec<String>>,
+    short: names::Short,
     /// By task, its shade, from its name in full and the shades of the
     /// tasks before it; a task's never changes.
     pub shades: Vec<Shade>,
@@ -68,6 +70,7 @@ impl Meaning {
             readies: Vec::new(),
             ready: Vec::new(),
             names: Vec::new(),
+            short: names::Short::default(),
             shades: Vec::new(),
             load: Load::default(),
             band: Band::default(),
@@ -165,7 +168,12 @@ impl Meaning {
         for (n, ready) in self.readies.iter().enumerate() {
             grown(&mut self.ready, ready.task).push(ready.span, n);
         }
-        self.names = names::shown(&[&kernel.tasks.list, &kernel.handlers.list, &kernel.mutexes.list]);
+        // The names as the subjects known so far give them; the timeline
+        // names them again once it knows every name of the image (`name`).
+        self.names = names::shown(
+            &[&kernel.tasks.list, &kernel.handlers.list, &kernel.mutexes.list],
+            &self.short,
+        );
         for task in &kernel.tasks.list[self.shades.len()..] {
             let shade = Shade::of(&task.name, &self.shades);
             self.shades.push(shade);
@@ -211,6 +219,26 @@ impl Meaning {
         shown_at(&self.named(), address)
     }
 
+    /// Names the subjects again as `short` gives them, once it knows every
+    /// name of the image; and the subjects to come.
+    pub fn name(&mut self, short: &names::Short) {
+        self.short = short.clone();
+        let kernel = &self.kernel;
+        self.names = names::shown(
+            &[&kernel.tasks.list, &kernel.handlers.list, &kernel.mutexes.list],
+            &self.short,
+        );
+    }
+
+    /// The subjects' names in full: what the short names are taken among.
+    pub fn subject_names(&self) -> impl Iterator<Item = &str> {
+        let kernel = &self.kernel;
+        [&kernel.tasks.list, &kernel.handlers.list, &kernel.mutexes.list]
+            .into_iter()
+            .flatten()
+            .map(|subject| subject.name.as_str())
+    }
+
     /// The names shown of the subjects by their address, as `shown_at` gives
     /// them, for what reads them away from the meaning: on another thread.
     pub fn shown_by_address(&self) -> HashMap<u64, String> {
@@ -232,9 +260,21 @@ impl Meaning {
         tasks.iter().position(|task| task.address == address && address != 0)
     }
 
-    /// `instances` with the names shown; see [`shorten`].
+    /// `instances` with the names shown; see [`shorten`]. A subject of
+    /// another kind, a duration's type or a curve, by its short name.
     pub fn shorten(&self, instances: Vec<Instance>) -> (Vec<Instance>, Full) {
-        shorten(&self.named(), instances)
+        let (mut instances, mut full) = shorten(&self.named(), instances);
+        for instance in &mut instances {
+            if full.contains_key(&(instance.kind, instance.subject.clone())) {
+                continue;
+            }
+            let short = self.short.of(&instance.subject);
+            if short != instance.subject {
+                let name = std::mem::replace(&mut instance.subject, short);
+                full.insert((instance.kind, instance.subject.clone()), name);
+            }
+        }
+        (instances, full)
     }
 }
 

@@ -7,12 +7,14 @@ mod background;
 mod band;
 mod durations;
 mod filter;
+mod icon;
 mod levels;
 mod listing;
 mod meaning;
 mod names;
 mod palette;
 mod panel;
+mod register;
 mod spans;
 mod timeline;
 mod values;
@@ -30,6 +32,7 @@ usage: kymo-ui [<capture>] [--elf <file or URL>] [--clock <Hz>] [--svd <file>] [
                [--value <event.field|variable>]... [--measure]
                [--at <instant> [--zoom <duration>] | --from <instant> --to <instant>]
                [--note <text>]
+       kymo-ui --register | --unregister
 
 Shows a capture made by kymo record --out, read with the ELF it holds or
 names, or the one --elf gives; an http(s) URL is fetched. Without a
@@ -115,8 +118,9 @@ load too, chosen in the Rows menu: Auto, once a row shows more than a span
 per 4 pixels; Bars; or Load. A row's bar is
 its share of the time known, the mean of the bin or, as chosen in the
 Rows menu, the median, min or max of its sub-bins; a bin with no time known
-stays empty. A handler's bar is scaled to its highest bin in view, that
-peak written at the row's right. Hovering a bin shows its share, how much
+stays empty. The handlers' bars share one scale, the highest bin of any of
+them in view filling its row, so that their heights compare; the share a
+full bar stands for is written on their section's title. Hovering a bin shows its share, how much
 of it is known, and the longest span in it.
 
 The toolbar gives the range shown, the selection's or else the view's,
@@ -181,6 +185,12 @@ of names.
   --measure     prints the time to read the capture and build the timeline,
                 shows the whole capture then the narrowest view, 300 frames
                 each without vsync, prints the frame times and quits
+  --register    makes this kymo-ui, where it is, the application of .kcap
+                files for the user running it, with Kymo's icon on them, no
+                elevation needed: on Windows, the user's file classes (a
+                choice made in Windows' own dialog stays theirs); on Linux,
+                under ~/.local/share, the menu entry, the type and the icons
+  --unregister  undoes --register
 ";
 
 fn main() -> ExitCode {
@@ -203,6 +213,20 @@ fn run() -> Result<()> {
     let mut values = Vec::new();
     let (mut at, mut zoom, mut from, mut to, mut note) = (None, None, None, None, None);
     let mut arguments = std::env::args().skip(1);
+    // Alone, they do their work and quit, the window never opened.
+    let alone: Vec<String> = std::env::args().skip(1).collect();
+    match alone.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        ["--register"] => return register::register().map(|done| println!("{done}")),
+        ["--unregister"] => return register::unregister().map(|done| println!("{done}")),
+        arguments
+            if arguments
+                .iter()
+                .any(|&argument| argument == "--register" || argument == "--unregister") =>
+        {
+            return Err(format!("--register and --unregister go alone\n\n{USAGE}").into());
+        }
+        _ => {}
+    }
     while let Some(argument) = arguments.next() {
         let mut instant = |name: &str| -> Result<Instant> {
             let text = arguments
@@ -269,9 +293,11 @@ fn run() -> Result<()> {
         app.choose(&values)?;
     }
     let mut options = eframe::NativeOptions {
-        viewport: egui::ViewportBuilder::default()
-            .with_inner_size([1600.0, 900.0])
-            .with_title("Kymo"),
+        viewport: icon::viewport(
+            egui::ViewportBuilder::default()
+                .with_inner_size([1600.0, 900.0])
+                .with_title("Kymo"),
+        ),
         ..Default::default()
     };
     if measure {
@@ -299,7 +325,10 @@ fn run() -> Result<()> {
                 context.egui_ctx.set_theme(theme);
             }
             #[cfg(windows)]
-            background::set(context, ctx.global_style().visuals.panel_fill);
+            {
+                background::set(context, ctx.global_style().visuals.panel_fill);
+                icon::set(context);
+            }
             if !measure {
                 // An error opening the capture shows in the window.
                 if let Some(storage) = context.storage {

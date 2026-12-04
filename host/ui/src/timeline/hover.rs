@@ -367,7 +367,7 @@ impl Timeline {
                 let Element::Event { event, cycles, .. } = &self.trace.elements[element] else {
                     continue;
                 };
-                let mut card = Card::new(event.event.name.clone(), "event", Swatch::Event);
+                let mut card = Card::new(self.rows[self.row_of(event)].name.clone(), "event", Swatch::Event);
                 card.facts.push(("time", self.time((*cycles - self.origin()) as f64)));
                 card.facts.push(("index", event.index.to_string()));
                 let fields = self.fields(event);
@@ -896,7 +896,8 @@ impl Timeline {
                 Element::Event { event, cycles, .. } => {
                     let time = self.time((*cycles - self.origin()) as f64);
                     let fields = self.fields(event);
-                    Some(format!("{time}  {}  {fields}", event.event.name).trim_end().to_owned())
+                    let kind = &self.rows[self.row_of(event)].name;
+                    Some(format!("{time}  {kind}  {fields}").trim_end().to_owned())
                 }
                 _ => None,
             })

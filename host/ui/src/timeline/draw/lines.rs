@@ -47,7 +47,8 @@ pub(super) struct Drawn {
     /// The bounds of each curve's line: its top and height, its highest and
     /// lowest value.
     pub edges: Vec<(f32, f32, String, String)>,
-    /// The handlers' bars scaled: the top of each line and its peak.
+    /// The handlers' bars scaled: the top of their section's title, and the
+    /// share a full bar stands for.
     pub scales: Vec<(f32, String)>,
 }
 
@@ -106,6 +107,26 @@ impl Timeline {
             .as_ref()
             .map(|meaning| load::Subs::new(view, self.binning, capture, &meaning.load.cpu));
         let open_durations = self.durations.as_ref().map(Durations::open).unwrap_or_default();
+        // The handlers' bars share one scale: the highest bin of any of them
+        // in view fills its row, so that a bar's height is its share of the
+        // time, the same on every handler's row, and a load of a few percent
+        // still shows. Written once, on the section's title.
+        let mut handlers: std::collections::HashMap<usize, Vec<Bins>> = std::collections::HashMap::new();
+        if let (Some(meaning), Some(subs), true) = (&self.meaning, &subs, loaded) {
+            for (n, &line) in frame.lines.iter().enumerate().take(frame.shown) {
+                if let Line::Handler(handler) = line
+                    && let Some(covered) = meaning.load.handlers.get(handler)
+                {
+                    handlers.insert(n, load::handler(view, subs, covered));
+                }
+            }
+        }
+        let shared = load::scaled(
+            handlers
+                .values()
+                .filter_map(|bins| load::peak(bins))
+                .max_by(f64::total_cmp),
+        );
         for (n, &line) in frame.lines.iter().enumerate() {
             let (top, height) = frame.row(n);
             if top > area.bottom() {
@@ -151,23 +172,13 @@ impl Timeline {
                         task.map_or(Some(&rows.idle), |task| rows.tasks.get(task)),
                         meaning.task_color(task, palette),
                     ),
-                    Line::Handler(handler) if loaded => rows
-                        .handlers
-                        .get(handler)
-                        .map(|covered| (load::handler(view, subs, covered), vec![palette.interrupt], None)),
+                    Line::Handler(_) if loaded => handlers.remove(&n).map(|bins| (bins, vec![palette.interrupt], None)),
                     Line::Mutex(mutex) if loaded => row(rows.holds.get(mutex), palette.hold),
                     _ => None,
                 };
                 if let Some((bins, colors, unknown)) = bins {
-                    // A handler's bar scaled to its highest bin in view, that
-                    // peak written at the row's right: a handler's load is
-                    // often a few percent.
-                    let peak = match line {
-                        Line::Handler(_) => load::peak(&bins),
-                        _ => None,
-                    };
                     let full = match line {
-                        Line::Handler(_) => load::scaled(peak),
+                        Line::Handler(_) => shared,
                         _ => 1.0,
                     };
                     let bar = load::Bar {
@@ -178,14 +189,16 @@ impl Timeline {
                         full,
                     };
                     load::paint(bars.mesh, &bins, area, &bar);
-                    if let Some(peak) = peak.filter(|_| full < 1.0) {
-                        drawn.scales.push((top, format!("peak {}", percent(peak))));
-                    }
                     drawn.rows.push((n, bins));
                     continue;
                 }
             }
             match line {
+                Line::Section("INTERRUPTS") if loaded && shared < 1.0 => {
+                    drawn
+                        .scales
+                        .push((top, format!("load: full height = {}", percent(shared))));
+                }
                 Line::Section(_) | Line::Group(_) => {}
                 Line::Cpu => {
                     let Some(meaning) = meaning else { continue };

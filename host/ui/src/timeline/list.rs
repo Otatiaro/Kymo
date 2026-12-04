@@ -122,8 +122,8 @@ impl Timeline {
         }
     }
 
-    /// An event's fields, a subject by the name its row shows, anything else
-    /// as decode names it.
+    /// An event's fields, a subject by the name its row shows, any other
+    /// symbol by its short name.
     pub(super) fn fields(&self, event: &Decoded) -> String {
         self.fields_and_tasks(event).0
     }
@@ -138,7 +138,7 @@ impl Timeline {
             match meaning.and_then(|meaning| meaning.shown_at(address)) {
                 Some(name) => out.push_str(name),
                 None => match symbols.name(pointee, address) {
-                    Some(name) => out.push_str(&name),
+                    Some(name) => out.push_str(&self.short.text(&name)),
                     None => return false,
                 },
             }
@@ -178,7 +178,7 @@ impl Timeline {
     }
 
     /// The row of an event's type.
-    fn row_of(&self, event: &Decoded) -> usize {
+    pub(super) fn row_of(&self, event: &Decoded) -> usize {
         self.ids
             .binary_search(&event.event.id)
             .expect("an event of the catalogue")

@@ -43,7 +43,11 @@ impl Durations {
             pairing: Pairing::new(first),
             placed: 0,
             lanes: types.iter().map(|_| Vec::new()).collect(),
-            names: names::types(&types.iter().map(String::as_str).collect::<Vec<_>>()),
+            // Short once the timeline knows every name of the image.
+            names: names::types(
+                &types.iter().map(String::as_str).collect::<Vec<_>>(),
+                &names::Short::default(),
+            ),
             types,
         })
     }
