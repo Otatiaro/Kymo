@@ -119,6 +119,15 @@ impl Symbols {
         }
     }
 
+    /// The names of the image's functions and objects, demangled: what a
+    /// shorter name of one of them must not be taken for.
+    pub fn names(&self) -> impl Iterator<Item = &str> {
+        self.functions
+            .iter()
+            .chain(&self.objects)
+            .map(|symbol| symbol.name.as_str())
+    }
+
     /// The address of the object named `name`, demangled.
     pub fn object(&self, name: &str) -> Option<u64> {
         self.objects

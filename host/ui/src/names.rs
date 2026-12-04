@@ -1,30 +1,175 @@
-//! The names the rows show: a subject's name from the image, without what
-//! every name repeats. The hover gives the name in full.
+//! The names the window shows: a name from the image by its last scope,
+//! with the scopes before it only when another name of the image ends the
+//! same, the anonymous namespaces left out; the names inside a template's
+//! arguments or a parameter list so too. The hover gives the name in full.
+//!
+//! Functions and objects are told apart among themselves, types among
+//! themselves: an event type and the function that emits it may end the
+//! same, and never stand in the same place.
 
+use kymo::events::Catalogue;
 use kymo::meaning::Subject;
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 const ANONYMOUS: &str = "(anonymous namespace)";
 
-/// The names shown for each list of `subjects`, in its order: without the
-/// anonymous namespaces nor the leading ones all subjects share, each name
-/// keeping its last component; names alike within a list take their address.
-pub fn shown(subjects: &[&[Subject]]) -> Vec<Vec<String>> {
-    let components: Vec<Vec<Vec<&str>>> = subjects
-        .iter()
-        .map(|list| list.iter().map(|subject| scopes(&subject.name)).collect())
+/// By a name's scopes, joined: its last ones, as few as tell it apart.
+type Table = HashMap<String, String>;
+
+/// The short name of each name an image knows: what a shorter name must not
+/// be taken for.
+#[derive(Clone, Debug, Default)]
+pub struct Short {
+    /// Functions and objects: the subjects, the curves, the symbols a
+    /// field names.
+    symbols: Table,
+    /// Event types, durations' types and the types in their arguments.
+    types: Table,
+}
+
+impl Short {
+    /// The short names of `symbols` and of `types`, each the fewest of its
+    /// last scopes no other name of its kind ends with; names of the same
+    /// scopes, the anonymous namespaces aside, are one.
+    pub fn new<'a>(symbols: impl IntoIterator<Item = &'a str>, types: impl IntoIterator<Item = &'a str>) -> Self {
+        let mut types: Vec<String> = types.into_iter().map(str::to_owned).collect();
+        let inner: Vec<String> = types.iter().flat_map(|name| qualified(name)).collect();
+        types.extend(inner);
+        Self {
+            symbols: table(symbols),
+            types: table(types.iter().map(String::as_str)),
+        }
+    }
+
+    /// The names `catalogue` knows: its functions and objects with
+    /// `symbols`, its event types with `types`.
+    pub fn of_catalogue(
+        catalogue: &Catalogue,
+        symbols: impl IntoIterator<Item = String>,
+        types: impl IntoIterator<Item = String>,
+    ) -> Self {
+        let mut symbols: Vec<String> = symbols.into_iter().collect();
+        symbols.extend(catalogue.symbols.names().map(str::to_owned));
+        let mut types: Vec<String> = types.into_iter().collect();
+        types.extend(catalogue.events.values().map(|event| event.name.clone()));
+        Self::new(symbols.iter().map(String::as_str), types.iter().map(String::as_str))
+    }
+
+    /// The short name of the function or object `name`: its last scopes
+    /// that tell it apart, or, for a name it does not know, its scopes; the
+    /// names inside it so too.
+    pub fn of(&self, name: &str) -> String {
+        short(&self.symbols, name)
+    }
+
+    /// The short name of the type `name`, as `of`, its arguments too.
+    pub fn of_type(&self, name: &str) -> String {
+        let name = short(&self.types, name);
+        within(&self.types, &name)
+    }
+
+    /// `text` with each qualified name of a function or an object in it
+    /// short, the anonymous namespaces left out: a decoded event's fields.
+    pub fn text(&self, text: &str) -> String {
+        within(&self.symbols, text)
+    }
+}
+
+/// The short names of `names`; see [`Short::new`].
+fn table<'a>(names: impl IntoIterator<Item = &'a str>) -> Table {
+    let mut seen = HashSet::new();
+    let scopes: Vec<Vec<&str>> = names
+        .into_iter()
+        .map(scopes)
+        .filter(|scopes| seen.insert(scopes.join("::")))
         .collect();
-    let all = || components.iter().flatten();
-    let shortest = all().map(|name| name.len() - 1).min().unwrap_or(0);
-    let shared = (0..shortest)
-        .take_while(|&n| all().all(|name| name[n] == all().next().expect("a name")[n]))
-        .count();
+    let mut kept = vec![1; scopes.len()];
+    loop {
+        let mut ends: HashMap<&[&str], usize> = HashMap::new();
+        for (scopes, &kept) in scopes.iter().zip(&kept) {
+            *ends.entry(&scopes[scopes.len() - kept..]).or_default() += 1;
+        }
+        let alike: Vec<usize> = (0..scopes.len())
+            .filter(|&n| kept[n] < scopes[n].len() && ends[&scopes[n][scopes[n].len() - kept[n]..]] > 1)
+            .collect();
+        if alike.is_empty() {
+            break;
+        }
+        for n in alike {
+            kept[n] += 1;
+        }
+    }
+    scopes
+        .iter()
+        .zip(&kept)
+        .map(|(scopes, &kept)| (scopes.join("::"), scopes[scopes.len() - kept..].join("::")))
+        .collect()
+}
+
+/// `name` short as `table` gives it, the names inside it so too.
+fn short(table: &Table, name: &str) -> String {
+    let joined = scopes(name).join("::");
+    let short = table.get(&joined).cloned().unwrap_or(joined);
+    within(table, &short)
+}
+
+/// `text` with each qualified name in it short as `table` gives it, the
+/// anonymous namespaces left out.
+fn within(table: &Table, text: &str) -> String {
+    let text = text.replace("(anonymous namespace)::", "");
+    let mut out = String::with_capacity(text.len());
+    let mut rest = text.as_str();
+    while let Some(start) = rest.find(|c: char| c.is_ascii_alphabetic() || c == '_') {
+        out.push_str(&rest[..start]);
+        let word = &rest[start..];
+        let end = path_end(word);
+        let path = &word[..end];
+        match path.contains("::") {
+            true => out.push_str(table.get(path).map_or(path, String::as_str)),
+            false => out.push_str(path),
+        }
+        rest = &word[end..];
+    }
+    out.push_str(rest);
+    out
+}
+
+/// Where the qualified name `text` starts with ends: identifiers joined by
+/// `::`.
+fn path_end(text: &str) -> usize {
+    let word = |at: usize| {
+        text[at..]
+            .find(|c: char| !(c.is_ascii_alphanumeric() || c == '_'))
+            .map_or(text.len(), |end| at + end)
+    };
+    let mut end = word(0);
+    while text[end..].starts_with("::") && text[end + 2..].starts_with(|c: char| c.is_ascii_alphabetic() || c == '_') {
+        end = word(end + 2);
+    }
+    end
+}
+
+/// The qualified names inside `name`'s brackets: a template's arguments, a
+/// parameter list.
+fn qualified(name: &str) -> Vec<String> {
+    let name = name.replace("(anonymous namespace)::", "");
+    let inner = name.find('<').map_or("", |open| &name[open + 1..]);
+    inner
+        .split([',', '<', '>', '(', ')', ' '])
+        .filter(|part| part.contains("::"))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// The names shown for each list of `subjects`, in its order, as `short`
+/// gives them; names alike within a list, as statics of two translation
+/// units in anonymous namespaces, take their address.
+pub fn shown(subjects: &[&[Subject]], short: &Short) -> Vec<Vec<String>> {
     subjects
         .iter()
-        .zip(&components)
-        .map(|(list, names)| {
-            let names: Vec<String> = names.iter().map(|name| name[shared..].join("::")).collect();
+        .map(|list| {
+            let names: Vec<String> = list.iter().map(|subject| short.of(&subject.name)).collect();
             let mut alike: HashMap<&str, usize> = HashMap::new();
             for name in &names {
                 *alike.entry(name).or_default() += 1;
@@ -41,28 +186,9 @@ pub fn shown(subjects: &[&[Subject]]) -> Vec<Vec<String>> {
         .collect()
 }
 
-/// The names shown for event `types`, in their order: each type's last
-/// component, the anonymous namespaces left out; types alike in it take
-/// scopes from the left until they differ.
-pub fn types(types: &[&str]) -> Vec<String> {
-    let scopes: Vec<Vec<&str>> = types.iter().map(|name| scopes(name)).collect();
-    let mut kept = vec![1; types.len()];
-    loop {
-        let shown: Vec<&[&str]> = scopes
-            .iter()
-            .zip(&kept)
-            .map(|(scopes, &kept)| &scopes[scopes.len() - kept..])
-            .collect();
-        let alike: Vec<usize> = (0..shown.len())
-            .filter(|&n| kept[n] < scopes[n].len() && (0..shown.len()).any(|m| m != n && shown[m] == shown[n]))
-            .collect();
-        if alike.is_empty() {
-            return shown.iter().map(|scopes| scopes.join("::")).collect();
-        }
-        for n in alike {
-            kept[n] += 1;
-        }
-    }
+/// The names shown for event `types`, in their order, as `short` gives them.
+pub fn types(types: &[&str], short: &Short) -> Vec<String> {
+    types.iter().map(|name| short.of_type(name)).collect()
 }
 
 /// The indices of `subjects` grouped by namespace: namespaces compared scope
@@ -191,19 +317,36 @@ mod tests {
         }
     }
 
-    fn names(lists: &[&[(&str, u64)]]) -> Vec<Vec<String>> {
+    /// The names shown of `lists`, the image knowing them and `others`.
+    fn names_with(lists: &[&[(&str, u64)]], others: &[&str]) -> Vec<Vec<String>> {
         let lists: Vec<Vec<Subject>> = lists
             .iter()
             .map(|list| list.iter().map(|&(name, address)| subject(name, address)).collect())
             .collect();
+        let short = Short::new(
+            lists
+                .iter()
+                .flatten()
+                .map(|subject| subject.name.as_str())
+                .chain(others.iter().copied()),
+            [],
+        );
         let slices: Vec<&[Subject]> = lists.iter().map(Vec::as_slice).collect();
-        shown(&slices)
+        shown(&slices, &short)
     }
 
-    /// The namespaces every subject shares, anonymous ones aside, are left
-    /// out, across tasks, handlers and mutexes alike.
+    fn names(lists: &[&[(&str, u64)]]) -> Vec<Vec<String>> {
+        names_with(lists, &[])
+    }
+
+    fn types(names: &[&str]) -> Vec<String> {
+        super::types(names, &Short::new([], names.iter().copied()))
+    }
+
+    /// A name shows its last scope, without the anonymous namespaces, across
+    /// tasks, handlers and mutexes alike, whatever namespaces they share.
     #[test]
-    fn the_namespaces_all_share_are_left_out() {
+    fn a_name_shows_its_last_scope() {
         assert_eq!(
             names(&[
                 &[
@@ -217,21 +360,59 @@ mod tests {
         );
         assert_eq!(
             names(&[&[("app::io::uart", 1), ("app::io::spi", 2), ("app::main_task", 3)]]),
-            [vec!["io::uart", "io::spi", "main_task"]]
+            [vec!["uart", "spi", "main_task"]]
+        );
+        assert_eq!(names(&[&[("app::a", 1), ("drv::b", 2)]]), [vec!["a", "b"]]);
+        assert_eq!(
+            names(&[&[("app::a", 1)], &[("0x20000010", 2)]]),
+            [vec!["a"], vec!["0x20000010"]]
         );
     }
 
-    /// A namespace some subject lacks stays; so does a lone name's last
-    /// component, and a name from an address.
+    /// A name another name of the image ends the same takes scopes until
+    /// they differ, a symbol of the ELF as much as a subject; the same name
+    /// found twice is one.
     #[test]
-    fn what_not_all_share_stays() {
-        assert_eq!(names(&[&[("app::a", 1), ("drv::b", 2)]]), [vec!["app::a", "drv::b"]]);
-        assert_eq!(names(&[&[("app::a", 1), ("b", 2)]]), [vec!["app::a", "b"]]);
+    fn a_name_the_image_holds_twice_takes_its_scopes() {
         assert_eq!(
-            names(&[&[("app::a", 1)], &[("0x20000010", 2)]]),
-            [vec!["app::a"], vec!["0x20000010"]]
+            names_with(&[&[("app::sensors::g_task", 1), ("app::g_other", 2)]], &["drv::g_task"]),
+            [vec!["sensors::g_task", "g_other"]]
         );
-        assert_eq!(names(&[&[("app::a", 1)]]), [vec!["a"]]);
+        assert_eq!(
+            names_with(
+                &[&[("app::(anonymous namespace)::g_tick", 1)]],
+                &["app::(anonymous namespace)::g_tick"]
+            ),
+            [vec!["g_tick"]]
+        );
+    }
+
+    /// In a decoded event's fields, each qualified name is short; so is a
+    /// type in a template's arguments, the anonymous namespaces aside.
+    #[test]
+    fn the_names_in_a_text_are_short() {
+        let short = Short::new(
+            ["app::(anonymous namespace)::g_tick", "kymo::opsy::g_ready"],
+            ["kymo::end_of<app::(anonymous namespace)::sampling>"],
+        );
+        assert_eq!(
+            short.text("condition=app::(anonymous namespace)::g_tick value=0x20000010"),
+            "condition=g_tick value=0x20000010"
+        );
+        assert_eq!(
+            short.of_type("kymo::end_of<app::(anonymous namespace)::sampling>"),
+            "end_of<sampling>"
+        );
+        assert_eq!(short.text("kymo::opsy::g_ready  drv::unknown"), "g_ready  drv::unknown");
+    }
+
+    /// An event type and the function that emits it, ending the same, are
+    /// of two kinds: each keeps its short name.
+    #[test]
+    fn a_type_and_a_function_ending_the_same_are_short() {
+        let short = Short::new(["kymo::opsy::hooks<trace>::task_ready"], ["kymo::opsy::task_ready"]);
+        assert_eq!(short.of_type("kymo::opsy::task_ready"), "task_ready");
+        assert_eq!(short.of("kymo::opsy::hooks<trace>::task_ready"), "task_ready");
     }
 
     /// A handler's interrupt, after its name, keeps the namespaces it shares
@@ -275,36 +456,45 @@ mod tests {
     }
 
     /// Types alike in full, as two translation units' anonymous namespaces
-    /// give, keep all their scopes.
+    /// give, are one name: no scope tells them apart.
     #[test]
-    fn types_alike_in_full_keep_all_their_scopes() {
+    fn types_alike_in_full_are_one_name() {
         assert_eq!(
             types(&[
                 "app::(anonymous namespace)::sample",
                 "app::(anonymous namespace)::sample",
                 "tick"
             ]),
-            ["app::sample", "app::sample", "tick"]
+            ["sample", "sample", "tick"]
         );
     }
 
-    /// A `::` inside template arguments is no scope of the type.
+    /// A `::` inside template arguments is no scope of the type; the names
+    /// inside are short too.
     #[test]
     fn template_arguments_are_no_scope_of_a_type() {
-        assert_eq!(types(&["app::event<app::x>", "app::other"]), ["event<app::x>", "other"]);
+        assert_eq!(
+            types(&["app::event<app::x>", "app::other", "app::x"]),
+            ["event<x>", "other", "x"]
+        );
     }
 
-    /// A `::` inside template arguments or a parameter list is no namespace.
+    /// A `::` inside template arguments or a parameter list is no namespace:
+    /// a name that takes its scopes takes the template or the function whole.
     #[test]
     fn template_arguments_are_no_namespace() {
         assert_eq!(
-            names(&[&[("app::pool<app::x, 4>::slot", 1), ("app::b", 2)]]),
-            [vec!["pool<app::x, 4>::slot", "b"]]
+            names_with(
+                &[&[("app::pool<app::x, 4>::slot", 1), ("app::b", 2)]],
+                &["app::x", "app::queue::slot"]
+            ),
+            [vec!["pool<x, 4>::slot", "b"]]
         );
         assert_eq!(
-            names(&[&[("app::f(app::x)::s", 1), ("app::b", 2)]]),
-            [vec!["f(app::x)::s", "b"]]
+            names_with(&[&[("app::f(app::x)::s", 1), ("app::b", 2)]], &["app::x", "app::g::s"]),
+            [vec!["f(x)::s", "b"]]
         );
+        assert_eq!(names_with(&[&[("app::f(app::x)::s", 1)]], &["app::x"]), [vec!["s"]]);
     }
 
     /// Subjects group by namespace, a global name first, a namespace's own

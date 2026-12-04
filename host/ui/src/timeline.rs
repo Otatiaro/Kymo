@@ -95,6 +95,9 @@ pub struct Timeline {
     /// The event types of the catalogue, a row each, in its order.
     ids: Vec<u16>,
     rows: Vec<Row>,
+    /// The short names of what the image names, shared with the thread
+    /// that exports the lines.
+    short: Arc<names::Short>,
     /// The kernel's meaning, when the image has an adapter.
     meaning: Option<Meaning>,
     /// The application's durations, when the image has a begin.
@@ -241,20 +244,17 @@ impl Timeline {
             catalogue,
             trace: Arc::new(trace),
             ids: catalogue.events.keys().copied().collect(),
-            rows: names::types(
-                &catalogue
-                    .events
-                    .values()
-                    .map(|event| event.name.as_str())
-                    .collect::<Vec<_>>(),
-            )
-            .into_iter()
-            .map(|name| Row {
-                name,
-                levels: Levels::default(),
-                elements: Vec::new(),
-            })
-            .collect(),
+            // Named once every name of the image is known, below.
+            rows: catalogue
+                .events
+                .values()
+                .map(|event| Row {
+                    name: event.name.clone(),
+                    levels: Levels::default(),
+                    elements: Vec::new(),
+                })
+                .collect(),
+            short: Arc::default(),
             marks: Vec::new(),
             pending: Vec::new(),
             before: None,
@@ -310,6 +310,7 @@ impl Timeline {
         };
         timeline.add(0);
         timeline.exceptions();
+        timeline.name();
         timeline.panel = timeline.meaning.as_ref().map(|meaning| {
             let (instances, full) = meaning.shorten(kymo::meaning::instances(&meaning.kernel));
             Panel::named(instances, full)
@@ -403,6 +404,42 @@ impl Timeline {
             }
         }
         Ok(())
+    }
+
+    /// Names what the window shows by its short name, once every name of
+    /// the image is known: its symbols and event types, the kernel's
+    /// subjects, the durations and the curves; the event types, the
+    /// subjects and the durations named again so.
+    fn name(&mut self) {
+        let mut symbols: Vec<String> = Vec::new();
+        if let Some(meaning) = &self.meaning {
+            symbols.extend(meaning.subject_names().map(str::to_owned));
+        }
+        if let Some(values) = &self.values {
+            symbols.extend(values.curves.iter().map(|curve| curve.subject.clone()));
+        }
+        let types = self
+            .durations
+            .iter()
+            .flat_map(|durations| durations.types.iter().cloned());
+        let short = names::Short::of_catalogue(self.catalogue, symbols, types);
+        let types: Vec<&str> = self
+            .catalogue
+            .events
+            .values()
+            .map(|event| event.name.as_str())
+            .collect();
+        for (row, name) in self.rows.iter_mut().zip(names::types(&types, &short)) {
+            row.name = name;
+        }
+        if let Some(meaning) = &mut self.meaning {
+            meaning.name(&short);
+        }
+        if let Some(durations) = &mut self.durations {
+            let types: Vec<&str> = durations.types.iter().map(String::as_str).collect();
+            durations.names = names::types(&types, &short);
+        }
+        self.short = Arc::new(short);
     }
 
     fn origin(&self) -> i64 {

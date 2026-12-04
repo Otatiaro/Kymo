@@ -27,6 +27,7 @@ pub(super) struct Lines {
     /// `ids`.
     ids: Vec<u16>,
     kinds: Vec<String>,
+    short: Arc<crate::names::Short>,
     /// The names shown of the kernel's subjects, by address.
     subjects: HashMap<u64, String>,
 }
@@ -64,8 +65,8 @@ const BATCH: usize = 4096;
 const CANCELLED: &str = "cancelled";
 
 impl Lines {
-    /// An event's fields, a subject by the name its row shows, anything
-    /// else as decode names it: as the list shows them.
+    /// An event's fields, a subject by the name its row shows, any other
+    /// symbol by its short name: as the list shows them.
     fn fields(&self, event: &Decoded) -> String {
         let symbols = &self.catalogue.symbols;
         let names = |out: &mut String, pointee: &Pointee, address: u64| match self.subjects.get(&address) {
@@ -73,7 +74,10 @@ impl Lines {
                 out.push_str(name);
                 true
             }
-            None => symbols.name(pointee, address).map(|name| out.push_str(&name)).is_some(),
+            None => symbols
+                .name(pointee, address)
+                .map(|name| out.push_str(&self.short.text(&name)))
+                .is_some(),
         };
         let mut fields = String::new();
         decode::fields_named(&mut fields, &names, event);
@@ -133,6 +137,7 @@ impl Timeline {
             frequency: self.frequency(),
             ids: self.ids.clone(),
             kinds: self.rows.iter().map(|row| row.name.clone()).collect(),
+            short: self.short.clone(),
             subjects: self
                 .meaning
                 .as_ref()
