@@ -115,8 +115,9 @@ load too, chosen in the Rows menu: Auto, once a row shows more than a span
 per 4 pixels; Bars; or Load. A row's bar is
 its share of the time known, the mean of the bin or, as chosen in the
 Rows menu, the median, min or max of its sub-bins; a bin with no time known
-stays empty. A handler's bar is scaled to its highest bin in view, that
-peak written at the row's right. Hovering a bin shows its share, how much
+stays empty. The handlers' bars share one scale, the highest bin of any of
+them in view filling its row, so that their heights compare; the share a
+full bar stands for is written on their section's title. Hovering a bin shows its share, how much
 of it is known, and the longest span in it.
 
 The toolbar gives the range shown, the selection's or else the view's,
