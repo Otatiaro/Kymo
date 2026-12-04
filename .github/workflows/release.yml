@@ -13,7 +13,7 @@ name: Release
 # A pull request that changes the release's own files builds it all, at the
 # version it would take, and publishes nothing. Run by hand, on main it
 # releases main's head as a push would, CI's result aside; on another
-# branch it builds and publishes nothing. The actions are pinned by
+# branch it builds all, and publishes nothing. The actions are pinned by
 # commit: the publishing job may write to the repository.
 
 on:
@@ -34,9 +34,10 @@ on:
 permissions:
   contents: read
 
-# One release at a time, each from the tags the one before left.
+# One release at a time, pushed or by hand, each from the tags the one
+# before left.
 concurrency:
-  group: ${{ github.event_name == 'workflow_run' && 'release' || format('release-{0}', github.ref) }}
+  group: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && 'release' || format('release-{0}', github.ref) }}
   cancel-in-progress: false
 
 env:
