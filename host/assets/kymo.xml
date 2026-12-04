@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
+  <mime-type type="application/x-kymo-capture">
+    <comment>Kymo capture</comment>
+    <icon name="application-x-kymo-capture"/>
+    <glob pattern="*.kcap"/>
+  </mime-type>
+</mime-info>

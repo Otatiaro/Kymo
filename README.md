@@ -228,7 +228,11 @@ The Zephyr adapter records no fault yet.
 
 On the host, take `kymo` and `kymo-ui` from a
 [release](https://github.com/Otatiaro/Kymo/releases) (Windows x86-64, Linux
-x86-64 and ARM64; on Linux, `kymo` needs libudev), or build them with Rust:
+x86-64 and ARM64). On Debian, Ubuntu or Raspberry Pi OS, its package
+installs both, kymo-ui in the desktop's applications and the probes' udev
+rules, which open a probe to a user at the desk or in the `plugdev` group
+with no sudo:
+`sudo apt install ./kymo_<version>_<arch>.deb`. Or build them with Rust:
 `cargo build --release --manifest-path host/Cargo.toml` (add `-p kymo-ui` for
 the timeline). `kymo --version` gives the version and the capture format it
 reads; a capture of another format is refused. `kymo-ui --register` makes
@@ -431,6 +435,19 @@ that loses slots at the limit loses more with SWO.
 Both sides evolve in the same commit: the event format is the contract between
 them.
 
+## Versions
+
+Each push to `main` that changes the host or the target is released once CI
+passes, at a [SemVer](https://semver.org) version that covers both sides: the
+`kymo` and `kymo-ui` command lines and exit codes, the capture format, the
+JSON of `stats` and `check`, and the target's headers, adapters and event
+layout. Before 1.0, as Cargo reads it, the minor is the breaking digit:
+0.3.2 to 0.4.0 may break, 0.3.2 to 0.3.3 does not. A commit raises the
+version by a word in its message, from the last release on: `+semver: major`
+(or `breaking`), `+semver: minor` (or `feature`), `+semver: none` (or `skip`,
+no release for it); with none of them, the patch. The strongest of the
+commits since the last release wins (`.github/version.sh`).
+
 ## Targets and probes
 
 Cortex-M33, Cortex-M4 and Cortex-M7; the tests run on all three under QEMU.
@@ -479,3 +496,5 @@ stack, which it reprograms on every switch.
 
 [MIT](LICENSE). `kymo-ui` embeds the Inter font, under the SIL Open Font
 License 1.1 ([`host/ui/fonts/Inter-LICENSE.txt`](host/ui/fonts/Inter-LICENSE.txt)).
+The Debian package installs probe-rs's udev rules, unchanged, under the GNU
+GPL v2 ([`host/assets/69-kymo-probes.rules`](host/assets/69-kymo-probes.rules)).

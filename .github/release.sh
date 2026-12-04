@@ -1,32 +1,45 @@
 #!/usr/bin/env bash
-# One platform's part of a release (.github/workflows/release.yml): checks
-# that the tag is the host's version, tests the host, builds kymo and
-# kymo-ui, and packs them with the README, the licence and the JSON schemas
-# into dist/.
+# One platform's part of a release (.github/workflows/release.yml): gives
+# kymo and kymo-ui the release's version, tests the host, builds them, checks
+# the version they say, and packs them with the README, the licence and the
+# JSON schemas into dist/; on Linux, the Debian package too (deb.sh).
 #
-#   release.sh <platform name> <executable suffix>
+#   release.sh <platform name> <executable suffix> <version>
 set -euo pipefail
 platform=$1
 exe=$2
+version=$3
 
-# The version of kymo and kymo-ui, the workspace's (host/Cargo.toml).
-version=$(sed -n '/^\[workspace.package\]/,/^\[/s/^version = "\(.*\)"/\1/p' host/Cargo.toml)
-if [ "v$version" != "$GITHUB_REF_NAME" ]; then
-  echo "tag $GITHUB_REF_NAME, host/Cargo.toml's workspace at $version" >&2
-  exit 1
-fi
+# The workspace's version, 0.0.0 in the repository: the release's, in the
+# manifest and in the lock, which --locked holds to the manifest.
+sed -i "/^\[workspace\.package\]/,/^\[/s/^version = \".*\"/version = \"$version\"/" host/Cargo.toml
+sed -i -E "/^name = \"kymo(-ui)?\"\r?$/{n;s/^version = \"[^\"]*\"/version = \"$version\"/}" host/Cargo.lock
+[ "$(sed -n -E "/^name = \"kymo(-ui)?\"\r?$/{n;p}" host/Cargo.lock | grep -c "^version = \"$version\"")" -eq 2 ]
+grep -q "^version = \"$version\"" host/Cargo.toml
 
 cargo test --release --locked --manifest-path host/Cargo.toml -p kymo -p kymo-ui
 cargo build --release --locked --manifest-path host/Cargo.toml -p kymo -p kymo-ui
 
-name="kymo-$GITHUB_REF_NAME-$platform"
+said=$("host/target/release/kymo$exe" --version)
+case $said in
+  *"$version"*) echo "$said" ;;
+  *) echo "kymo --version says \"$said\", not $version" >&2; exit 1 ;;
+esac
+
+name="kymo-v$version-$platform"
 mkdir -p "dist/$name/schema"
 cp "host/target/release/kymo$exe" "host/target/release/kymo-ui$exe" README.md LICENSE "dist/$name/"
 cp host/schema/*.json "dist/$name/schema/"
-cd dist
-if [ -n "$exe" ]; then
-  7z a -tzip "$name.zip" "$name" > /dev/null
-else
-  tar czf "$name.tar.gz" "$name"
-fi
-rm -r "$name"
+(
+  cd dist
+  if [ -n "$exe" ]; then
+    7z a -tzip "$name.zip" "$name" > /dev/null
+  else
+    tar czf "$name.tar.gz" "$name"
+  fi
+  rm -r "$name"
+)
+
+case $platform in
+  linux-*) .github/deb.sh "$version" ;;
+esac
