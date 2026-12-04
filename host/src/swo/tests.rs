@@ -336,6 +336,7 @@ fn exception(number: u16, function: Function, cycles: i64) -> Exception {
         function,
         cycles,
         delayed: None,
+        shared: false,
     }
 }
 
@@ -388,6 +389,42 @@ fn an_exception_dated_by_a_delayed_timestamp_says_so() {
     // The exit and the return came between the entry's timestamp and theirs.
     let delayed: Vec<Option<i64>> = dated.exceptions.iter().map(|exception| exception.delayed).collect();
     assert_eq!(delayed, [None, Some(1_100), Some(1_100)]);
+}
+
+#[test]
+fn an_exception_under_a_shared_timestamp_is_shared_but_an_exit_and_its_return() {
+    // TIM2 exits and returns under one timestamp, as the core sends them:
+    // exact. Then 62 exits and 14 is entered, a tail chain, under another:
+    // both came after the timestamp before, at 1_300.
+    let stream = Stream::default()
+        .anchor(0x100)
+        .stamp(10)
+        .exception(61, ENTERED)
+        .stamp(100)
+        .exception(61, EXITED)
+        .exception(0, RETURNED)
+        .stamp(200)
+        .exception(62, EXITED)
+        .exception(14, ENTERED)
+        .stamp(50)
+        .anchor(0x200)
+        .stamp(650);
+    let dated = date(&stream.0, 0, &[LEVEL], &expected(&[(1_000, 0x100), (2_000, 0x200)]));
+    let dating: Vec<(u16, Option<i64>, bool)> = dated
+        .exceptions
+        .iter()
+        .map(|packet| (packet.number, packet.delayed, packet.shared))
+        .collect();
+    assert_eq!(
+        dating,
+        [
+            (61, None, false),
+            (61, None, false),
+            (0, None, false),
+            (62, Some(1_300), true),
+            (14, Some(1_300), true),
+        ]
+    );
 }
 
 #[test]
@@ -679,6 +716,7 @@ fn ticks_date_the_exception_packets() {
             function: Function::Entered,
             cycles: 40,
             delayed: None,
+            shared: false,
         }]
     );
     // The exit dated by a delayed timestamp: it came after the entry's, at 10.
@@ -991,12 +1029,14 @@ fn ticks_date_a_capture_of_swo_alone() {
                 function: Function::Entered,
                 cycles: 2_078,
                 delayed: None,
+                shared: false,
             },
             Exception {
                 number: 16,
                 function: Function::Exited,
                 cycles: 2_083,
                 delayed: Some(2_078),
+                shared: false,
             }
         ]
     );

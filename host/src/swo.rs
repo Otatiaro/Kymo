@@ -258,13 +258,14 @@ pub fn date(bytes: &[u8], anchor: u8, watches: &[Watch], expected: &[Expected]) 
                 _ => dated.dropped.push((watch, from.cycles)),
             }
         }
-        for (number, function, itm, delayed) in between.iter().filter_map(exception) {
+        for (number, function, itm, delayed, shared) in between.iter().filter_map(exception) {
             match itm {
                 Some(itm) if sound => dated.exceptions.push(Exception {
                     number,
                     function,
                     cycles: from.cycles + itm as i64 - itm_of(start),
                     delayed: delayed.map(|before| from.cycles + before as i64 - itm_of(start)),
+                    shared,
                 }),
                 _ => dated.exceptions_dropped += 1,
             }
@@ -307,6 +308,7 @@ fn read(bytes: &[u8]) -> (Vec<Item>, usize) {
                 itm: None,
                 alone: false,
                 delayed: None,
+                shared: false,
             });
             continue;
         }
@@ -315,14 +317,35 @@ fn read(bytes: &[u8]) -> (Vec<Item>, usize) {
             Packet::Timestamp { delta, control } => {
                 let before = clock;
                 clock += u64::from(delta) + 1;
+                // A synchronous timestamp that dates several packets: exact
+                // for an exception's exit and the return that follows it,
+                // the core's own pair; the others came between it and the
+                // timestamp before.
+                let exit_and_return = since == 2
+                    && matches!(
+                        waiting.as_slice(),
+                        &[exit, back] if matches!(
+                            (&stream[exit], &stream[back]),
+                            (
+                                Item::Dated { what: What::Exception { function: Function::Exited, .. }, .. },
+                                Item::Dated { what: What::Exception { function: Function::Returned, .. }, .. },
+                            )
+                        )
+                    );
+                let shared = control == 0 && since > 1 && !exit_and_return;
                 for &item in &waiting {
                     if let Item::Dated {
-                        itm, alone, delayed, ..
+                        itm,
+                        alone,
+                        delayed,
+                        shared: dated_shared,
+                        ..
                     } = &mut stream[item]
                     {
                         *itm = Some(clock);
                         *alone = control == 0 && since == 1;
-                        *delayed = (control != 0).then_some(before);
+                        *delayed = (control != 0 || shared).then_some(before);
+                        *dated_shared = shared;
                     }
                 }
                 waiting.clear();
@@ -354,16 +377,21 @@ fn sample(item: &Item, watches: &[Watch]) -> Option<(usize, u32, Option<u64>)> {
     }
 }
 
-/// The exception packet `item` is: its number, its function, the ITM's
-/// clock that dates it, and the clock before when that timestamp is delayed.
-fn exception(item: &Item) -> Option<(u16, Function, Option<u64>, Option<u64>)> {
+/// An exception packet as dating reads it: its number, its function, the
+/// ITM's clock that dates it, the clock before when that timestamp is
+/// delayed or shared, and whether it is shared.
+type ExceptionItem = (u16, Function, Option<u64>, Option<u64>, bool);
+
+/// The exception packet `item` is.
+fn exception(item: &Item) -> Option<ExceptionItem> {
     match *item {
         Item::Dated {
             what: What::Exception { number, function },
             itm,
             delayed,
+            shared,
             ..
-        } => Some((number, function, itm, delayed)),
+        } => Some((number, function, itm, delayed, shared)),
         _ => None,
     }
 }
@@ -529,13 +557,14 @@ pub fn tick(bytes: &[u8], reads: &[Read], watches: &[Watch], ctrl: Option<u32>, 
                 None => dropped.push((watch, Some(ticked.segments.len()), from)),
             }
         }
-        for (number, function, itm, delayed) in between.iter().filter_map(exception) {
+        for (number, function, itm, delayed, shared) in between.iter().filter_map(exception) {
             match itm {
                 Some(itm) => segment.exceptions.push(Exception {
                     number,
                     function,
                     cycles: at(itm),
                     delayed: delayed.map(at),
+                    shared,
                 }),
                 None => ticked.exceptions_dropped += 1,
             }
@@ -691,13 +720,15 @@ pub struct Segment {
 enum Item {
     /// A packet the timestamp after it dates, the ITM's clock at that
     /// timestamp, whether it is synchronous and dates this packet alone, and
-    /// when the timestamp is delayed (its control not 0), the clock at the
-    /// timestamp before it: the packet came between the two.
+    /// when the timestamp is delayed (its control not 0) or `shared` (it
+    /// dates other packets too, but an exception's exit and its return), the
+    /// clock at the timestamp before it: the packet came between the two.
     Dated {
         what: What,
         itm: Option<u64>,
         alone: bool,
         delayed: Option<u64>,
+        shared: bool,
     },
     /// An overflow or a malformed packet: packets may be missing.
     Broken,
@@ -728,12 +759,16 @@ pub struct Exception {
     pub number: u16,
     pub function: Function,
     pub cycles: i64,
-    /// When its timestamp is delayed (its control not 0), the cycles of the
-    /// timestamp before: the packet came between them and `cycles`, which
-    /// may be late by up to hundreds of cycles. A control of 2 or 3 says the
-    /// packet itself was delayed: the exception may then precede even the
-    /// timestamp before, a case no board has shown yet.
+    /// When its timestamp is delayed (its control not 0), or `shared`, the
+    /// cycles of the timestamp before: the packet came between them and
+    /// `cycles`, which may be late by up to hundreds of cycles. A control of
+    /// 2 or 3 says the packet itself was delayed: the exception may then
+    /// precede even the timestamp before, a case no board has shown yet.
     pub delayed: Option<i64>,
+    /// Whether its timestamp, synchronous, dates other packets too, but for
+    /// an exception's exit and the return that follows it, which the core
+    /// sends together.
+    pub shared: bool,
 }
 
 /// The samples of a stream, dated.
@@ -914,6 +949,7 @@ pub fn alone(catalogue: &Catalogue, dwt: &Dwt, bytes: &[u8], reads: &[Read], clo
             segment.exceptions.iter().map(|exception| Exception {
                 cycles: segment.origin + exception.cycles,
                 delayed: exception.delayed.map(|before| segment.origin + before),
+                shared: exception.shared,
                 ..*exception
             })
         })

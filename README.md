@@ -376,11 +376,15 @@ a delay that ran out; a fault in an exception no handler was entered for is
 in the SWO's handler for it. In a cause or a context, a handler the SWO traces
 is named by its interrupt alone, `handler:TIM2`, whether the adapter traces it
 too or not: a cause reads the same in both configurations, and a `kymo check`
-rule on it holds for both. Outside the coverage, before the first anchor and
-in the gaps, a handler the adapter does not trace hides in the context it
-interrupts. An exception packet the ITM dates by a delayed timestamp
-(`delayed <cycles>` in `kymo decode`, the timestamp before it) came between
-the two: its handler only may run there, and what comes there is the
+rule on it holds for both. A handler's own group in `stats` and `check` keeps
+its handler's name where it is known, `TIM2 (TIM2_IRQHandler)`, so a rule on
+that group depends on the configuration. Outside the coverage, before the
+first anchor and in the gaps, a handler the adapter does not trace hides in
+the context it interrupts. An exception packet the ITM dates by a delayed
+timestamp, or by a timestamp it shares with other packets (but an exit and
+the return after it, which the core sends together), came between that
+timestamp and the one before (`delayed <cycles>` or `shared <cycles>` in
+`kymo decode`): its handler only may run there, and what comes there is the
 innermost handler's that surely runs, or else the adapter's context;
 `decode --meaning` and `stats` warn of how many it leaves uncertain. The MCP
 server's `context` lists the SWO's handlers open at the instant, and

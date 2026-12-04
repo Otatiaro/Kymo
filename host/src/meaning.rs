@@ -56,7 +56,7 @@
 //! has open, the kernel's left out (`Dialect::kernel`). A wake in the
 //! dialect's tick, when it is the innermost one, is by a delay that ran out.
 //! A fault in an exception with no handler entered is in the SWO's handler
-//! for it, when the SWO saw it run. A bound a delayed timestamp dates may be
+//! for it, when the SWO saw it run. A bound a delayed or shared timestamp dates may be
 //! late by hundreds of cycles: between it and the timestamp before, the
 //! handler only may run, and what comes there is the innermost handler's
 //! that surely runs, counted as `uncertain`. Outside the coverage, a handler
@@ -759,7 +759,7 @@ pub struct Meaning<'a> {
     /// trace's order, for the SWO to attribute them; emptied once it has.
     sites: Vec<Site>,
     /// The wakes and application events within the SWO's coverage that a
-    /// handler dated by a delayed timestamp leaves uncertain: given to the
+    /// handler dated by a delayed or shared timestamp leaves uncertain: given to the
     /// innermost handler that surely runs, or else left to the adapter.
     pub uncertain: usize,
     /// By task: its activation open, since when, why and by what.
@@ -1125,7 +1125,7 @@ impl<'a> Meaning<'a> {
     /// Gives the wakes and application events that came in a handler the
     /// SWO has open in `lines` and the adapter does not to the SWO's handler,
     /// a wake in the tick's to a delay that ran out (`decide`); those that a
-    /// delayed timestamp leaves uncertain are counted, `uncertain`. A fault
+    /// delayed or shared timestamp leaves uncertain are counted, `uncertain`. A fault
     /// in an exception no handler was entered for is in the SWO's handler
     /// for it, when the SWO saw it run. Swept by cycles: the handlers that may
     /// run at each target, `lines` sorted by the earliest their entry may be.
@@ -1271,13 +1271,13 @@ impl<'a> Meaning<'a> {
     }
 
     /// The warnings of the meaning: the handlers both channels trace, and
-    /// the wakes and application events a delayed timestamp left to the
+    /// the wakes and application events a delayed or shared timestamp left to the
     /// adapter.
     pub fn warnings(&self) -> Vec<String> {
         let mut warnings: Vec<String> = self.double_trace().into_iter().collect();
         if self.uncertain > 0 {
             warnings.push(format!(
-                "wakes and application events a delayed timestamp of the SWO leaves uncertain: {}",
+                "wakes and application events a delayed or shared timestamp of the SWO leaves uncertain: {}",
                 self.uncertain
             ));
         }
