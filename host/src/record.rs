@@ -753,7 +753,14 @@ struct Pass<'a> {
 /// The variable the target sets to its SWO baud rate once its DWT is set to
 /// watch (target/include/kymo/dwt.hpp); zero before.
 const SWO_BAUD: &str = "kymo::dwt::swo_baud";
+/// DWT_CTRL as the program left it (target/include/kymo/dwt.hpp).
+const DWT_CTRL_SET: &str = "kymo::dwt::ctrl_set";
 const DWT_CTRL: u32 = 0xe000_1000;
+const DWT_CYCEVTENA: u32 = 1 << 22;
+/// CYCEVTENA, CYCTAP, POSTINIT and POSTPRESET: the tick's fields.
+const DWT_TICK_FIELDS: u32 = DWT_CYCEVTENA | 1 << 9 | 0xf << 5 | 0xf << 1;
+/// The fields that send packets: SYNCTAP, PCSAMPLENA, EXCTRCENA to CYCEVTENA.
+const DWT_TRACE_ENABLES: u32 = 3 << 10 | 1 << 12 | 0x7f << 16;
 const DWT_COMP0: u32 = 0xe000_1020;
 /// The stride from a comparator's registers to the next one's.
 const DWT_STRIDE: u32 = 16;
@@ -810,9 +817,45 @@ fn begin_swo(target: &mut dyn Target, catalogue: &Catalogue) -> Result<capture::
     if baud == 0 {
         return Err("the program has not called kymo::dwt::start yet".into());
     }
+    if target.connect_rewrites_dwt() {
+        restore_dwt_ctrl(target, catalogue)?;
+    }
     let dwt = read_dwt(target, baud)?;
     target.start_swo(baud)?;
     Ok(dwt)
+}
+
+/// Puts back DWT_CTRL as the program left it, `kymo::dwt::ctrl_set`, where
+/// the probe's connection rewrote it: the only write of a recording. The
+/// tick's counter fields first, with the tick off: POSTINIT takes only then.
+fn restore_dwt_ctrl(target: &mut dyn Target, catalogue: &Catalogue) -> Result<()> {
+    let address = catalogue
+        .symbols
+        .object(DWT_CTRL_SET)
+        .and_then(|address| u32::try_from(address).ok())
+        .ok_or(
+            "the probe's connection turned the DWT's trace off, and the image has no kymo::dwt::ctrl_set to restore it",
+        )?;
+    put_back_dwt_ctrl(target, address)
+}
+
+/// Writes DWT_CTRL as the word at `address` holds it, unless it is 0 (before
+/// kymo::dwt::start()) or DWT_CTRL already holds it: the program's own three
+/// writes, the tick off and its fields cleared, its fields, then the tick on.
+/// What does not hold is warned of.
+fn put_back_dwt_ctrl(target: &mut dyn Target, address: u32) -> Result<()> {
+    let set = target.read_word(address)?;
+    if set == 0 || target.read_word(DWT_CTRL)? == set {
+        return Ok(());
+    }
+    for word in [set & !DWT_TICK_FIELDS, set & !DWT_CYCEVTENA, set] {
+        target.write_word(DWT_CTRL, word)?;
+    }
+    let now = target.read_word(DWT_CTRL)?;
+    if now & DWT_TRACE_ENABLES != set & DWT_TRACE_ENABLES {
+        eprintln!("warning: DWT_CTRL reads {now:#010x} once put back as {set:#010x}: SWO may miss packets");
+    }
+    Ok(())
 }
 
 /// The host time, in nanoseconds since the Unix epoch.

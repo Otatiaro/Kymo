@@ -50,8 +50,10 @@ use std::collections::HashMap;
 
 /// The most the ITM's cycles between two anchors may differ from their
 /// events' cycles: the local timestamps are emitted late by a few cycles,
-/// and no packet is lost without a larger difference.
-pub const TOLERANCE: i64 = 8;
+/// up to 3 measured at 8 MHz and 9 at 250 MHz on STM32H5s. A timestamp lost
+/// with no overflow said shifts the stretch by its delta (1 428 cycles, the
+/// one seen); one of 16 cycles or less passes unseen, a date that far off.
+pub const TOLERANCE: i64 = 16;
 
 /// DWT_DEVARCH.ARCHID of an ARMv8-M DWT; RAZ on ARMv7-M.
 const ARMV8M: u32 = 0x1a02;

@@ -136,7 +136,11 @@ if(KYMO_OPSY_BOARD)
 	endif()
 	get_directory_property(OPSY_CPU_FLAGS DIRECTORY ${KYMO_OPSY_DIR}/tests/qemu DEFINITION OPSY_CPU_FLAGS)
 	get_directory_property(OPSY_ROOT DIRECTORY ${KYMO_OPSY_DIR}/tests/qemu DEFINITION OPSY_ROOT)
-	set(OPSY_LINKER_SCRIPT_PATH ${KYMO_OPSY_DIR}/tests/qemu/bench/stm32h563zi.ld)
+	# Another chip of the STM32H5 family, for measuring: its memories
+	# (board/stm32h523.ld), with board.cpp's KYMO_BOARD_HSI.
+	set(KYMO_OPSY_BOARD_LINKER "${KYMO_OPSY_DIR}/tests/qemu/bench/stm32h563zi.ld" CACHE FILEPATH
+		"The board image's linker script")
+	set(OPSY_LINKER_SCRIPT_PATH ${KYMO_OPSY_BOARD_LINKER})
 	find_program(KYMO_PROBE_RS probe-rs)
 	# opsy_board, and opsy_board_swo, which leaves the handlers to SWO alone
 	# (KYMO_BOARD_INTERRUPTS_ON_SWO): the interrupts family off.

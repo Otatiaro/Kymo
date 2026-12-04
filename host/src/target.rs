@@ -22,12 +22,25 @@ pub trait Target {
     /// probe alone is set: the target's trace configuration is its own.
     fn start_swo(&mut self, baud: u32) -> Result<()> {
         let _ = baud;
-        Err("this backend does not read SWO: use probe-rs".into())
+        Err("this backend does not read SWO: use probe-rs or jlink".into())
     }
 
     /// The SWO bytes received since the last call.
     fn read_swo(&mut self) -> Result<Vec<u8>> {
         Ok(Vec::new())
+    }
+
+    /// Whether the probe's connection rewrites DWT_CTRL, the trace the
+    /// program set with it: the J-Link library does.
+    fn connect_rewrites_dwt(&self) -> bool {
+        false
+    }
+
+    /// Writes a word of target memory; only where the connection undid
+    /// something the program set (`connect_rewrites_dwt`).
+    fn write_word(&mut self, address: u32, value: u32) -> Result<()> {
+        let _ = (address, value);
+        Err("this backend writes nothing to the target".into())
     }
 
     fn read_word(&mut self, address: u32) -> Result<u32> {

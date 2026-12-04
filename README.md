@@ -344,12 +344,17 @@ exception packets a period, 105 KB/s) through an ST-Link V3: at an 8 MHz core,
 sets anchors aside, starts the coverage later and leaves a few wakes
 uncertain (4 and 78 in 30 s). At 250 MHz the same program overflows the ITM at
 every rate from 2.5 to 12.5 MBd, though the 160 KB/s received are an eighth of
-12.5 MBd, and the probe receives nothing at 25 MBd: SWO dates almost no
+12.5 MBd, and the ST-Link receives nothing at 25 MBd: SWO dates almost no
 exception there. Without `ticks()` it still overflows, about 1 000 times a
 second at 12.5 MBd. ITM_TCR's timestamp prescaler is no way out: it needs
 SWOENA, which holds the timestamps' counter in reset while the line is idle,
-so they no longer add up to the cycles. An overflowing ITM drops packets and
-says so; it never stalls the core.
+so they no longer add up to the cycles. What keeps up at 250 MHz is a faster
+link: through a J-Link Pro at 25 MBd, on an STM32H523 running the same program,
+SWO overflows 22 times in 30 s without `ticks()`, and dates 519 239 exception
+packets, 66 lost; with `ticks()` it overflows 527 times and loses half of
+them. The J-Link Pro V4 drops its USB link at 50 MBd, and at times at 25 MBd
+or below. An overflowing ITM drops packets and says so; it never stalls the
+core.
 
 `kymo::dwt::ticks()`, called after `start()`, sends a tick on SWO every 16384
 cycles, the longest period, which keeps the load lowest; `ticks<Cycles>()`
@@ -360,9 +365,18 @@ by the ticks alone when the probe cannot read the target. 40 bytes of flash, no
 stack. A tick is about 4 bytes, so the load follows the core clock: 2 KB/s at
 8 MHz, 60 KB/s at 250 MHz.
 
-With the probe-rs backend, `kymo record` reads the DWT's configuration once
-`start()` has run, receives SWO beside the ring and keeps both in the capture;
-it writes nothing to the target. Each watched variable is a curve named after
+With the probe-rs or J-Link backend, `kymo record` reads the DWT's
+configuration once `start()` has run, receives SWO beside the ring and keeps
+both in the capture; through probe-rs it writes nothing to the target.
+SEGGER's J-Link library rewrites DWT_CTRL as it connects, the exceptions'
+trace and the tick off, and no command string keeps it from it:
+`kymo record` then puts back `kymo::dwt::ctrl_set`, DWT_CTRL as the program
+left it, unless it already reads so: its only writes, and it warns when they
+do not hold. On the STM32H523 measured (J-Link library V9.94), record with
+`--chip Cortex-M33`: the chip's own J-Link script left DBGMCU_CR at 0 at
+times, the trace clock off, and an access to the TPIU without that clock
+stalled the chip's debug bus until a power cycle. The J-Link's rate must be
+one it receives, within 3 %: `record` checks it against the probe's. Each watched variable is a curve named after
 its symbol and read as its type says: a `value` group of `kymo stats`, which
 a rule of `kymo check` bounds with no `detail`. A sample is dated from the anchor before it; a
 stretch between two anchors whose SWO cycles disagree with the ring's, that
@@ -373,10 +387,9 @@ some, what comes before the first is dated from the anchor before, what comes
 after the last from the anchor after, and only between them is a gap. That
 holds unless a stretch with no loss disagrees with its anchors, a clock that
 does not count the cycles, and when the two sides fit between their anchors;
-else the stretch is a gap whole. At 250 MHz on OpSy's board image, no stretch
-is free of loss: what is dated around the overflows, under 0.4 % of the
-exceptions, rests on the ITM's clock counting the core's, as `start()` sets
-it and as it does at 8 MHz.
+else the stretch is a gap whole. The anchors agree within 16 cycles: their
+dates jitter by up to 3 cycles at 8 MHz and 9 at 250 MHz, measured on
+STM32H5s, and the least loss seen without an overflow is 1 428 cycles.
 
 The exceptions SWO traces are handlers of their own in `decode --meaning`,
 `stats` and `check`, one per exception, named by the interrupt and then the
@@ -422,9 +435,11 @@ An application that calls `exceptions()` may then leave the handlers to SWO:
 traced twice. It is the application's choice, not a default: a core without
 SWO (Cortex-M0, M0+), a probe that does not receive it, a link that does not
 keep up, or a handler that matters before the first anchor keeps the family.
-At 250 MHz on the NUCLEO-H563ZI, where SWO dates no exception (above), the
-wakes in handlers lose their causes to the tasks they interrupt; there, keep
-the family. A cause names a handler by its interrupt alone only where SWO
+At 250 MHz through an ST-Link V3, where SWO dates almost no exception
+(above), the wakes in handlers lose their causes to the tasks they interrupt;
+there, keep the family. Through a J-Link at 25 MBd without `ticks()`, 98.6 %
+of the timer's wakes on the STM32H523 are the handler's, the rest outside
+SWO's coverage, before the first anchor or after the last. A cause names a handler by its interrupt alone only where SWO
 dates its exceptions. What it saves follows the
 share of the interrupts family in the ring: on OpSy's board image
 (`target/opsy/tests/board`, a 1 kHz timer with a nested interrupt, an 8 MHz

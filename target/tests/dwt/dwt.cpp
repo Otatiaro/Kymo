@@ -162,7 +162,12 @@ void test_main()
 		fail("anchor() took a comparator QEMU does not model");
 	if (dwt_watch())
 		fail("watch() took a comparator QEMU does not model");
+	// What each call sets, published whatever QEMU's DWT_CTRL reads back.
 	dwt_exceptions();
+	if ((kymo::dwt::ctrl_set.load(std::memory_order_relaxed) & 0x10000U) == 0)
+		fail("ctrl_set misses the exceptions' trace");
 	dwt_ticks();
+	if ((kymo::dwt::ctrl_set.load(std::memory_order_relaxed) & 0x4003FEU) != 0x4003FEU)
+		fail("ctrl_set misses the tick");
 	qemu::finish(true);
 }

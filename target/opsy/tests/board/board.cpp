@@ -30,7 +30,9 @@
  * KYMO_BOARD_SWO_BAUD sets its baud rate, which divides the core clock;
  * KYMO_BOARD_NO_TICKS leaves the DWT's tick off; KYMO_BOARD_CORE_250MHZ runs
  * the core at 250 MHz on PLL1 from the HSE, the timer's period still a
- * millisecond.
+ * millisecond; KYMO_BOARD_HSI takes the HSI instead of the HSE, for a board
+ * of the STM32H5 family with no clock on its HSE (KYMO_OPSY_BOARD_LINKER
+ * then gives its memories).
  *
  * Built without NDEBUG: the idle task spins on NOP, and the probe can read
  * the ring while nothing runs.
@@ -109,6 +111,7 @@ std::uint32_t g_ticks = 0;  ///< periods sampler has not taken yet, under g_lock
 std::uint32_t g_nested = 0; ///< nested interrupts taken
 std::uint32_t g_shared = 0; ///< under g_mutex
 std::int32_t g_position = 0; ///< the last setpoint, watched by the DWT
+std::uint32_t volatile g_dwt_started = 0; ///< 1 once the DWT sends g_position, for board.py
 
 void timer_isr()
 {
@@ -126,14 +129,24 @@ void nested_isr()
 	++g_nested;
 }
 
-/** @brief The core on the HSE, bypassed: the ST-Link's 8 MHz */
+/** @brief The core on the HSE, bypassed: the ST-Link's 8 MHz; or on the HSI */
 void board_clock()
 {
+#ifdef KYMO_BOARD_HSI
+	// The HSI, 64 MHz, divided by 8 for the core, or by 2 for PLL1.
+	reg(rcc_cr) = (reg(rcc_cr) & ~(3u << 3)) | ((core_clock == 8'000'000 ? 3u : 1u) << 3); // HSIDIV
+	while ((reg(rcc_cr) & (1u << 5)) == 0) // HSIDIVF
+	{
+	}
+	[[maybe_unused]] constexpr std::uint32_t pll_source = 0b01u, pll_m = 8u; // 32 MHz / 8
+#else
 	reg(rcc_cr) |= 1u << 18; // HSEBYP
 	reg(rcc_cr) |= 1u << 16; // HSEON
 	while ((reg(rcc_cr) & (1u << 17)) == 0) // HSERDY
 	{
 	}
+	[[maybe_unused]] constexpr std::uint32_t pll_source = 0b11u, pll_m = 2u; // 8 MHz / 2
+#endif
 #ifdef KYMO_BOARD_CORE_250MHZ
 	// The sequence of target/freertos/tests/board/h563_clock.hpp, PLL1 from
 	// the HSE: VOS0, flash at 5 wait states with prefetch, 8 / 2 * 125 / 2.
@@ -147,7 +160,7 @@ void board_clock()
 	while ((reg(flash_acr) & 0xFu) != 5u)
 	{
 	}
-	reg(rcc_pll1cfgr) = 0b11u | (0b10u << 2) | (2u << 8) | (1u << 16); // HSE, 4-8 MHz in, M 2, P out
+	reg(rcc_pll1cfgr) = pll_source | (0b10u << 2) | (pll_m << 8) | (1u << 16); // 4 MHz in, P out
 	reg(rcc_pll1divr) = 124u | (1u << 9);                               // N 125, P 2
 	reg(rcc_cr) |= 1u << 24;                                            // PLL1ON
 	while ((reg(rcc_cr) & (1u << 25)) == 0)                             // PLL1RDY
@@ -161,10 +174,12 @@ void board_clock()
 	SystemCoreClock = core_clock;
 	return;
 #endif
+#ifndef KYMO_BOARD_HSI
 	reg(rcc_cfgr1) = (reg(rcc_cfgr1) & ~7u) | 2u; // SW: HSE
 	while (((reg(rcc_cfgr1) >> 3) & 7u) != 2u)
 	{
 	}
+#endif
 	// LATENCY and WRHIGHFREQ: no wait state, which 8 MHz allows in any voltage
 	// range, where the reset value has three
 	reg(flash_acr) &= ~0x3Fu;
@@ -345,7 +360,6 @@ void start_cycle_counter()
 }
 
 constexpr std::uint32_t dbgmcu_cr = 0x44024004;
-std::uint32_t volatile g_dwt_started = 0; ///< 1 once the DWT sends g_position, for board.py
 
 /**
  * @brief SWO on PB3, which is TRACESWO (AF0) from reset, g_position watched

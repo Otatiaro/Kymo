@@ -1213,6 +1213,50 @@ impl Target for Registers {
     }
 }
 
+/// Registers that keep what is written to them, in order.
+struct Writable(Registers, Vec<(u32, u32)>);
+
+impl Target for Writable {
+    fn read_words(&mut self, address: u32, words: &mut [u32]) -> Result<()> {
+        self.0.read_words(address, words)
+    }
+
+    fn write_word(&mut self, address: u32, value: u32) -> Result<()> {
+        self.1.push((address, value));
+        self.0.0.insert(address, value);
+        Ok(())
+    }
+}
+
+#[test]
+fn dwt_ctrl_is_put_back_as_the_program_left_it() {
+    // A tick and the exceptions' trace: the tick's fields first, CYCEVTENA last.
+    let set = 0x4041_03ff;
+    let mut target = Writable(
+        Registers(BTreeMap::from([(0x2000_0040, set), (0xe000_1000, 0x4000_01e1)])),
+        Vec::new(),
+    );
+    super::put_back_dwt_ctrl(&mut target, 0x2000_0040).unwrap();
+    assert_eq!(
+        target.1,
+        [
+            (0xe000_1000, 0x4001_0001),
+            (0xe000_1000, set & !(1 << 22)),
+            (0xe000_1000, set)
+        ]
+    );
+
+    // Before kymo::dwt::start(), or DWT_CTRL untouched: nothing written.
+    for (published, ctrl) in [(0, 0x4000_01e1), (set, set)] {
+        let mut target = Writable(
+            Registers(BTreeMap::from([(0x2000_0040, published), (0xe000_1000, ctrl)])),
+            Vec::new(),
+        );
+        super::put_back_dwt_ctrl(&mut target, 0x2000_0040).unwrap();
+        assert_eq!(target.1, []);
+    }
+}
+
 #[test]
 fn the_dwt_is_read_by_architecture() {
     use crate::capture::{Comparator, Dwt};
