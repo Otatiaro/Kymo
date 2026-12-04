@@ -7,6 +7,8 @@ mod background;
 mod band;
 mod durations;
 mod filter;
+#[cfg(windows)]
+mod icon;
 mod levels;
 mod listing;
 mod meaning;
@@ -275,6 +277,11 @@ fn run() -> Result<()> {
             .with_title("Kymo"),
         ..Default::default()
     };
+    // Kymo's icons, not eframe's: an empty one leaves the window's to `icon`.
+    #[cfg(windows)]
+    {
+        options.viewport = options.viewport.with_icon(egui::IconData::default());
+    }
     if measure {
         options.wgpu_options.surface.present_mode = eframe::wgpu::PresentMode::AutoNoVsync;
         // The window measured is the size above, not the last one used.
@@ -300,7 +307,10 @@ fn run() -> Result<()> {
                 context.egui_ctx.set_theme(theme);
             }
             #[cfg(windows)]
-            background::set(context, ctx.global_style().visuals.panel_fill);
+            {
+                background::set(context, ctx.global_style().visuals.panel_fill);
+                icon::set(context);
+            }
             if !measure {
                 // An error opening the capture shows in the window.
                 if let Some(storage) = context.storage {
