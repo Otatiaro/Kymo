@@ -38,8 +38,9 @@ class Nest(unittest.TestCase):
         self.assertEqual([line[3:] for line in lines], [(True, 5, 20), (True, 30, 35)])
 
     def test_the_decoded_lines_say_which_packets_are_delayed(self):
-        _, _, packets = oracle.swo("swo 0 100\nexception 10 61 entered\nexception 20 61 exited delayed 12\n")
-        self.assertEqual(packets, [(10, 61, "entered", None), (20, 61, "exited", 12)])
+        _, _, packets = oracle.swo("swo 0 100\nexception 10 61 entered\nexception 20 61 exited delayed 12\n"
+                                   "exception 30 62 entered shared 20\n")
+        self.assertEqual(packets, [(10, 61, "entered", None), (20, 61, "exited", 12), (30, 62, "entered", 20)])
 
 
 class TakeSwo(unittest.TestCase):

@@ -1542,6 +1542,7 @@ pub(crate) fn watched(span: (i64, i64), packets: &[(u16, crate::itm::Function, i
                 function,
                 cycles,
                 delayed: None,
+                shared: false,
             })
             .collect(),
         ..Default::default()
@@ -1989,7 +1990,7 @@ fn a_handler_dated_by_a_delayed_timestamp_decides_nothing() {
         assert_eq!(meaning.uncertain, 1, "{entry}");
         assert_eq!(
             meaning.warnings(),
-            ["wakes and application events a delayed timestamp of the SWO leaves uncertain: 1"]
+            ["wakes and application events a delayed or shared timestamp of the SWO leaves uncertain: 1"]
         );
     }
     // IRQ47's entry, dated 20, may have come at 5, before IRQ46 ran from 12

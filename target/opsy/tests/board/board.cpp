@@ -26,6 +26,11 @@
  * to SWO alone: it disables the interrupts family once SWO traces the
  * exceptions, and the ring holds no isr_enter or isr_exit.
  *
+ * For measuring, not checked by board.py: KYMO_BOARD_NO_SWO leaves SWO off;
+ * KYMO_BOARD_SWO_BAUD sets its baud rate, which divides the core clock;
+ * KYMO_BOARD_CORE_250MHZ runs the core at 250 MHz on PLL1 from the HSE, the
+ * timer's period still a millisecond.
+ *
  * Built without NDEBUG: the idle task spins on NOP, and the probe can read
  * the ring while nothing runs.
  */
@@ -60,8 +65,23 @@ std::uint32_t volatile& reg(std::uint32_t address)
 
 constexpr std::uint32_t timer_irq = 45;  ///< TIM2
 constexpr std::uint32_t nested_irq = 46; ///< TIM3's line, pended from software; TIM3 stays off
+#ifdef KYMO_BOARD_CORE_250MHZ
+constexpr std::uint32_t core_clock = 250'000'000;
+#else
 constexpr std::uint32_t core_clock = 8'000'000;
+#endif
 constexpr std::uint32_t period_cycles = core_clock / 1000;
+#ifdef KYMO_BOARD_SWO_BAUD
+constexpr std::uint32_t swo_baud = KYMO_BOARD_SWO_BAUD;
+#else
+constexpr std::uint32_t swo_baud = 8'000'000;
+#endif
+static_assert(core_clock % swo_baud == 0, "the TPIU divides the core clock by a whole number");
+#ifdef KYMO_BOARD_NO_SWO
+constexpr bool swo_on = false;
+#else
+constexpr bool swo_on = true;
+#endif
 
 /// The timer's level, below OpSy's callable one, at which the nested interrupt sits
 constexpr auto timer_priority = opsy::isr_priority::from_preempt_sub<opsy::preemption_bits>(opsy::opsy_preemption + 2, 0);
@@ -108,6 +128,33 @@ void board_clock()
 	while ((reg(rcc_cr) & (1u << 17)) == 0) // HSERDY
 	{
 	}
+#ifdef KYMO_BOARD_CORE_250MHZ
+	// The sequence of target/freertos/tests/board/h563_clock.hpp, PLL1 from
+	// the HSE: VOS0, flash at 5 wait states with prefetch, 8 / 2 * 125 / 2.
+	constexpr std::uint32_t pwr_voscr = 0x44020810, pwr_vossr = 0x44020814;
+	constexpr std::uint32_t rcc_cfgr2 = 0x44020C20, rcc_pll1cfgr = 0x44020C28, rcc_pll1divr = 0x44020C34;
+	reg(pwr_voscr) = 3u << 4; // VOS0
+	while ((reg(pwr_vossr) & (1u << 3)) == 0) // VOSRDY
+	{
+	}
+	reg(flash_acr) = 5u | (2u << 4) | (1u << 8); // LATENCY 5, WRHIGHFREQ 2, PRFTEN
+	while ((reg(flash_acr) & 0xFu) != 5u)
+	{
+	}
+	reg(rcc_pll1cfgr) = 0b11u | (0b10u << 2) | (2u << 8) | (1u << 16); // HSE, 4-8 MHz in, M 2, P out
+	reg(rcc_pll1divr) = 124u | (1u << 9);                               // N 125, P 2
+	reg(rcc_cr) |= 1u << 24;                                            // PLL1ON
+	while ((reg(rcc_cr) & (1u << 25)) == 0)                             // PLL1RDY
+	{
+	}
+	reg(rcc_cfgr2) = 0; // every prescaler at 1
+	reg(rcc_cfgr1) = (reg(rcc_cfgr1) & ~7u) | 3u; // SW: PLL1
+	while (((reg(rcc_cfgr1) >> 3) & 7u) != 3u)
+	{
+	}
+	SystemCoreClock = core_clock;
+	return;
+#endif
 	reg(rcc_cfgr1) = (reg(rcc_cfgr1) & ~7u) | 2u; // SW: HSE
 	while (((reg(rcc_cfgr1) >> 3) & 7u) != 2u)
 	{
@@ -296,14 +343,16 @@ std::uint32_t volatile g_dwt_started = 0; ///< 1 once the DWT sends g_position, 
 
 /**
  * @brief SWO on PB3, which is TRACESWO (AF0) from reset, g_position watched
- *        every exception traced and a tick every 16384 cycles: 8 MBd, which
- *        their load needs
+ *        every exception traced and a tick every 16384 cycles: 8 MBd by
+ *        default, which their load needs at 8 MHz
  */
 void start_swo()
 {
+	if constexpr (!swo_on)
+		return;
 	reg(dbgmcu_cr) |= (1u << 5) | (1u << 4); // TRACE_EN, TRACE_IOEN; TRACE_MODE 0: asynchronous
 	bool const early = kymo::dwt::anchor(trace_ring); // refused: SWO not started
-	kymo::dwt::start({.trace_clock = core_clock, .baud = 8'000'000});
+	kymo::dwt::start({.trace_clock = core_clock, .baud = swo_baud});
 	if (!early && kymo::dwt::anchor(trace_ring) && kymo::dwt::watch(g_position))
 	{
 		kymo::dwt::exceptions();

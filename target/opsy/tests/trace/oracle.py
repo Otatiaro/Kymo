@@ -336,8 +336,9 @@ def swo(decoded: str) -> tuple[list[tuple], list[tuple], list[tuple]]:
     """The stretches of the SWO's coverage, (from, to) in cycles: from its
     first anchor to its last, less its gaps; the gaps; and its exception
     packets, (cycles, number, function, before), in the order of the
-    stream, `before` the cycles of the timestamp before when a delayed
-    timestamp dates the packet, which came between the two, else None."""
+    stream, `before` the cycles of the timestamp before when a delayed or
+    shared timestamp dates the packet, which came between the two, else
+    None."""
     span, gaps, packets = None, [], []
     for words in (line.split() for line in decoded.splitlines()):
         if words[:1] == ["swo"]:
@@ -345,7 +346,8 @@ def swo(decoded: str) -> tuple[list[tuple], list[tuple], list[tuple]]:
         elif words[:1] == ["gap"]:
             gaps.append((int(words[1]), int(words[2])))
         elif words[:1] == ["exception"]:
-            before = int(words[5]) if words[4:5] == ["delayed"] else None
+            # Dated by a delayed timestamp, or by one it shares (decode says which).
+            before = int(words[5]) if words[4:5] in (["delayed"], ["shared"]) else None
             packets.append((int(words[1]), int(words[2]), words[3], before))
     covered = []
     if span is not None:

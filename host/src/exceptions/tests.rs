@@ -11,6 +11,7 @@ fn packets(list: &[(u16, Function, i64)]) -> Vec<Exception> {
             function,
             cycles,
             delayed: None,
+            shared: false,
         })
         .collect()
 }
