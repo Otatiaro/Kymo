@@ -5,7 +5,8 @@
 //! shows it taking the image of the size it asks for; elsewhere, the image of
 //! 256 px, which the desktop scales. A Linux desktop that takes its icons
 //! from the installed ones (Wayland's) finds them by the window's app id,
-//! `kymo-ui`, the name of `host/assets/kymo-ui.desktop`.
+//! `kymo-ui`, the name of the menu entry `--register` installs
+//! (`host/assets/kymo-ui.desktop`).
 
 use eframe::egui::{IconData, ViewportBuilder};
 

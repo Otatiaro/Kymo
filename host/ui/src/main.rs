@@ -14,6 +14,7 @@ mod meaning;
 mod names;
 mod palette;
 mod panel;
+mod register;
 mod spans;
 mod timeline;
 mod values;
@@ -31,6 +32,7 @@ usage: kymo-ui [<capture>] [--elf <file or URL>] [--clock <Hz>] [--svd <file>] [
                [--value <event.field|variable>]... [--measure]
                [--at <instant> [--zoom <duration>] | --from <instant> --to <instant>]
                [--note <text>]
+       kymo-ui --register | --unregister
 
 Shows a capture made by kymo record --out, read with the ELF it holds or
 names, or the one --elf gives; an http(s) URL is fetched. Without a
@@ -183,6 +185,12 @@ of names.
   --measure     prints the time to read the capture and build the timeline,
                 shows the whole capture then the narrowest view, 300 frames
                 each without vsync, prints the frame times and quits
+  --register    makes this kymo-ui, where it is, the application of .kcap
+                files for the user running it, with Kymo's icon on them, no
+                elevation needed: on Windows, the user's file classes (a
+                choice made in Windows' own dialog stays theirs); on Linux,
+                under ~/.local/share, the menu entry, the type and the icons
+  --unregister  undoes --register
 ";
 
 fn main() -> ExitCode {
@@ -205,6 +213,20 @@ fn run() -> Result<()> {
     let mut values = Vec::new();
     let (mut at, mut zoom, mut from, mut to, mut note) = (None, None, None, None, None);
     let mut arguments = std::env::args().skip(1);
+    // Alone, they do their work and quit, the window never opened.
+    let alone: Vec<String> = std::env::args().skip(1).collect();
+    match alone.iter().map(String::as_str).collect::<Vec<_>>().as_slice() {
+        ["--register"] => return register::register().map(|done| println!("{done}")),
+        ["--unregister"] => return register::unregister().map(|done| println!("{done}")),
+        arguments
+            if arguments
+                .iter()
+                .any(|&argument| argument == "--register" || argument == "--unregister") =>
+        {
+            return Err(format!("--register and --unregister go alone\n\n{USAGE}").into());
+        }
+        _ => {}
+    }
     while let Some(argument) = arguments.next() {
         let mut instant = |name: &str| -> Result<Instant> {
             let text = arguments
