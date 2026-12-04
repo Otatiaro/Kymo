@@ -9,7 +9,8 @@ publish = false
 [workspace]
 members = [".", "ui"]
 
-# The version of kymo and kymo-ui, which a release's tag gives (release.yml).
+# The version of kymo and kymo-ui: 0.0.0 in a build of the repository, the
+# release's in a release, given at its build (.github/release.sh).
 [workspace.package]
 version = "0.0.0"
 edition = "2024"

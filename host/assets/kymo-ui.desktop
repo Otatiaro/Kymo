@@ -8,3 +8,4 @@ Icon=kymo-ui
 Terminal=false
 Categories=Development;Debugger;
 StartupWMClass=kymo-ui
+MimeType=application/x-kymo-capture;

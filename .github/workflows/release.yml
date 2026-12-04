@@ -1,27 +1,102 @@
 name: Release
 
-# A tag v<version> pushed: the host, kymo and kymo-ui, tested, built for each
-# platform the README names, packed with the README, the licence and the
-# JSON schemas of stats and check, and published as the tag's release with
-# the SHA-256 of each archive. The tag must match the workspace's version in
-# host/Cargo.toml, which both take. Linux builds on Ubuntu 24.04
-# runners, in an Ubuntu 22.04 container, for its older glibc; kymo needs
-# libudev at run time there. The actions are pinned by commit: the
-# publishing job may write to the repository.
+# Continuous delivery: each push to main whose Target workflow passes is
+# released, at the version .github/version.sh gives it (SemVer, from the last
+# tag and the +semver: words of the commits since). The host, kymo and
+# kymo-ui, tested, built for each platform the README names, packed with the
+# README, the licence and the JSON schemas, a Debian package for each Linux
+# architecture, all published as the release v<version> of the commit, with
+# the SHA-256 of each file. host/Cargo.toml keeps 0.0.0: the version is given
+# at the build. Linux builds on Ubuntu 24.04 runners, in an Ubuntu 22.04
+# container, for its older glibc.
+#
+# A pull request that changes the release's own files builds it all, at the
+# version it would take, and publishes nothing. Run by hand, on main it
+# releases main's head as a push would, CI's result aside; on another
+# branch it builds all, and publishes nothing. The actions are pinned by
+# commit: the publishing job may write to the repository.
 
 on:
-  push:
-    tags: ['v*']
+  workflow_run:
+    workflows: [Target]
+    types: [completed]
+    branches: [main]
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/release.sh'
+      - '.github/deb.sh'
+      - '.github/version.sh'
+      - '.github/workflows/release.yml'
+      - 'host/assets/**'
+  workflow_dispatch:
 
 permissions:
   contents: read
+
+# One release at a time, pushed or by hand, each from the tags the one
+# before left.
+concurrency:
+  group: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && 'release' || format('release-{0}', github.ref) }}
+  cancel-in-progress: false
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  version:
+    name: Version
+    runs-on: ubuntu-latest
+    if: >
+      github.event_name != 'workflow_run' ||
+      (github.event.workflow_run.conclusion == 'success' && github.event.workflow_run.event == 'push')
+    outputs:
+      version: ${{ steps.version.outputs.version }}
+      commit: ${{ steps.version.outputs.commit }}
+      build: ${{ steps.version.outputs.build }}
+      publish: ${{ steps.version.outputs.publish }}
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+          fetch-depth: 0
+
+      # On main, the commit tested is not released if a later push changes
+      # the host or the target: that push, released after it, carries it.
+      - name: The version
+        id: version
+        env:
+          EVENT: ${{ github.event_name }}
+          REF: ${{ github.ref }}
+        run: |
+          set -euo pipefail
+          commit=$(git rev-parse HEAD)
+          version=$(.github/version.sh "$commit")
+          build=false
+          publish=false
+          if [ "$EVENT" = pull_request ] || [ "$REF" != refs/heads/main ]; then
+            build=true
+            version=${version:-0.0.0}
+          elif [ -z "$version" ]; then
+            echo "no commit since the last tag asks for a release"
+          elif [ -n "$(git log --format=%H "$commit..origin/main" -- host target)" ]; then
+            echo "main changed the host or the target after $commit: the next release carries it"
+          else
+            build=true
+            publish=true
+          fi
+          echo "$commit: version ${version:-none}, build $build, publish $publish"
+          {
+            echo "version=$version"
+            echo "commit=$commit"
+            echo "build=$build"
+            echo "publish=$publish"
+          } >> "$GITHUB_OUTPUT"
+
   linux:
     name: Build (${{ matrix.name }})
+    needs: version
+    if: needs.version.outputs.build == 'true'
     runs-on: ${{ matrix.os }}
     container: ubuntu:22.04
     strategy:
@@ -33,19 +108,21 @@ jobs:
           - name: linux-arm64
             os: ubuntu-24.04-arm
     steps:
-      - name: Install the build tools, libudev and Rust
+      - name: Install the build tools and Rust
         run: |
           set -eu
           apt-get update
-          DEBIAN_FRONTEND=noninteractive apt-get install -y curl ca-certificates build-essential pkg-config libudev-dev
+          DEBIAN_FRONTEND=noninteractive apt-get install -y curl ca-certificates build-essential pkg-config
           curl -sSf https://sh.rustup.rs | sh -s -- -y --profile minimal
           echo "$HOME/.cargo/bin" >> "$GITHUB_PATH"
 
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ needs.version.outputs.commit }}
 
       - name: Test, build and pack
         shell: bash
-        run: .github/release.sh "${{ matrix.name }}" ""
+        run: .github/release.sh "${{ matrix.name }}" "" "${{ needs.version.outputs.version }}"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -54,13 +131,17 @@ jobs:
 
   windows:
     name: Build (windows-x86_64)
+    needs: version
+    if: needs.version.outputs.build == 'true'
     runs-on: windows-latest
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+        with:
+          ref: ${{ needs.version.outputs.commit }}
 
       - name: Test, build and pack
         shell: bash
-        run: .github/release.sh windows-x86_64 .exe
+        run: .github/release.sh windows-x86_64 .exe "${{ needs.version.outputs.version }}"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -69,7 +150,8 @@ jobs:
 
   publish:
     name: Publish
-    needs: [linux, windows]
+    needs: [version, linux, windows]
+    if: needs.version.outputs.publish == 'true'
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -79,17 +161,21 @@ jobs:
           path: dist
           merge-multiple: true
 
-      # Created once; a job run again replaces the files.
+      # The tag is made with the release, on the commit tested. Created once;
+      # a job run again replaces the files.
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
+          TAG: v${{ needs.version.outputs.version }}
+          COMMIT: ${{ needs.version.outputs.commit }}
         run: |
           set -euo pipefail
           cd dist
-          sha256sum kymo-* > SHA256SUMS
-          if gh release view "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
-            gh release upload "$GITHUB_REF_NAME" ./* --repo "$GITHUB_REPOSITORY" --clobber
+          sha256sum kymo* > SHA256SUMS
+          cat SHA256SUMS
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" > /dev/null 2>&1; then
+            gh release upload "$TAG" ./* --repo "$GITHUB_REPOSITORY" --clobber
           else
-            gh release create "$GITHUB_REF_NAME" ./* --repo "$GITHUB_REPOSITORY" \
-              --title "$GITHUB_REF_NAME" --generate-notes
+            gh release create "$TAG" ./* --repo "$GITHUB_REPOSITORY" \
+              --target "$COMMIT" --title "$TAG" --generate-notes
           fi
