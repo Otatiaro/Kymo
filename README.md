@@ -330,9 +330,16 @@ stack at most.
 exception's entry, exit and return on SWO, with no code in the handlers: 16
 bytes of flash, no stack. The DWT traces all exceptions or none, so SWO's load
 follows the program's interrupts, about 6 bytes per packet with its timestamp.
-**Size the baud rate to that load**: at an 8 MHz core and 1 kHz of interrupts,
-19 packets a period overflow the ITM at 2 MBd, and 8 MBd keeps up. An
-overflowing ITM drops packets and says so; it never stalls the core.
+**Size the baud rate to that load**, measured on OpSy's board image
+(`target/opsy/tests/board`, a 1 kHz timer with a nested interrupt, about 18
+exception packets a period, 105 KB/s) through an ST-Link V3: at an 8 MHz core,
+8 MBd keeps up; 4 and 2 MBd lose no packet but delay more timestamps, which
+sets anchors aside, starts the coverage later and leaves a few wakes
+uncertain (4 and 78 in 30 s). At 250 MHz the same program overflows the ITM at
+every rate from 2.5 to 12.5 MBd, though its 160 KB/s are an eighth of 12.5
+MBd, presumably in the bursts of an interrupt's packets, and the probe
+receives nothing at 25 MBd: SWO dates no exception there. An overflowing ITM
+drops packets and says so; it never stalls the core.
 
 `kymo::dwt::ticks()`, called after `start()`, sends a tick on SWO every 16384
 cycles, the longest period, which keeps the load lowest; `ticks<Cycles>()`
@@ -394,8 +401,12 @@ An application that calls `exceptions()` may then leave the handlers to SWO:
 `kymo::disable(kymo::family::interrupts)` after it, and the adapter's
 `isr_enter` and `isr_exit` leave the ring, with the warning that a handler is
 traced twice. It is the application's choice, not a default: a core without
-SWO (Cortex-M0, M0+), a probe that does not receive it, or a handler that
-matters before the first anchor keeps the family. What it saves follows the
+SWO (Cortex-M0, M0+), a probe that does not receive it, a link that does not
+keep up, or a handler that matters before the first anchor keeps the family.
+At 250 MHz on the NUCLEO-H563ZI, where SWO dates no exception (above), the
+wakes in handlers lose their causes to the tasks they interrupt; there, keep
+the family. A cause names a handler by its interrupt alone only where SWO
+dates its exceptions. What it saves follows the
 share of the interrupts family in the ring: on OpSy's board image
 (`target/opsy/tests/board`, a 1 kHz timer with a nested interrupt, an 8 MHz
 core), the ring holds 24 % fewer events, each handler runs about 65 cycles
@@ -403,9 +414,10 @@ shorter, no slot is lost either way, and the wakes keep their causes; SWO
 carries the same 105 KB/s either way, its exceptions traced in both.
 
 SWO is read on every pass, between two reads of the ring, so the ring is
-drained less often: on an ST-Link V3 at 24 MHz SWD, a read takes about 160 µs
-and the passes drop by about 15 %. A ring that loses slots at the limit loses
-more with SWO.
+drained less often: on an ST-Link V3 at 24 MHz SWD, a read takes about 160 µs.
+On OpSy's board image the passes drop by 3 to 7 % with SWO, at 8 MHz as at
+250 MHz, less than they vary from one run of an image to the next. A ring
+that loses slots at the limit loses more with SWO.
 
 ## Layout
 
