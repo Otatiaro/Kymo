@@ -22,7 +22,7 @@ pub trait Target {
     /// probe alone is set: the target's trace configuration is its own.
     fn start_swo(&mut self, baud: u32) -> Result<()> {
         let _ = baud;
-        Err("this backend does not read SWO: use probe-rs".into())
+        Err("this backend does not read SWO: use probe-rs or jlink".into())
     }
 
     /// The SWO bytes received since the last call.

@@ -6,7 +6,7 @@
 
 use super::{Connection, Result, Target};
 use libloading::Library;
-use std::ffi::{CStr, CString, c_char, c_int};
+use std::ffi::{CStr, CString, c_char, c_int, c_void};
 
 #[cfg(windows)]
 const DEFAULT_PATHS: &[&str] = &[r"C:\Program Files\SEGGER\JLink\JLink_x64.dll"];
@@ -17,6 +17,28 @@ const DEFAULT_PATHS: &[&str] = &["/opt/SEGGER/JLink/libjlinkarm.so", "libjlinkar
 const PATH_VARIABLE: &str = "KYMO_JLINK_LIBRARY";
 
 const INTERFACE_SWD: c_int = 1;
+
+/// JLINKARM_SWO_Control's commands, from JLinkARMDLL.h.
+const SWO_CMD_START: u32 = 0;
+const SWO_CMD_FLUSH: u32 = 2;
+const SWO_CMD_GET_NUM_BYTES: u32 = 10;
+const SWO_CMD_SET_BUFFERSIZE_HOST: u32 = 20;
+const SWO_CMD_SET_BUFFERSIZE_EMU: u32 = 21;
+/// SWO as UART: NRZ, the encoding kymo::dwt::start() sets.
+const SWO_INTERFACE_UART: u32 = 0;
+/// The library's buffer of SWO bytes between two reads: 16 MiB holds more
+/// than a second of a 100 MBd line.
+const SWO_HOST_BUFFER: u32 = 16 << 20;
+/// The probe's own buffer, asked as large as it gives.
+const SWO_PROBE_BUFFER: u32 = 64 << 20;
+
+/// JLINKARM_SWO_START_INFO.
+#[repr(C)]
+struct SwoStart {
+    size_of_struct: u32,
+    interface: u32,
+    speed: u32,
+}
 
 type LogCallback = unsafe extern "C" fn(*const c_char);
 
@@ -33,6 +55,10 @@ struct Api {
     /// (address, count, words, status per word) -> words read, negative on error
     read_u32: unsafe extern "C" fn(u32, u32, *mut u32, *mut u8) -> c_int,
     close: unsafe extern "C" fn(),
+    /// (command, data) -> 0 or more on success, negative on error
+    swo_control: unsafe extern "C" fn(u32, *mut c_void) -> c_int,
+    /// (bytes, offset, count in and out)
+    swo_read: unsafe extern "C" fn(*mut u8, u32, *mut u32),
 }
 
 impl Api {
@@ -51,6 +77,8 @@ impl Api {
                 connect: *library.get(b"JLINKARM_Connect")?,
                 read_u32: *library.get(b"JLINKARM_ReadMemU32")?,
                 close: *library.get(b"JLINKARM_Close")?,
+                swo_control: *library.get(b"JLINKARM_SWO_Control")?,
+                swo_read: *library.get(b"JLINKARM_SWO_Read")?,
             })
         }
     }
@@ -103,6 +131,10 @@ impl JLinkTarget {
             // No dialog box: a bench runs unattended.
             target.command("SetBatchMode = 1")?;
             target.command("SuppressInfoUpdateFW")?;
+            // The target's debug setup is its own: by default the library
+            // clears DEMCR and DWT_CTRL on close, the trace the program
+            // started on SWO with them.
+            target.command("SetSkipDebugDeInit = 1")?;
             target.command(&format!("Device = {chip}"))?;
             (target.api.select_interface)(INTERFACE_SWD);
             (target.api.set_speed)(connection.speed_khz);
@@ -165,6 +197,47 @@ impl Target for JLinkTarget {
             return Err(format!("J-Link read at {address:#010x} returned {read}").into());
         }
         Ok(())
+    }
+
+    /// The probe's SWO capture alone: JLINKARM_SWO_Control does not write the
+    /// target's TPIU, DWT or ITM, unlike JLINKARM_SWO_EnableTarget.
+    fn start_swo(&mut self, baud: u32) -> Result<()> {
+        for (command, size) in [
+            (SWO_CMD_SET_BUFFERSIZE_HOST, SWO_HOST_BUFFER),
+            (SWO_CMD_SET_BUFFERSIZE_EMU, SWO_PROBE_BUFFER),
+        ] {
+            let mut size = size;
+            // SAFETY: the command reads a U32 through the pointer.
+            unsafe { (self.api.swo_control)(command, (&raw mut size).cast()) };
+        }
+        let mut start = SwoStart {
+            size_of_struct: size_of::<SwoStart>() as u32,
+            interface: SWO_INTERFACE_UART,
+            speed: baud,
+        };
+        // SAFETY: the command reads a JLINKARM_SWO_START_INFO through the pointer.
+        let status = unsafe { (self.api.swo_control)(SWO_CMD_START, (&raw mut start).cast()) };
+        if status < 0 {
+            return Err(format!("J-Link could not receive SWO at {baud} Bd ({status})").into());
+        }
+        Ok(())
+    }
+
+    fn read_swo(&mut self) -> Result<Vec<u8>> {
+        // SAFETY: the command takes no data.
+        let held = unsafe { (self.api.swo_control)(SWO_CMD_GET_NUM_BYTES, std::ptr::null_mut()) };
+        if held < 0 {
+            return Err(format!("J-Link SWO count failed ({held})").into());
+        }
+        let mut bytes = vec![0u8; held as usize];
+        let mut count = held as u32;
+        // SAFETY: the buffer holds `count` bytes; the library writes no more
+        // and sets `count` to what it wrote.
+        unsafe { (self.api.swo_read)(bytes.as_mut_ptr(), 0, &raw mut count) };
+        bytes.truncate(count as usize);
+        // SAFETY: the command reads a U32, the bytes to drop from the buffer.
+        unsafe { (self.api.swo_control)(SWO_CMD_FLUSH, (&raw mut count).cast()) };
+        Ok(bytes)
     }
 }
 
