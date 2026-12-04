@@ -1,11 +1,11 @@
 //! Kymo's icon on the window: its thick bars at 32 px and below, the
-//! timeline with its rails and cursor above (`assets/icons.ps1`).
+//! timeline with its rails and cursor above (`host/assets/icons.ps1`).
 //!
 //! On Windows, the executable's icon (`kymo-ui.rc`), each place the system
 //! shows it taking the image of the size it asks for; elsewhere, the image of
 //! 256 px, which the desktop scales. A Linux desktop that takes its icons
 //! from the installed ones (Wayland's) finds them by the window's app id,
-//! `kymo-ui`, the name of `assets/kymo-ui.desktop`.
+//! `kymo-ui`, the name of `host/assets/kymo-ui.desktop`.
 
 use eframe::egui::{IconData, ViewportBuilder};
 
@@ -26,7 +26,7 @@ pub fn viewport(viewport: ViewportBuilder) -> ViewportBuilder {
 /// The icon of 256 px, decoded.
 #[cfg(any(not(windows), test))]
 fn png() -> IconData {
-    eframe::icon_data::from_png_bytes(include_bytes!("../assets/icons/256.png")).expect("the icon is a PNG")
+    eframe::icon_data::from_png_bytes(include_bytes!("../../assets/icons/256.png")).expect("the icon is a PNG")
 }
 
 /// Gives the window the executable's icon, small and big, at the sizes the

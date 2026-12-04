@@ -28,9 +28,9 @@ cp host/schema/*.json "dist/$name/schema/"
 if [ -z "$exe" ]; then
   share="dist/$name/share"
   mkdir -p "$share/applications" "$share/icons/hicolor/scalable/apps"
-  cp host/ui/assets/kymo-ui.desktop "$share/applications/"
-  cp host/ui/assets/kymo.svg "$share/icons/hicolor/scalable/apps/kymo-ui.svg"
-  for png in host/ui/assets/icons/*.png; do
+  cp host/assets/kymo-ui.desktop "$share/applications/"
+  cp host/assets/kymo.svg "$share/icons/hicolor/scalable/apps/kymo-ui.svg"
+  for png in host/assets/icons/*.png; do
     size=$(basename "$png" .png)
     mkdir -p "$share/icons/hicolor/${size}x${size}/apps"
     cp "$png" "$share/icons/hicolor/${size}x${size}/apps/kymo-ui.png"

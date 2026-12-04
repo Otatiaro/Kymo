@@ -1,0 +1,3 @@
+// kymo.exe's icon, the one Explorer, a shortcut and a terminal's tab may
+// show: the first icon of the executable.
+1 ICON "assets/kymo.ico"
