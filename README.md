@@ -471,12 +471,14 @@ Each push to `main` that changes the host or the target is released once CI
 passes, at a [SemVer](https://semver.org) version that covers both sides: the
 `kymo` and `kymo-ui` command lines and exit codes, the capture format, the
 JSON of `stats` and `check`, and the target's headers, adapters and event
-layout. Before 1.0, as Cargo reads it, the minor is the breaking digit:
-0.3.2 to 0.4.0 may break, 0.3.2 to 0.3.3 does not. A commit raises the
-version by a word in its message, from the last release on: `+semver: major`
-(or `breaking`), `+semver: minor` (or `feature`), `+semver: none` (or `skip`,
-no release for it); with none of them, the patch. The strongest of the
-commits since the last release wins (`.github/version.sh`).
+layout. Before 1.0 none of them is promised: the minor marks a feature or a
+break, 0.3.2 to 0.4.0 may break, 0.3.2 to 0.3.3 only fixes; the target and
+the host are taken at the same release. A commit raises the version by a
+word in its message, from the last release on: `+semver: minor` (or
+`feature`) for a feature or a break, `+semver: major` (or `breaking`), which
+1.0 will start, `+semver: none` (or `skip`, no release for it); with none of
+them, the patch. The strongest of the commits since the last release wins
+(`.github/version.sh`).
 
 ## Targets and probes
 
