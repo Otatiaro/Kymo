@@ -428,7 +428,9 @@ fn an_exception_under_a_shared_timestamp_is_shared_but_an_exit_and_its_return() 
 }
 
 #[test]
-fn exceptions_in_a_gap_are_dropped() {
+fn exceptions_either_side_of_an_overflow_are_dated_from_their_anchors() {
+    // The entry's timestamp comes before the overflow, dated from the anchor
+    // before; the exit's after it, dated back from the anchor after.
     let stream = Stream::default()
         .anchor(0x100)
         .stamp(10)
@@ -440,9 +442,27 @@ fn exceptions_in_a_gap_are_dropped() {
         .anchor(0x200)
         .stamp(700);
     let dated = date(&stream.0, 0, &[LEVEL], &expected(&[(1_000, 0x100), (2_000, 0x200)]));
+    assert_eq!(dated.gaps, [(1_100, 1_300)]);
+    let cycles: Vec<i64> = dated.exceptions.iter().map(|e| e.cycles).collect();
+    assert_eq!(cycles, [1_100, 1_300]);
+    assert_eq!(dated.exceptions_dropped, 0);
+}
+
+#[test]
+fn a_packet_whose_timestamp_follows_an_overflow_is_dropped() {
+    // The timestamp after the overflow counts from one it may have hidden.
+    let stream = Stream::default()
+        .anchor(0x100)
+        .stamp(10)
+        .exception(61, ENTERED)
+        .overflow()
+        .stamp(100)
+        .anchor(0x200)
+        .stamp(700);
+    let dated = date(&stream.0, 0, &[LEVEL], &expected(&[(1_000, 0x100), (2_000, 0x200)]));
     assert_eq!(dated.gaps, [(1_000, 2_000)]);
     assert_eq!(dated.exceptions, []);
-    assert_eq!(dated.exceptions_dropped, 2);
+    assert_eq!(dated.exceptions_dropped, 1);
 }
 
 #[test]
@@ -664,10 +684,25 @@ fn the_summary_tells_what_was_lost() {
     let watched = watched(&catalogue, &ring(), &dwt, &stream.0, &elements);
     assert_eq!(
         summary(&watched),
-        "0 samples of 1 watched variables, 2 anchors, 1 gaps dropping 2 samples (1 overflows), 1 undated outside the anchors"
+        "1 samples of 1 watched variables, 2 anchors, 1 gaps dropping 1 samples (1 overflows), 1 undated outside the anchors"
     );
     let refused = super::watched(&catalogue, &ring(), &self::dwt(0x4770_1a02, &[]), &[], &[]);
     assert!(summary(&refused).starts_with("warning: the DWT's samples are not dated: "));
+
+    // An overflow outside the anchors makes no gap, and is still told.
+    let outside = Stream::default()
+        .value(0, 1, 2)
+        .overflow()
+        .stamp(10)
+        .value(1, 0x100, 4)
+        .stamp(10)
+        .value(1, 0x200, 4)
+        .stamp(999);
+    let outside = super::watched(&catalogue, &ring(), &dwt, &outside.0, &elements);
+    assert_eq!(
+        summary(&outside),
+        "0 samples of 1 watched variables, 2 anchors, 1 overflows, 1 undated outside the anchors"
+    );
 }
 
 #[test]

@@ -324,7 +324,9 @@ slot 0; it returns false before `start()` or when no comparator is left.
 `watch()` takes one more comparator each, and returns false when none is left.
 A comparator keeps its function across a system reset: `start()` frees those
 that send trace packets, left by the program before the reset, and leaves a
-debugger's watchpoints and triggers. On ARMv8-M only the first four
+debugger's watchpoints and triggers. DWT_CTRL outlives the reset too:
+`start()` turns off what it sends, the tick, the exceptions' trace, PC
+sampling and the event counters, for the program to turn on its own. On ARMv8-M only the first four
 comparators send data values; on ARMv7-M the anchor takes the last one. None
 is in the path of an emit: in -Os, `start()`, `anchor()` and `watch()` take
 332 bytes of flash on a Cortex-M33 and 284 on a Cortex-M4, and 32 bytes of
@@ -340,10 +342,13 @@ exception packets a period, 105 KB/s) through an ST-Link V3: at an 8 MHz core,
 8 MBd keeps up; 4 and 2 MBd lose no packet but delay more timestamps, which
 sets anchors aside, starts the coverage later and leaves a few wakes
 uncertain (4 and 78 in 30 s). At 250 MHz the same program overflows the ITM at
-every rate from 2.5 to 12.5 MBd, though its 160 KB/s are an eighth of 12.5
-MBd, presumably in the bursts of an interrupt's packets, and the probe
-receives nothing at 25 MBd: SWO dates no exception there. An overflowing ITM
-drops packets and says so; it never stalls the core.
+every rate from 2.5 to 12.5 MBd, though the 160 KB/s received are an eighth of
+12.5 MBd, and the probe receives nothing at 25 MBd: SWO dates almost no
+exception there. Without `ticks()` it still overflows, about 1 000 times a
+second at 12.5 MBd. ITM_TCR's timestamp prescaler is no way out: it needs
+SWOENA, which holds the timestamps' counter in reset while the line is idle,
+so they no longer add up to the cycles. An overflowing ITM drops packets and
+says so; it never stalls the core.
 
 `kymo::dwt::ticks()`, called after `start()`, sends a tick on SWO every 16384
 cycles, the longest period, which keeps the load lowest; `ticks<Cycles>()`
@@ -361,7 +366,10 @@ its symbol and read as its type says: a `value` group of `kymo stats`, which
 a rule of `kymo check` bounds with no `detail`. A sample is dated from the anchor before it; a
 stretch between two anchors whose SWO cycles disagree with the ring's, that
 holds an overflow, or that misses an anchor is a gap: its samples are dropped,
-and counted as excluded for loss.
+and counted as excluded for loss. An overflow or a malformed packet loses
+what it hides, not the timestamps on either side: in a stretch that holds
+some, what comes before the first is dated from the anchor before, what comes
+after the last from the anchor after, and only between them is a gap.
 
 The exceptions SWO traces are handlers of their own in `decode --meaning`,
 `stats` and `check`, one per exception, named by the interrupt and then the

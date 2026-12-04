@@ -241,33 +241,61 @@ pub fn date(bytes: &[u8], anchor: u8, watches: &[Watch], expected: &[Expected]) 
     let outside = || stream[..first].iter().chain(stream.get(last..).unwrap_or_default());
     dated.undated = outside().filter(|item| sample(item).is_some()).count();
     dated.exceptions_undated = outside().filter(|item| exception(item).is_some()).count();
+    let broken = |at: usize| matches!(stream[at], Item::Broken);
     for pair in anchors.windows(2) {
         let [(n, from, start), (m, to, end)] = [pair[0], pair[1]];
-        let between = &stream[start + 1..end];
+        let between = start + 1..end;
+        let lost: Vec<usize> = between.clone().filter(|&at| broken(at)).collect();
         let sound = ((itm_of(end) - itm_of(start)) - (to.cycles - from.cycles)).abs() <= TOLERANCE
-            && !between.iter().any(|item| matches!(item, Item::Broken))
+            && lost.is_empty()
             && matched[n + 1..m].iter().all(Option::is_some);
-        if !sound {
-            dated.gaps.push((from.cycles, to.cycles));
-        }
-        for (watch, value, itm) in between.iter().filter_map(sample) {
-            match itm {
-                Some(itm) if sound => dated
-                    .samples
-                    .push((watch, value, from.cycles + itm as i64 - itm_of(start))),
-                _ => dated.dropped.push((watch, from.cycles)),
+        // An overflow or a malformed packet loses what it hides, not the
+        // clock's steps on either side of it: what comes before the first is
+        // dated from the anchor before, what comes after the last from the
+        // anchor after, and only between them is a gap. A stretch whose
+        // anchors disagree with no such mark in it is a gap whole.
+        let (head, tail) = match (sound, lost.first(), lost.last()) {
+            (true, ..) => (end, end),
+            (false, Some(&first), Some(&last)) => (first, last + 1),
+            _ => (start + 1, end),
+        };
+        let date = |at: usize, itm: u64| {
+            if at < head {
+                Some(from.cycles + itm as i64 - itm_of(start))
+            } else if at >= tail {
+                Some(to.cycles - (itm_of(end) - itm as i64))
+            } else {
+                None
             }
+        };
+        if !sound {
+            let dated_at = |at: usize| match stream[at] {
+                Item::Dated { itm: Some(itm), .. } => date(at, itm),
+                _ => None,
+            };
+            let gap_from = (start + 1..head).rev().find_map(dated_at).unwrap_or(from.cycles);
+            let gap_to = (tail..end).find_map(dated_at).unwrap_or(to.cycles);
+            dated.gaps.push((gap_from, gap_to));
         }
-        for (number, function, itm, delayed, shared) in between.iter().filter_map(exception) {
-            match itm {
-                Some(itm) if sound => dated.exceptions.push(Exception {
-                    number,
-                    function,
-                    cycles: from.cycles + itm as i64 - itm_of(start),
-                    delayed: delayed.map(|before| from.cycles + before as i64 - itm_of(start)),
-                    shared,
-                }),
-                _ => dated.exceptions_dropped += 1,
+        for at in between {
+            let item = &stream[at];
+            if let Some((watch, value, itm)) = sample(item) {
+                match itm.and_then(|itm| date(at, itm)) {
+                    Some(cycles) => dated.samples.push((watch, value, cycles)),
+                    None => dated.dropped.push((watch, from.cycles)),
+                }
+            }
+            if let Some((number, function, itm, delayed, shared)) = exception(item) {
+                match itm.and_then(|itm| date(at, itm)) {
+                    Some(cycles) => dated.exceptions.push(Exception {
+                        number,
+                        function,
+                        cycles,
+                        delayed: delayed.and_then(|before| date(at, before)),
+                        shared,
+                    }),
+                    None => dated.exceptions_dropped += 1,
+                }
             }
         }
     }
@@ -354,6 +382,10 @@ fn read(bytes: &[u8]) -> (Vec<Item>, usize) {
             Packet::Overflow | Packet::Malformed => {
                 overflows += usize::from(packet == Packet::Overflow);
                 stream.push(Item::Broken);
+                // The timestamp after a loss counts from one it may have
+                // hidden: it dates none of the packets before the loss.
+                waiting.clear();
+                since = 0;
             }
             Packet::Sync | Packet::Other | Packet::DataValue { write: true, .. } | Packet::Exception { .. } => {}
         }
@@ -1046,6 +1078,8 @@ pub fn summary(watched: &Watched) -> String {
             watched.dropped.len(),
             watched.overflows
         );
+    } else if watched.overflows > 0 {
+        line += &format!(", {} overflows", watched.overflows);
     }
     if let Some(ticks) = &watched.ticks {
         match (ticks.counted, ticks.uncertainty) {
