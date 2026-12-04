@@ -21,6 +21,7 @@ const INTERFACE_SWD: c_int = 1;
 /// JLINKARM_SWO_Control's commands, from JLinkARMDLL.h.
 const SWO_CMD_START: u32 = 0;
 const SWO_CMD_FLUSH: u32 = 2;
+const SWO_CMD_GET_SPEED_INFO: u32 = 3;
 const SWO_CMD_GET_NUM_BYTES: u32 = 10;
 const SWO_CMD_SET_BUFFERSIZE_HOST: u32 = 20;
 const SWO_CMD_SET_BUFFERSIZE_EMU: u32 = 21;
@@ -38,6 +39,34 @@ struct SwoStart {
     size_of_struct: u32,
     interface: u32,
     speed: u32,
+}
+
+/// JLINKARM_SWO_SPEED_INFO: the probe's rates, `base_freq` divided by a
+/// whole number from `min_div` to `max_div`.
+#[repr(C)]
+#[derive(Default)]
+struct SwoSpeedInfo {
+    size_of_struct: u32,
+    interface: u32,
+    base_freq: u32,
+    min_div: u32,
+    max_div: u32,
+    min_prescale: u32,
+    max_prescale: u32,
+}
+
+/// Whether the probe receives `baud` within the 3 % SEGGER allows: the rate
+/// it is closest to, `base / n`, `n` from `min_div` to `max_div`.
+fn receives(info: &SwoSpeedInfo, baud: u32) -> bool {
+    if baud == 0 || info.base_freq == 0 {
+        return false;
+    }
+    let n = ((u64::from(info.base_freq) + u64::from(baud) / 2) / u64::from(baud)).clamp(
+        u64::from(info.min_div.max(1)),
+        u64::from(info.max_div.max(info.min_div).max(1)),
+    );
+    let rate = u64::from(info.base_freq) / n;
+    rate.abs_diff(u64::from(baud)) * 100 <= 3 * u64::from(baud)
 }
 
 type LogCallback = unsafe extern "C" fn(*const c_char);
@@ -220,6 +249,20 @@ impl Target for JLinkTarget {
     /// The probe's SWO capture alone: JLINKARM_SWO_Control does not write the
     /// target's TPIU, DWT or ITM, unlike JLINKARM_SWO_EnableTarget.
     fn start_swo(&mut self, baud: u32) -> Result<()> {
+        let mut info = SwoSpeedInfo {
+            size_of_struct: size_of::<SwoSpeedInfo>() as u32,
+            interface: SWO_INTERFACE_UART,
+            ..SwoSpeedInfo::default()
+        };
+        // SAFETY: the command fills a JLINKARM_SWO_SPEED_INFO through the pointer.
+        let status = unsafe { (self.api.swo_control)(SWO_CMD_GET_SPEED_INFO, (&raw mut info).cast()) };
+        if status >= 0 && !receives(&info, baud) {
+            return Err(format!(
+                "the J-Link receives SWO at {} Hz divided by {} to {}, not at {baud} Bd",
+                info.base_freq, info.min_div, info.max_div
+            )
+            .into());
+        }
         for (command, size) in [
             (SWO_CMD_SET_BUFFERSIZE_HOST, SWO_HOST_BUFFER),
             (SWO_CMD_SET_BUFFERSIZE_EMU, SWO_PROBE_BUFFER),
@@ -265,5 +308,35 @@ impl Drop for JLinkTarget {
             // SAFETY: ends the connection opened in `open`; the library is still loaded.
             unsafe { (self.api.close)() };
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{SwoSpeedInfo, receives};
+
+    #[test]
+    fn a_rate_is_received_within_three_percent_of_a_divisor() {
+        // A J-Link Pro V4: 3.2 GHz divided by 64 or more.
+        let pro = SwoSpeedInfo {
+            base_freq: 3_200_000_000,
+            min_div: 64,
+            max_div: 0x10000,
+            ..SwoSpeedInfo::default()
+        };
+        assert!(receives(&pro, 50_000_000));
+        assert!(receives(&pro, 25_000_000));
+        assert!(receives(&pro, 12_500_000));
+        assert!(receives(&pro, 8_000_000));
+        assert!(!receives(&pro, 100_000_000), "beyond its fastest rate");
+        assert!(!receives(&pro, 0));
+        // 60 MHz divided by 7 or 8: 8.57 or 7.5 MBd, 8 MBd 6 % off either.
+        let slow = SwoSpeedInfo {
+            base_freq: 60_000_000,
+            min_div: 7,
+            max_div: 8,
+            ..SwoSpeedInfo::default()
+        };
+        assert!(!receives(&slow, 8_000_000));
     }
 }

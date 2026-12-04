@@ -757,6 +757,10 @@ const SWO_BAUD: &str = "kymo::dwt::swo_baud";
 const DWT_CTRL_SET: &str = "kymo::dwt::ctrl_set";
 const DWT_CTRL: u32 = 0xe000_1000;
 const DWT_CYCEVTENA: u32 = 1 << 22;
+/// CYCEVTENA, CYCTAP, POSTINIT and POSTPRESET: the tick's fields.
+const DWT_TICK_FIELDS: u32 = DWT_CYCEVTENA | 1 << 9 | 0xf << 5 | 0xf << 1;
+/// The fields that send packets: SYNCTAP, PCSAMPLENA, EXCTRCENA to CYCEVTENA.
+const DWT_TRACE_ENABLES: u32 = 3 << 10 | 1 << 12 | 0x7f << 16;
 const DWT_COMP0: u32 = 0xe000_1020;
 /// The stride from a comparator's registers to the next one's.
 const DWT_STRIDE: u32 = 16;
@@ -835,13 +839,21 @@ fn restore_dwt_ctrl(target: &mut dyn Target, catalogue: &Catalogue) -> Result<()
     put_back_dwt_ctrl(target, address)
 }
 
-/// Writes DWT_CTRL as the word at `address` holds it, unless 0 (before
-/// kymo::dwt::start()): first without CYCEVTENA, then with it.
+/// Writes DWT_CTRL as the word at `address` holds it, unless it is 0 (before
+/// kymo::dwt::start()) or DWT_CTRL already holds it: the program's own three
+/// writes, the tick off and its fields cleared, its fields, then the tick on.
+/// What does not hold is warned of.
 fn put_back_dwt_ctrl(target: &mut dyn Target, address: u32) -> Result<()> {
     let set = target.read_word(address)?;
-    if set != 0 {
-        target.write_word(DWT_CTRL, set & !DWT_CYCEVTENA)?;
-        target.write_word(DWT_CTRL, set)?;
+    if set == 0 || target.read_word(DWT_CTRL)? == set {
+        return Ok(());
+    }
+    for word in [set & !DWT_TICK_FIELDS, set & !DWT_CYCEVTENA, set] {
+        target.write_word(DWT_CTRL, word)?;
+    }
+    let now = target.read_word(DWT_CTRL)?;
+    if now & DWT_TRACE_ENABLES != set & DWT_TRACE_ENABLES {
+        eprintln!("warning: DWT_CTRL reads {now:#010x} once put back as {set:#010x}: SWO may miss packets");
     }
     Ok(())
 }
