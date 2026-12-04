@@ -36,7 +36,9 @@ pub fn unregister() -> Result<String> {
     Ok("kymo-ui opens .kcap files no more for this user".to_owned())
 }
 
-/// The menu entry of kymo-ui at `exe`, of its captures' type.
+/// The menu entry of kymo-ui at `exe`, of its captures' type: the one the
+/// Linux package installs, which runs `kymo-ui` from the path, made to run
+/// `exe`.
 #[cfg(any(target_os = "linux", test))]
 fn desktop(exe: &str) -> String {
     let entry = include_str!("../../assets/kymo-ui.desktop");
@@ -49,24 +51,14 @@ fn desktop(exe: &str) -> String {
         }
         out.push('\n');
     }
-    out.push_str(&format!("MimeType={MIME};\n"));
     out
 }
 
-/// The MIME type of a capture, for `mime/packages`.
+/// The MIME type of a capture, for `mime/packages`: the Linux package's
+/// too.
 #[cfg(any(target_os = "linux", test))]
-fn mime() -> String {
-    format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<mime-info xmlns="http://www.freedesktop.org/standards/shared-mime-info">
-  <mime-type type="{MIME}">
-    <comment>Kymo capture</comment>
-    <icon name="{MIME_ICON}"/>
-    <glob pattern="*.kcap"/>
-  </mime-type>
-</mime-info>
-"#
-    )
+fn mime() -> &'static str {
+    include_str!("../../assets/kymo.xml")
 }
 
 /// The files `--register` writes under the user's data directory, by their
@@ -86,7 +78,7 @@ fn files(exe: &str) -> Vec<(String, Vec<u8>)> {
     const SVG: &[u8] = include_bytes!("../../assets/kymo.svg");
     let mut files = vec![
         ("applications/kymo-ui.desktop".to_owned(), desktop(exe).into_bytes()),
-        ("mime/packages/kymo.xml".to_owned(), mime().into_bytes()),
+        ("mime/packages/kymo.xml".to_owned(), mime().as_bytes().to_vec()),
     ];
     for (size, png) in PNGS {
         for (kind, name) in [("apps", "kymo-ui"), ("mimetypes", MIME_ICON)] {
@@ -310,7 +302,7 @@ mod tests {
         let entry = desktop("/opt/kymo dir/kymo-ui");
         assert!(entry.contains("\nExec=\"/opt/kymo dir/kymo-ui\" %f\n"), "{entry}");
         assert!(entry.contains("\nIcon=kymo-ui\n"));
-        assert!(entry.ends_with("MimeType=application/x-kymo-capture;\n"));
+        assert!(entry.contains(&format!("\nMimeType={MIME};\n")), "{entry}");
         assert_eq!(entry.matches("Exec=").count(), 1);
     }
 
@@ -318,6 +310,8 @@ mod tests {
     /// written for the application and for a capture, at each size.
     #[test]
     fn the_type_and_its_icons_are_written() {
+        assert!(mime().contains(&format!(r#"<mime-type type="{MIME}">"#)));
+        assert!(mime().contains(&format!(r#"<icon name="{MIME_ICON}"/>"#)));
         assert!(mime().contains(r#"<glob pattern="*.kcap"/>"#));
         let files = files("/k");
         let paths: Vec<&str> = files.iter().map(|(path, _)| path.as_str()).collect();
