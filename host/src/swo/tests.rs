@@ -449,6 +449,51 @@ fn exceptions_either_side_of_an_overflow_are_dated_from_their_anchors() {
 }
 
 #[test]
+fn a_clock_that_disagrees_without_loss_dates_nothing_around_one() {
+    // The first stretch has no loss but counts half its cycles: the second,
+    // with an overflow, is a gap whole.
+    let stream = Stream::default()
+        .anchor(0x100)
+        .stamp(10)
+        .anchor(0x200)
+        .stamp(499)
+        .exception(61, ENTERED)
+        .stamp(100)
+        .overflow()
+        .exception(61, EXITED)
+        .stamp(200)
+        .anchor(0x300)
+        .stamp(700);
+    let dated = date(
+        &stream.0,
+        0,
+        &[LEVEL],
+        &expected(&[(1_000, 0x100), (2_000, 0x200), (3_000, 0x300)]),
+    );
+    assert_eq!(dated.gaps, [(1_000, 2_000), (2_000, 3_000)]);
+    assert_eq!(dated.exceptions, []);
+    assert_eq!(dated.exceptions_dropped, 2);
+}
+
+#[test]
+fn the_sides_of_a_loss_fit_between_their_anchors() {
+    // 1 300 steps either side of the overflow for 1 000 cycles: a gap whole.
+    let stream = Stream::default()
+        .anchor(0x100)
+        .stamp(10)
+        .exception(61, ENTERED)
+        .stamp(699)
+        .overflow()
+        .exception(61, EXITED)
+        .stamp(200)
+        .anchor(0x200)
+        .stamp(599);
+    let dated = date(&stream.0, 0, &[LEVEL], &expected(&[(1_000, 0x100), (2_000, 0x200)]));
+    assert_eq!(dated.gaps, [(1_000, 2_000)]);
+    assert_eq!(dated.exceptions_dropped, 2);
+}
+
+#[test]
 fn a_packet_whose_timestamp_follows_an_overflow_is_dropped() {
     // The timestamp after the overflow counts from one it may have hidden.
     let stream = Stream::default()

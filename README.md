@@ -326,7 +326,8 @@ A comparator keeps its function across a system reset: `start()` frees those
 that send trace packets, left by the program before the reset, and leaves a
 debugger's watchpoints and triggers. DWT_CTRL outlives the reset too:
 `start()` turns off what it sends, the tick, the exceptions' trace, PC
-sampling and the event counters, for the program to turn on its own. On ARMv8-M only the first four
+sampling, the event counters and the synchronisation packets, for the program
+to turn on its own. On ARMv8-M only the first four
 comparators send data values; on ARMv7-M the anchor takes the last one. None
 is in the path of an emit: in -Os, `start()`, `anchor()` and `watch()` take
 332 bytes of flash on a Cortex-M33 and 284 on a Cortex-M4, and 32 bytes of
@@ -369,7 +370,13 @@ holds an overflow, or that misses an anchor is a gap: its samples are dropped,
 and counted as excluded for loss. An overflow or a malformed packet loses
 what it hides, not the timestamps on either side: in a stretch that holds
 some, what comes before the first is dated from the anchor before, what comes
-after the last from the anchor after, and only between them is a gap.
+after the last from the anchor after, and only between them is a gap. That
+holds unless a stretch with no loss disagrees with its anchors, a clock that
+does not count the cycles, and when the two sides fit between their anchors;
+else the stretch is a gap whole. At 250 MHz on OpSy's board image, no stretch
+is free of loss: what is dated around the overflows, under 0.4 % of the
+exceptions, rests on the ITM's clock counting the core's, as `start()` sets
+it and as it does at 8 MHz.
 
 The exceptions SWO traces are handlers of their own in `decode --meaning`,
 `stats` and `check`, one per exception, named by the interrupt and then the

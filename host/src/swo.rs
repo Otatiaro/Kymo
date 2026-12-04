@@ -242,21 +242,48 @@ pub fn date(bytes: &[u8], anchor: u8, watches: &[Watch], expected: &[Expected]) 
     dated.undated = outside().filter(|item| sample(item).is_some()).count();
     dated.exceptions_undated = outside().filter(|item| exception(item).is_some()).count();
     let broken = |at: usize| matches!(stream[at], Item::Broken);
+    let agree = |start: usize, end: usize, from: &Expected, to: &Expected| {
+        ((itm_of(end) - itm_of(start)) - (to.cycles - from.cycles)).abs() <= TOLERANCE
+    };
+    // The ITM's clock is trusted to count the cycles across a loss unless a
+    // stretch without one disagrees with its anchors: a clock that does not
+    // count them (SWOENA, held while the line is idle) then dates no part of
+    // a stretch with a loss. start() never sets SWOENA; a capture with no
+    // whole stretch is trusted on that.
+    let trusted = anchors
+        .windows(2)
+        .filter(|pair| {
+            let [(n, _, start), (m, _, end)] = [pair[0], pair[1]];
+            !(start + 1..end).any(broken) && matched[n + 1..m].iter().all(Option::is_some)
+        })
+        .all(|pair| agree(pair[0].2, pair[1].2, pair[0].1, pair[1].1));
+    let itm_at = |at: usize| match stream[at] {
+        Item::Dated { itm: Some(itm), .. } => Some(itm as i64),
+        _ => None,
+    };
     for pair in anchors.windows(2) {
         let [(n, from, start), (m, to, end)] = [pair[0], pair[1]];
         let between = start + 1..end;
         let lost: Vec<usize> = between.clone().filter(|&at| broken(at)).collect();
-        let sound = ((itm_of(end) - itm_of(start)) - (to.cycles - from.cycles)).abs() <= TOLERANCE
-            && lost.is_empty()
-            && matched[n + 1..m].iter().all(Option::is_some);
+        let sound = agree(start, end, from, to) && lost.is_empty() && matched[n + 1..m].iter().all(Option::is_some);
         // An overflow or a malformed packet loses what it hides, not the
         // clock's steps on either side of it: what comes before the first is
         // dated from the anchor before, what comes after the last from the
-        // anchor after, and only between them is a gap. A stretch whose
-        // anchors disagree with no such mark in it is a gap whole.
+        // anchor after, and only between them is a gap. That needs a trusted
+        // clock, and the two sides to fit between the anchors. A stretch
+        // whose anchors disagree with no such mark in it is a gap whole.
+        let split = |first: usize, last: usize| {
+            let head = (start + 1..first)
+                .rev()
+                .find_map(itm_at)
+                .map_or(0, |itm| itm - itm_of(start));
+            let tail = (last + 1..end).find_map(itm_at).map_or(0, |itm| itm_of(end) - itm);
+            (trusted && head >= 0 && tail >= 0 && head + tail <= to.cycles - from.cycles + TOLERANCE)
+                .then_some((first, last + 1))
+        };
         let (head, tail) = match (sound, lost.first(), lost.last()) {
             (true, ..) => (end, end),
-            (false, Some(&first), Some(&last)) => (first, last + 1),
+            (false, Some(&first), Some(&last)) => split(first, last).unwrap_or((start + 1, end)),
             _ => (start + 1, end),
         };
         let date = |at: usize, itm: u64| {
