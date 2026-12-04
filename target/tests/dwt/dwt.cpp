@@ -105,6 +105,13 @@ static_assert(tick_fields(16384) == 0x4003FE, "16384: bit 10, sixteen counts");
 static_assert(tick_fields(0) == 0 && tick_fields(32) == 0 && tick_fields(1088) == 0 && tick_fields(17408) == 0,
               "no tap and count give 0, 32, 17 x 64 or 17 x 1024");
 
+// What start() turns off in DWT_CTRL after a reset: SYNCTAP (11:10),
+// PCSAMPLENA (12) and EXCTRCENA to CYCEVTENA (16 to 22), not the tick's
+// counter fields.
+using kymo::dwt::detail::dwt_packet_fields;
+static_assert(dwt_packet_fields == 0x7F1C00, "SYNCTAP, PCSAMPLENA and bits 16 to 22");
+static_assert((dwt_packet_fields & tick_fields(16384)) == kymo::dwt::detail::dwt_cycevtena, "of a tick, CYCEVTENA alone");
+
 kymo::ring<16> dwt_ring;
 std::uint32_t watched;
 

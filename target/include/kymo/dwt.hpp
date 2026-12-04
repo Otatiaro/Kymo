@@ -68,7 +68,13 @@
 namespace kymo::dwt
 {
 
-/** @brief The SWO's configuration: the TPIU's input clock and the line's baud rate. */
+/**
+ * @brief The SWO's configuration: the TPIU's input clock and the line's baud rate.
+ *
+ * The local timestamps count the core's clock. ITM_TCR's prescaler is left
+ * off: it needs SWOENA, which holds the timestamps' counter in reset while
+ * the line is idle, and then they no longer add up to the cycles.
+ */
 struct swo
 {
 	std::uint32_t trace_clock; ///< Hz, the TPIU's TRACECLKIN
@@ -100,6 +106,9 @@ constexpr std::uint32_t tpiu_formatter_off = 0x100; ///< TrigIn kept, EnFCont cl
 constexpr std::uintptr_t dwt_ctrl = 0xE0001000;
 constexpr std::uint32_t dwt_exctrcena = 1U << 16;
 constexpr std::uint32_t dwt_cycevtena = 1U << 22;
+/// SYNCTAP, PCSAMPLENA, EXCTRCENA, the event counters' CPI to FOLD EVTENA and
+/// CYCEVTENA: the fields of DWT_CTRL that send packets.
+constexpr std::uint32_t dwt_packet_fields = (3U << 10) | (1U << 12) | (0x7FU << 16);
 constexpr std::uint32_t dwt_cyctap = 1U << 9; ///< POSTCNT counts CYCCNT's bit 10, not bit 6
 constexpr unsigned dwt_postinit_shift = 5;
 constexpr unsigned dwt_postpreset_shift = 1;
@@ -259,7 +268,9 @@ inline bool watch(std::uintptr_t address, std::size_t size)
 
 /**
  * @brief Sends the ITM, the DWT's data values with local timestamps, out of
- *        the TPIU as SWO, and frees the comparators that send trace packets.
+ *        the TPIU as SWO, and frees the comparators that send trace packets
+ *        and turns off DWT_CTRL's: a system reset keeps what the program
+ *        before set, its tick and its exceptions' trace among them.
  *
  * The program configures the SWO pin and the trace clock before.
  */
@@ -281,6 +292,9 @@ inline void start(swo config)
 	for (unsigned n = 0; n < (reg(dwt_ctrl) >> dwt_numcomp_shift); ++n)
 		if (sends_trace(reg(comparator(n) + function_offset)))
 			reg(comparator(n) + function_offset) = 0;
+	// So does DWT_CTRL: its tick, the exceptions' trace, PC sampling, the
+	// event counters' and the synchronisation packets, off.
+	reg(dwt_ctrl) &= ~dwt_packet_fields;
 	reg(itm_tcr) = itm_itmena | itm_tsena | itm_txena;
 	swo_baud.store(config.baud, std::memory_order_relaxed);
 }
@@ -307,8 +321,9 @@ bool anchor(ring<Slots> const& ring)
  *        local timestamp, after start().
  *
  * The DWT traces all exceptions or none: SWO's load follows the program's
- * interrupts. A packet is about 6 bytes with its timestamp; at an 8 MHz core,
- * 2 MBd overflows at 1 kHz of interrupts and 8 MBd keeps up.
+ * interrupts. A packet is about 6 bytes with its timestamp; at an 8 MHz core
+ * and 1 kHz of interrupts, 8 MBd keeps up and 2 MBd delays more timestamps;
+ * at 250 MHz, 12.5 MBd overflows (README, "Variables on SWO").
  */
 inline void exceptions()
 {

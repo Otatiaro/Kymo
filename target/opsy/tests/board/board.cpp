@@ -28,8 +28,9 @@
  *
  * For measuring, not checked by board.py: KYMO_BOARD_NO_SWO leaves SWO off;
  * KYMO_BOARD_SWO_BAUD sets its baud rate, which divides the core clock;
- * KYMO_BOARD_CORE_250MHZ runs the core at 250 MHz on PLL1 from the HSE, the
- * timer's period still a millisecond.
+ * KYMO_BOARD_NO_TICKS leaves the DWT's tick off; KYMO_BOARD_CORE_250MHZ runs
+ * the core at 250 MHz on PLL1 from the HSE, the timer's period still a
+ * millisecond.
  *
  * Built without NDEBUG: the idle task spins on NOP, and the probe can read
  * the ring while nothing runs.
@@ -81,6 +82,11 @@ static_assert(core_clock % swo_baud == 0, "the TPIU divides the core clock by a 
 constexpr bool swo_on = false;
 #else
 constexpr bool swo_on = true;
+#endif
+#ifdef KYMO_BOARD_NO_TICKS
+constexpr bool ticks_on = false;
+#else
+constexpr bool ticks_on = true;
 #endif
 
 /// The timer's level, below OpSy's callable one, at which the nested interrupt sits
@@ -359,7 +365,8 @@ void start_swo()
 #ifdef KYMO_BOARD_INTERRUPTS_ON_SWO
 		kymo::disable(kymo::family::interrupts);
 #endif
-		kymo::dwt::ticks();
+		if constexpr (ticks_on)
+			kymo::dwt::ticks();
 		g_dwt_started = 1;
 	}
 }
