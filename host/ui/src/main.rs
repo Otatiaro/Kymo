@@ -1,10 +1,15 @@
 //! Kymo timeline: shows a capture made by `kymo record --out`, read with the
 //! ELF of the image that made it.
 
+// No console of its own on Windows (`console`); the tests keep theirs.
+#![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
+
 mod app;
 #[cfg(windows)]
 mod background;
 mod band;
+#[cfg(windows)]
+mod console;
 mod durations;
 mod filter;
 mod icon;
@@ -191,9 +196,16 @@ of names.
                 choice made in Windows' own dialog stays theirs); on Linux,
                 under ~/.local/share, the menu entry, the type and the icons
   --unregister  undoes --register
+
+On Windows, kymo-ui opens no console: typed in a terminal, it writes there
+but the terminal does not wait for it, nor takes its exit code. A batch
+file, a pipe (kymo-ui --measure | more) or Start-Process -Wait waits, and
+takes the exit code.
 ";
 
 fn main() -> ExitCode {
+    #[cfg(windows)]
+    console::attach();
     match run() {
         Ok(()) => ExitCode::SUCCESS,
         Err(error) => {
