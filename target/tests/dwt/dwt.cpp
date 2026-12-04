@@ -164,5 +164,8 @@ void test_main()
 		fail("watch() took a comparator QEMU does not model");
 	dwt_exceptions();
 	dwt_ticks();
+	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr): DWT_CTRL
+	if (kymo::dwt::ctrl_set.load(std::memory_order_relaxed) != *reinterpret_cast<std::uint32_t volatile*>(0xE0001000))
+		fail("ctrl_set is not DWT_CTRL as ticks() left it");
 	qemu::finish(true);
 }

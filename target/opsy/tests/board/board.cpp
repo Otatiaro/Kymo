@@ -32,9 +32,7 @@
  * the core at 250 MHz on PLL1 from the HSE, the timer's period still a
  * millisecond; KYMO_BOARD_HSI takes the HSI instead of the HSE, for a board
  * of the STM32H5 family with no clock on its HSE (KYMO_OPSY_BOARD_LINKER
- * then gives its memories); KYMO_BOARD_REARM_DWT puts the exceptions' trace
- * and the tick back when a debugger turned them off, as a J-Link does when it
- * connects.
+ * then gives its memories).
  *
  * Built without NDEBUG: the idle task spins on NOP, and the probe can read
  * the ring while nothing runs.
@@ -271,8 +269,6 @@ void sampler()
 	}
 }
 
-void rearm_swo();
-
 void logger()
 {
 	using namespace std::chrono_literals;
@@ -284,9 +280,6 @@ void logger()
 			{
 			}
 		}
-#ifdef KYMO_BOARD_REARM_DWT
-		rearm_swo();
-#endif
 		opsy::sleep_for(2ms);
 	}
 }
@@ -390,29 +383,6 @@ void start_swo()
 			kymo::dwt::ticks();
 		g_dwt_started = 1;
 	}
-}
-
-/**
- * @brief SWO started again when a debugger turned it off: a J-Link writes
- *        DWT_CTRL as it connects, and its STM32H5 script DBGMCU_CR, the trace
- *        clock with it. The comparators are taken again in the same order.
- */
-[[maybe_unused]] void rearm_swo()
-{
-	constexpr std::uint32_t trace_en = 1u << 5, exctrcena = 1u << 16;
-	if (g_dwt_started == 0 || ((reg(dbgmcu_cr) & trace_en) != 0 && (reg(dwt_ctrl) & exctrcena) != 0))
-		return;
-	reg(dbgmcu_cr) |= trace_en | (1u << 4);
-	// The TPIU without its clock stalls the bus that reaches it, the core's
-	// and the debugger's: not a word to it until TRACE_EN holds.
-	if ((reg(dbgmcu_cr) & trace_en) == 0)
-		return;
-	kymo::dwt::start({.trace_clock = core_clock, .baud = swo_baud});
-	(void) kymo::dwt::anchor(trace_ring);
-	(void) kymo::dwt::watch(g_position);
-	kymo::dwt::exceptions();
-	if constexpr (ticks_on)
-		kymo::dwt::ticks();
 }
 
 } // namespace

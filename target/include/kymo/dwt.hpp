@@ -85,6 +85,12 @@ struct swo
 // NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): written by the program, read by the host
 inline std::atomic<std::uint32_t> swo_baud{0};
 
+/// DWT_CTRL as start(), exceptions() and ticks() last left it, for the host
+/// to put back where a probe's connection rewrites it (a J-Link does); 0
+/// before start().
+// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): written by the program, read by the host
+inline std::atomic<std::uint32_t> ctrl_set{0};
+
 namespace detail
 {
 
@@ -295,6 +301,7 @@ inline void start(swo config)
 	// So does DWT_CTRL: its tick, the exceptions' trace, PC sampling, the
 	// event counters' and the synchronisation packets, off.
 	reg(dwt_ctrl) &= ~dwt_packet_fields;
+	ctrl_set.store(reg(dwt_ctrl), std::memory_order_relaxed);
 	reg(itm_tcr) = itm_itmena | itm_tsena | itm_txena;
 	swo_baud.store(config.baud, std::memory_order_relaxed);
 }
@@ -328,6 +335,7 @@ bool anchor(ring<Slots> const& ring)
 inline void exceptions()
 {
 	detail::reg(detail::dwt_ctrl) |= detail::dwt_exctrcena;
+	ctrl_set.store(detail::reg(detail::dwt_ctrl), std::memory_order_relaxed);
 }
 
 /**
@@ -352,6 +360,7 @@ void ticks()
 	reg(dwt_ctrl) = ctrl;
 	reg(dwt_ctrl) = ctrl | (fields & ~dwt_cycevtena);
 	reg(dwt_ctrl) = ctrl | fields;
+	ctrl_set.store(reg(dwt_ctrl), std::memory_order_relaxed);
 }
 
 /**

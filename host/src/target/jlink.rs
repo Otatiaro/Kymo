@@ -59,6 +59,8 @@ struct Api {
     swo_control: unsafe extern "C" fn(u32, *mut c_void) -> c_int,
     /// (bytes, offset, count in and out)
     swo_read: unsafe extern "C" fn(*mut u8, u32, *mut u32),
+    /// (address, word) -> 0 on success
+    write_u32: unsafe extern "C" fn(u32, u32) -> c_int,
 }
 
 impl Api {
@@ -79,6 +81,7 @@ impl Api {
                 close: *library.get(b"JLINKARM_Close")?,
                 swo_control: *library.get(b"JLINKARM_SWO_Control")?,
                 swo_read: *library.get(b"JLINKARM_SWO_Read")?,
+                write_u32: *library.get(b"JLINKARM_WriteU32")?,
             })
         }
     }
@@ -195,6 +198,21 @@ impl Target for JLinkTarget {
         };
         if read != words.len() as c_int {
             return Err(format!("J-Link read at {address:#010x} returned {read}").into());
+        }
+        Ok(())
+    }
+
+    /// The library writes DWT_CTRL as it connects, keeping its cycle counter
+    /// alone: no command string keeps it from it.
+    fn connect_rewrites_dwt(&self) -> bool {
+        true
+    }
+
+    fn write_word(&mut self, address: u32, value: u32) -> Result<()> {
+        // SAFETY: the library is open, as long as self is.
+        let status = unsafe { (self.api.write_u32)(address, value) };
+        if status != 0 {
+            return Err(format!("J-Link write at {address:#010x} returned {status}").into());
         }
         Ok(())
     }
