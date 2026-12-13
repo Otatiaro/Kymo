@@ -305,6 +305,63 @@ host time to measure the frequency by, so give it `--clock`.
 `stats --json` and the rules of `check` are described by
 `host/schema/stats.schema.json` and `host/schema/check.schema.json`.
 
+## Channels
+
+A ring is the channel the probe reads in memory; another channel may send
+events elsewhere, on a UART for instance. A channel is a class with one
+member, which the tracer alone calls, once per event, after the control word
+and its checks:
+
+```cpp
+template<typename Type>
+void write(kymo::record<Type> const& record);
+```
+
+The record gives the event's type id, `record.id()`, its size,
+`kymo::record<Type>::size`, a compile-time constant, and its bytes,
+`record.bytes()`. Nothing but the tracer makes a record, so an event that
+reaches a channel has passed the tracer's checks, whatever the channel. The
+bytes are valid until `write()` returns: a channel that sends later copies
+them, and may send several events as a group, when it decides to (buffer full,
+a background task, a timer, the DMA free); Kymo adds no flush. The record
+carries no timestamp: each channel reads its own clock, `kymo::cycle_clock` by
+default, as a ring does. `write()` is called from any context and may be
+interrupted by another `write()` to the same channel: the channel makes itself
+safe from that, as a ring does without a lock.
+
+This one sends each event as a packet:
+
+```cpp
+/// Each event as one packet: type id (2 bytes), timestamp (4), payload, little-endian, no padding.
+template<typename Clock = kymo::cycle_clock>
+struct uart_channel
+{
+    template<typename Type>
+    void write(kymo::record<Type> const& record)
+    {
+        std::array<std::byte, 6 + kymo::record<Type>::size> packet{};
+        std::uint16_t const id = record.id();
+        std::uint32_t const time = Clock::now();
+        std::memcpy(packet.data(), &id, sizeof id);
+        std::memcpy(packet.data() + 2, &time, sizeof time);
+        std::memcpy(packet.data() + 6, record.bytes(), kymo::record<Type>::size);
+        uart_send(packet.data(), packet.size());   // the application's: safe from any context, may group
+    }
+};
+
+inline kymo::ring<256> os;
+inline uart_channel<> serial;
+
+struct trace : kymo::tracer<trace>
+{
+    static auto& channel(kymo::on<kymo::family::application>) { return serial; }
+    template<kymo::family F>
+    static auto& channel(kymo::on<F>) { return os; }
+};
+```
+
+The host reads rings only; reading a stream is planned.
+
 ## Variables on SWO
 
 > [!IMPORTANT]
