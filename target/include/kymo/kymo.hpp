@@ -334,22 +334,18 @@ namespace detail
 {
 
 /**
- * @brief Emits an event through @p Trace, refused at build time when it has
+ * @brief Emits @p event through @p Trace, refused at build time when it has
  *        padding, which a channel would copy from whatever the stack held:
  *        the one way an adapter emits, so that each event it emits is checked.
  *        An empty event is let through: no channel is sent its one byte.
- *
- * An object, so that an adapter names it its own emit in one line:
- * `constexpr auto const& emit = kymo::detail::emit_unpadded<trace>;`.
  */
-template<typename Trace>
-inline constexpr auto emit_unpadded = [](auto const& event) __attribute__((always_inline))
+template<typename Trace, typename Event>
+[[gnu::always_inline]] inline void emit_unpadded(Event const& event)
 {
-	using Event = std::decay_t<decltype(event)>; // an event is no array nor function: its type, bare
 	static_assert(std::is_empty_v<Event> || std::has_unique_object_representations_v<Event>,
 	              "an adapter's event has no padding: every byte is a field's");
 	Trace::emit(event);
-};
+}
 
 } // namespace detail
 

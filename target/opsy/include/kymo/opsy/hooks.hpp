@@ -357,7 +357,7 @@ struct hooks
 
 private:
 	/** @brief The hooks' one way out: each event they emit is checked for padding. */
-	static constexpr auto const& emit = kymo::detail::emit_unpadded<Trace>;
+	[[gnu::always_inline]] static void emit(auto const& event) { kymo::detail::emit_unpadded<Trace>(event); }
 
 	/** @brief fault(), its scheduler a parameter: complete only where OpSy calls the hook. */
 	template<typename Scheduler>
