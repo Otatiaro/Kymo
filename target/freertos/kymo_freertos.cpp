@@ -135,7 +135,6 @@ void kymo_freertos_task_notify_wait_block(std::uint32_t index)
 	emit(task_notify_wait_block{index});
 }
 
-// NOLINTBEGIN(cppcoreguidelines-pro-type-const-cast)
 void kymo_freertos_event_group_sync_block(event_group_t group)
 {
 	emit(event_group_sync_block{group});
@@ -155,7 +154,6 @@ void kymo_freertos_blocking_on_stream_buffer_receive(stream_buffer_t stream)
 {
 	emit(blocking_on_stream_buffer_receive{stream});
 }
-// NOLINTEND(cppcoreguidelines-pro-type-const-cast)
 
 void kymo_freertos_queue_send(queue_t queue)
 {
