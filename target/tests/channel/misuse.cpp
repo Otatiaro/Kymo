@@ -72,7 +72,25 @@ struct old_channel
 };
 
 inline old_channel old;
+#endif
 
+#ifdef KYMO_TEST_VARIANT_GENERIC_CHANNEL
+/** @brief A channel whose write() takes anything: handed a record, it would send the record's own bytes. */
+struct generic_channel
+{
+	template<typename Payload>
+	void write(Payload const& payload)
+	{
+		std::memcpy(&last, &payload, sizeof last);
+	}
+
+	std::uint32_t last = 0;
+};
+
+inline generic_channel old;
+#endif
+
+#if defined(KYMO_TEST_VARIANT_OLD_CHANNEL) || defined(KYMO_TEST_VARIANT_GENERIC_CHANNEL)
 /// A kernel event: to the old channel.
 struct kernel_event
 {
@@ -85,7 +103,7 @@ struct trace : kymo::tracer<trace>
 {
 	static auto& channel(kymo::on<kymo::family::application> /*family*/) { return packets; }
 
-#ifdef KYMO_TEST_VARIANT_OLD_CHANNEL
+#if defined(KYMO_TEST_VARIANT_OLD_CHANNEL) || defined(KYMO_TEST_VARIANT_GENERIC_CHANNEL)
 	static auto& channel(kymo::on<kymo::family::kernel> /*family*/) { return old; }
 #endif
 
@@ -149,7 +167,7 @@ void write(std::uint32_t n)
 #ifdef KYMO_TEST_VARIANT_NOT_COPYABLE
 	trace::emit(owner{n});
 #endif
-#ifdef KYMO_TEST_VARIANT_OLD_CHANNEL
+#if defined(KYMO_TEST_VARIANT_OLD_CHANNEL) || defined(KYMO_TEST_VARIANT_GENERIC_CHANNEL)
 	trace::emit(kernel_event{n});
 #endif
 #ifdef KYMO_TEST_VARIANT_TOO_LARGE

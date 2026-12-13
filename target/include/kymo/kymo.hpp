@@ -92,6 +92,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <type_traits>
+#include <utility>
 
 namespace kymo
 {
@@ -135,6 +136,16 @@ constexpr bool writes_as = std::is_same_v<Type, Payload>;
 
 template<typename Event>
 constexpr bool writes_as<begin_of<Event>, Event> = true;
+
+/** @brief Whether @p Channel's write() takes a bare payload of @p Payload: a
+ *         channel to another contract than kymo::record's, which a record
+ *         would reach in place of the event. */
+template<typename Channel, typename Payload, typename = void>
+constexpr bool takes_payload = false;
+
+template<typename Channel, typename Payload>
+constexpr bool takes_payload<Channel, Payload,
+                             std::void_t<decltype(std::declval<Channel&>().write(std::declval<Payload const&>()))>> = true;
 
 } // namespace detail
 
@@ -285,6 +296,8 @@ private:
 	{
 		static_assert(detail::writes_as<Type, Payload>, "a payload is written as its own type, or as begin_of it");
 		static_assert(std::is_trivially_copyable_v<Payload>, "an event is copied byte for byte");
+		static_assert(!detail::takes_payload<decltype(Trace::channel(on<family_of<Type>>{})), Payload>,
+		              "a channel's write takes a kymo::record, never the bare event");
 		if (!detail::control::enabled(family_of<Type>))
 			return;
 		// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): an event is copied byte for byte, which aliasing allows

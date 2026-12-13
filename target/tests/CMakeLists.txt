@@ -324,7 +324,9 @@ set_tests_properties(channels-unrouted PROPERTIES
 # tracer (forged), a record kept past write() (replayed), a payload written
 # as another type to a channel that is not a ring (mismatched), an event not
 # copied byte for byte (not-copyable), a channel to the contract before
-# kymo::record (old-channel), an event larger than its ring (too-large).
+# kymo::record (old-channel), a channel whose write() takes anything, which
+# would send the record in place of the event (generic-channel), an event
+# larger than its ring (too-large).
 set(channel_misuse_errors
 	clean ""
 	forged "error: [^\n]*record[^\n]* is private within this context"
@@ -332,6 +334,7 @@ set(channel_misuse_errors
 	mismatched "error: static assertion failed: a payload is written as its own type, or as begin_of it"
 	not-copyable "error: static assertion failed: an event is copied byte for byte"
 	old-channel "error: no matching function for call to[^\n]*write\\(kymo::record<"
+	generic-channel "error: static assertion failed: a channel's write takes a kymo::record, never the bare event"
 	too-large "error: static assertion failed: the event does not fit in the ring")
 while(channel_misuse_errors)
 	list(POP_FRONT channel_misuse_errors variant expected)
