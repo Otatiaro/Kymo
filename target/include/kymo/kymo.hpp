@@ -10,17 +10,51 @@
  * or family::application. The control word enables families one by one, and
  * kymo::freeze() stops everything.
  *
- * A channel is a ring (ring.hpp), which the host drains through the debug
- * port, or anything with the same `write<Type>(payload)`. The application
- * declares its channels and routes each family to one by overloading
- * `channel`; tracer gives it `emit`:
+ * A channel is a class with one member the tracer alone calls, once per
+ * event, after the control word:
+ *
+ *     template<typename Type>
+ *     void write(kymo::record<Type> const& record);
+ *
+ * The record gives the event's type id, record.id(), its size,
+ * kymo::record<Type>::size, and its bytes, record.bytes(), valid until write()
+ * returns: a channel that sends later copies them, and may send several
+ * events as a group when it decides to. The tracer checks every event, for
+ * every channel; nothing but the tracer makes a record. The record carries no
+ * timestamp: each channel reads its own clock, kymo::cycle_clock by default.
+ * write() is called from any context and may be interrupted by another
+ * write() to the same channel: the channel makes itself safe from that, as a
+ * ring does without a lock.
+ *
+ * A ring (ring.hpp) is the channel the host drains through the debug port.
+ * Another sends each event as a packet, on a UART for instance:
+ *
+ *     /// Each event as one packet: type id (2 bytes), timestamp (4), payload, little-endian, no padding.
+ *     template<typename Clock = kymo::cycle_clock>
+ *     struct uart_channel
+ *     {
+ *         template<typename Type>
+ *         void write(kymo::record<Type> const& record)
+ *         {
+ *             std::array<std::byte, 6 + kymo::record<Type>::size> packet{};
+ *             std::uint16_t const id = record.id();
+ *             std::uint32_t const time = Clock::now();
+ *             std::memcpy(packet.data(), &id, sizeof id);
+ *             std::memcpy(packet.data() + 2, &time, sizeof time);
+ *             std::memcpy(packet.data() + 6, record.bytes(), kymo::record<Type>::size);
+ *             uart_send(packet.data(), packet.size());   // the application's: safe from any context, may group
+ *         }
+ *     };
+ *
+ * The application declares its channels and routes each family to one by
+ * overloading `channel`; tracer gives it `emit`:
  *
  *     inline kymo::ring<256> os;
- *     inline kymo::ring<64> app;
+ *     inline uart_channel<> serial;
  *
  *     struct trace : kymo::tracer<trace>
  *     {
- *         static auto& channel(kymo::on<kymo::family::application>) { return app; }
+ *         static auto& channel(kymo::on<kymo::family::application>) { return serial; }
  *         template<kymo::family F>
  *         static auto& channel(kymo::on<F>) { return os; }
  *     };
@@ -28,7 +62,8 @@
  *     trace::emit(event);
  *
  * A family with no overload does not compile once one of its events is
- * emitted; the generic overload routes every family not named.
+ * emitted; the generic overload routes every family not named. The host
+ * reads rings only; reading a stream is planned.
  *
  * A duration is a pair of events: trace::begin(event) opens it, trace::end<Event>()
  * closes it, and `auto open = trace::scope(event);` closes it when `open`
@@ -54,7 +89,9 @@
 #include <kymo/ring.hpp>      // IWYU pragma: export
 #include <kymo/type_id.hpp>   // IWYU pragma: export
 
+#include <cstddef>
 #include <cstdint>
+#include <type_traits>
 
 namespace kymo
 {
@@ -79,12 +116,6 @@ inline void enable_cycle_counter()
 	// NOLINTEND(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr)
 }
 
-/** @brief The DWT cycle counter. */
-[[gnu::always_inline]] inline std::uint32_t timestamp()
-{
-	return cycle_clock::now();
-}
-
 /** @brief Opens a duration of @p Event, its fields those of @p event. */
 template<typename Event>
 struct begin_of
@@ -92,6 +123,20 @@ struct begin_of
 	static constexpr family kymo_family = family_of<Event>;
 	Event event;
 };
+
+namespace detail
+{
+
+/** @brief Whether a payload of @p Payload is written as an event of @p Type:
+ *         @p Type itself, or the begin of a duration, whose payload is the
+ *         event it opens. */
+template<typename Type, typename Payload>
+constexpr bool writes_as = std::is_same_v<Type, Payload>;
+
+template<typename Event>
+constexpr bool writes_as<begin_of<Event>, Event> = true;
+
+} // namespace detail
 
 /** @brief Closes the last duration of @p Event still open. */
 template<typename Event>
@@ -126,6 +171,35 @@ struct keyed_end_of
 template<family Which>
 struct on
 {
+};
+
+template<typename Trace>
+struct tracer;
+
+/**
+ * @brief An event of @p Type as the tracer hands it to a channel's write():
+ *        made by the tracer alone, after the control word.
+ */
+template<typename Type>
+class record   // NOLINT(cppcoreguidelines-special-member-functions): copy deleted, move falls back on it, nothing to destroy
+{
+public:
+	/// Bytes of the payload: sizeof(Type); begin_of<Event> is laid out as Event.
+	static constexpr std::size_t size = sizeof(Type);
+
+	/// The type id of @p Type, as the host reads it.
+	[[nodiscard, gnu::always_inline]] std::uint16_t id() const noexcept { return detail::type_id<Type>(); }
+	/// The payload's first byte: valid until write() returns; a channel that sends later copies the bytes.
+	[[nodiscard, gnu::always_inline]] std::byte const* bytes() const noexcept { return payload; }
+
+	record(record const&) = delete;   // kept past write(), a record would write stale bytes elsewhere
+	record& operator=(record const&) = delete;
+
+private:
+	[[gnu::always_inline]] explicit record(std::byte const* bytes) noexcept : payload{bytes} {}
+	std::byte const* payload;
+	template<typename Trace>
+	friend struct tracer;
 };
 
 /**
@@ -209,9 +283,12 @@ private:
 	template<typename Type, typename Payload>
 	[[gnu::always_inline]] static void emit_as(Payload const& payload)
 	{
+		static_assert(detail::writes_as<Type, Payload>, "a payload is written as its own type, or as begin_of it");
+		static_assert(std::is_trivially_copyable_v<Payload>, "an event is copied byte for byte");
 		if (!detail::control::enabled(family_of<Type>))
 			return;
-		Trace::channel(on<family_of<Type>>{}).template write<Type>(payload);
+		// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): an event is copied byte for byte, which aliasing allows
+		Trace::channel(on<family_of<Type>>{}).write(record<Type>{reinterpret_cast<std::byte const*>(&payload)});
 	}
 
 	tracer() = default;

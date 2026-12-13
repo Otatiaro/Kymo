@@ -83,8 +83,8 @@ std::size_t read_since(std::uint32_t from, std::span<read_event> out)
 	using ring_t = decltype(trace_ring);
 	constexpr std::uint32_t mask = ring_slots - 1;
 	constexpr std::uint32_t type_mask = kymo::detail::head_bit - 1;
-	std::uint32_t const systick_in = kymo::type_id<kymo::opsy::enter_systick>();
-	std::uint32_t const systick_out = kymo::type_id<kymo::opsy::exit_systick>();
+	std::uint32_t const systick_in = kymo::detail::type_id<kymo::opsy::enter_systick>();
+	std::uint32_t const systick_out = kymo::detail::type_id<kymo::opsy::exit_systick>();
 
 	std::size_t count = 0;
 	std::uint32_t const end = inspect::write_index(trace_ring);
@@ -105,7 +105,7 @@ std::size_t read_since(std::uint32_t from, std::span<read_event> out)
 template<typename Event>
 std::uint32_t id()
 {
-	return kymo::type_id<Event>();
+	return kymo::detail::type_id<Event>();
 }
 
 /// The address the adapter records for @p pointer, an object's or a function's.

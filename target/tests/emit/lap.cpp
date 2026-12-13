@@ -112,7 +112,7 @@ void test_interrupt()
 	std::uint32_t const head = inspect::slots(trace_ring)[writer_index % slots].header.load(std::memory_order_relaxed);
 	if (index == writer_index)
 		where = landed::before;
-	else if (head == inspect::header<ring_type>(kymo::type_id<large_event>(), writer_index, true))
+	else if (head == inspect::header<ring_type>(kymo::detail::type_id_word<large_event>(), writer_index, true))
 		where = landed::published;
 	else
 		where = landed::unpublished;

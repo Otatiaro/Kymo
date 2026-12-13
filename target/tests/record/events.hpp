@@ -33,11 +33,11 @@ inline std::uint32_t type_of(std::uint32_t n)
 	switch (n % 3)
 	{
 	case 0:
-		return kymo::type_id<one>();
+		return kymo::detail::type_id<one>();
 	case 1:
-		return kymo::type_id<two>();
+		return kymo::detail::type_id<two>();
 	default:
-		return kymo::type_id<four>();
+		return kymo::detail::type_id<four>();
 	}
 }
 

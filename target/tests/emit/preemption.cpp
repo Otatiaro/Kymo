@@ -100,11 +100,11 @@ std::uint32_t read_event(std::uint32_t index, std::uint16_t& type, event_bytes& 
 		fail("no complete head slot", index);
 
 	std::size_t size = 0;
-	if (type == kymo::type_id<small_event>())
+	if (type == kymo::detail::type_id<small_event>())
 		size = sizeof(small_event);
-	else if (type == kymo::type_id<large_event>())
+	else if (type == kymo::detail::type_id<large_event>())
 		size = sizeof(large_event);
-	else if (type == kymo::type_id<isr_event>())
+	else if (type == kymo::detail::type_id<isr_event>())
 		size = sizeof(isr_event);
 	else
 		fail("unknown event type", index);
@@ -154,7 +154,7 @@ void check_writer(std::uint16_t type, std::uint32_t writer_seq, event_bytes cons
 	std::memcpy(&seq, bytes.data(), sizeof seq);
 	if (seq != writer_seq)
 		fail("the writer's event has the wrong sequence", index);
-	if (type == kymo::type_id<small_event>())
+	if (type == kymo::detail::type_id<small_event>())
 	{
 		small_event event{};
 		std::memcpy(&event, bytes.data(), sizeof event);
@@ -203,7 +203,7 @@ bool check(std::uint16_t writer_type, std::uint32_t writer_seq)
 			writer_found = true;
 			check_writer(type, writer_seq, bytes, index);
 		}
-		else if (type == kymo::type_id<isr_event>())
+		else if (type == kymo::detail::type_id<isr_event>())
 		{
 			check_isr(bytes, index);
 			interrupted = true;
@@ -279,8 +279,8 @@ void test_main()
 	checked_index = start;
 
 	std::uint32_t seq = 0;
-	run("one-slot writer", kymo::type_id<small_event>(), write_small, seq);
-	run("three-slot writer", kymo::type_id<large_event>(), write_large, seq);
+	run("one-slot writer", kymo::detail::type_id<small_event>(), write_small, seq);
+	run("three-slot writer", kymo::detail::type_id<large_event>(), write_large, seq);
 	if (inspect::write_index(trace_ring) > start)
 		fail("the index did not wrap", checked_index);
 	qemu::finish(true);

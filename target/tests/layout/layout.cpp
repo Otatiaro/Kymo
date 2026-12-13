@@ -89,7 +89,7 @@ template<typename Event>
 void event(char const* name)
 {
 	qemu::write("event ");
-	qemu::write_unsigned(kymo::type_id<Event>());
+	qemu::write_unsigned(kymo::detail::type_id<Event>());
 	qemu::write(" ");
 	qemu::write(name);
 	qemu::write(" ");

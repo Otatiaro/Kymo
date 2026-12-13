@@ -152,6 +152,10 @@ foreach(cpu ${KYMO_CPUS})
 		# anchor() and watch() refusing under QEMU, which models no comparator.
 		kymo_qemu_test(dwt-${cpu}-${level} ${cpu} ${level} SOURCES dwt/dwt.cpp)
 	endforeach()
+	# A channel that is not a ring, the README's uart_channel, beside a ring
+	# in one image: each event its packet, byte for byte, in its family's
+	# channel, and none once its family is disabled.
+	kymo_qemu_test(packets-${cpu}-Os ${cpu} Os SOURCES packets/packets.cpp)
 endforeach()
 
 # What the host reads from an image, checked against the image itself. Needs
@@ -313,26 +317,34 @@ endforeach()
 set_tests_properties(channels-unrouted PROPERTIES
 	PASS_REGULAR_EXPRESSION "error: [^\n]*on<kymo::family::scheduling>")
 
-# A ring is written through its tracer alone, each payload as its own type or
-# as the begin of a duration of it: the program writing to the ring itself
-# (direct), or a payload written as another type (mismatched), does not
-# compile; through the tracer (traced), the same source compiles.
-foreach(variant traced direct mismatched)
-	set(definitions "")
-	if(variant STREQUAL direct)
-		set(definitions -DKYMO_TEST_DIRECT)
-	elseif(variant STREQUAL mismatched)
-		set(definitions -DKYMO_TEST_MISMATCHED)
-	endif()
-	add_test(NAME ring-write-${variant}
+# A channel, ring or not, receives a kymo::record from the tracer alone,
+# checked the same for every channel: the use the README shows, a channel
+# passing its record to the ring while it writes, compiles (clean); each
+# misuse, with the error it must give, does not: a record made outside the
+# tracer (forged), a record kept past write() (replayed), a payload written
+# as another type to a channel that is not a ring (mismatched), an event not
+# copied byte for byte (not-copyable), a channel to the contract before
+# kymo::record (old-channel), an event larger than its ring (too-large).
+set(channel_misuse_errors
+	clean ""
+	forged "error: [^\n]*record[^\n]* is private within this context"
+	replayed "error: no matching function for call to 'std::optional<kymo::record<[^\n]*>::emplace\\("
+	mismatched "error: static assertion failed: a payload is written as its own type, or as begin_of it"
+	not-copyable "error: static assertion failed: an event is copied byte for byte"
+	old-channel "error: no matching function for call to[^\n]*write\\(kymo::record<"
+	too-large "error: static assertion failed: the event does not fit in the ring")
+while(channel_misuse_errors)
+	list(POP_FRONT channel_misuse_errors variant expected)
+	string(TOUPPER "${variant}" macro)
+	string(REPLACE "-" "_" macro "${macro}")
+	add_test(NAME channel-misuse-${variant}
 		COMMAND ${CMAKE_CXX_COMPILER} -std=c++17 -mcpu=cortex-m4 -mthumb -fsyntax-only
-			-Wall -Wextra -Werror ${definitions}
-			-I ${CMAKE_CURRENT_SOURCE_DIR}/../include ${CMAKE_CURRENT_SOURCE_DIR}/ring/write.cpp)
-endforeach()
-set_tests_properties(ring-write-direct PROPERTIES
-	PASS_REGULAR_EXPRESSION "error: [^\n]*write[^\n]* is private within this context")
-set_tests_properties(ring-write-mismatched PROPERTIES
-	PASS_REGULAR_EXPRESSION "error: static assertion failed: a payload is written as its own type, or as begin_of it")
+			-Wall -Wextra -Werror -DKYMO_TEST_VARIANT_${macro}
+			-I ${CMAKE_CURRENT_SOURCE_DIR}/../include ${CMAKE_CURRENT_SOURCE_DIR}/channel/misuse.cpp)
+	if(expected)
+		set_tests_properties(channel-misuse-${variant} PROPERTIES PASS_REGULAR_EXPRESSION "${expected}")
+	endif()
+endwhile()
 
 # The DWT is configured through the session start() gives, once, and only as
 # its checks allow: the use the README shows compiles (started); each misuse,

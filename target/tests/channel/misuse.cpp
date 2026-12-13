@@ -1,0 +1,158 @@
+/**
+ * @file    misuse.cpp
+ * @brief   A channel receives a kymo::record from the tracer alone, checked
+ *          the same for every channel, ring or not. With no macro, the use
+ *          the README shows compiles; each KYMO_TEST_<variant> is a misuse
+ *          that must not compile (CMakeLists.txt gives the error each one
+ *          must give).
+ */
+#include <kymo/kymo.hpp>
+
+#include <array>
+#include <cstddef>
+#include <cstdint>
+#include <cstring>
+#include <optional>
+
+/// An application event: to the packets.
+struct small
+{
+	std::uint32_t n;
+};
+
+/// An application event of three slots.
+struct large
+{
+	std::array<std::uint32_t, 9> words;
+};
+
+/// A scheduling event: to the ring.
+struct tick
+{
+	static constexpr kymo::family kymo_family = kymo::family::scheduling;
+	std::uint32_t n;
+};
+
+inline kymo::ring<16> app_ring;
+
+/** @brief The README's uart_channel, reduced: each event as a packet, and a copy of it to the ring. */
+struct packet_channel
+{
+	template<typename Type>
+	void write(kymo::record<Type> const& record)
+	{
+		std::array<std::byte, 2 + kymo::record<Type>::size> packet{};
+		std::uint16_t const id = record.id();
+		std::memcpy(packet.data(), &id, sizeof id);
+		std::memcpy(packet.data() + 2, record.bytes(), kymo::record<Type>::size);
+		last = packet[0];
+		app_ring.write(record);   // passed on while write() runs: allowed
+#ifdef KYMO_TEST_VARIANT_REPLAYED
+		static std::optional<kymo::record<Type>> kept;
+		kept.emplace(record);
+#endif
+	}
+
+	std::byte last{};
+};
+
+inline packet_channel packets;
+
+#ifdef KYMO_TEST_VARIANT_OLD_CHANNEL
+/** @brief A channel to the contract before kymo::record. */
+struct old_channel
+{
+	template<typename Type, typename Payload = Type>
+	void write(Payload const& payload)
+	{
+		std::memcpy(&last, &payload, sizeof last);
+	}
+
+	std::uint32_t last = 0;
+};
+
+inline old_channel old;
+
+/// A kernel event: to the old channel.
+struct kernel_event
+{
+	static constexpr kymo::family kymo_family = kymo::family::kernel;
+	std::uint32_t n;
+};
+#endif
+
+struct trace : kymo::tracer<trace>
+{
+	static auto& channel(kymo::on<kymo::family::application> /*family*/) { return packets; }
+
+#ifdef KYMO_TEST_VARIANT_OLD_CHANNEL
+	static auto& channel(kymo::on<kymo::family::kernel> /*family*/) { return old; }
+#endif
+
+	template<kymo::family F>
+	static auto& channel(kymo::on<F> /*family*/)
+	{
+		return app_ring;
+	}
+
+#ifdef KYMO_TEST_VARIANT_MISMATCHED
+	/// A friend of tracer writing a payload as another type.
+	static void mismatched(std::uint32_t n) { emit_as<small>(large{{n}}); }
+#endif
+};
+
+#ifdef KYMO_TEST_VARIANT_NOT_COPYABLE
+/// An event that is not copied byte for byte.
+struct owner
+{
+	~owner() { n = 0; }
+	std::uint32_t n;
+};
+#endif
+
+#ifdef KYMO_TEST_VARIANT_TOO_LARGE
+/// A scheduling event larger than the ring.
+struct huge
+{
+	static constexpr kymo::family kymo_family = kymo::family::scheduling;
+	std::array<std::uint32_t, 64> words;
+};
+#endif
+
+void write(std::uint32_t n);
+
+void write(std::uint32_t n)
+{
+	trace::emit(small{n});
+	trace::begin(small{n});
+	trace::begin(small{n}, n);
+	trace::end<small>(n);
+	trace::end<small>();
+	{
+		auto const open = trace::scope(small{n});
+	}
+	trace::emit(tick{n});
+	trace::begin(tick{n});
+	trace::begin(tick{n}, n);
+	trace::end<tick>(n);
+	trace::end<tick>();
+	{
+		auto const open = trace::scope(tick{n});
+	}
+#ifdef KYMO_TEST_VARIANT_FORGED
+	std::array<std::byte, sizeof(small)> bytes{};
+	app_ring.write(kymo::record<small>{bytes.data()});
+#endif
+#ifdef KYMO_TEST_VARIANT_MISMATCHED
+	trace::mismatched(n);
+#endif
+#ifdef KYMO_TEST_VARIANT_NOT_COPYABLE
+	trace::emit(owner{n});
+#endif
+#ifdef KYMO_TEST_VARIANT_OLD_CHANNEL
+	trace::emit(kernel_event{n});
+#endif
+#ifdef KYMO_TEST_VARIANT_TOO_LARGE
+	trace::emit(huge{});
+#endif
+}

@@ -96,8 +96,8 @@ struct cycle
 /// Runs for @p cycles of the core, on the cycle counter.
 void spin(std::uint32_t cycles)
 {
-	std::uint32_t const start = kymo::timestamp();
-	while (kymo::timestamp() - start < cycles)
+	std::uint32_t const start = kymo::cycle_clock::now();
+	while (kymo::cycle_clock::now() - start < cycles)
 	{
 	}
 }

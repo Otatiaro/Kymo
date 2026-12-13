@@ -32,10 +32,7 @@
 #error "kymo::type_id needs GCC or Clang: GNU inline assembly and COMDAT sections"
 #endif
 
-namespace kymo
-{
-
-namespace detail
+namespace kymo::detail
 {
 
 /**
@@ -78,13 +75,11 @@ template<typename Event>
 	return id;
 }
 
-} // namespace detail
-
-/** @brief The id of @p Event, a link-time constant. */
+/** @brief The id of @p Event, a link-time constant: a channel reads it from kymo::record::id(). */
 template<typename Event>
 [[nodiscard, gnu::always_inline]] inline std::uint16_t type_id()
 {
-	return static_cast<std::uint16_t>(detail::type_id_word<Event>());
+	return static_cast<std::uint16_t>(type_id_word<Event>());
 }
 
-} // namespace kymo
+} // namespace kymo::detail

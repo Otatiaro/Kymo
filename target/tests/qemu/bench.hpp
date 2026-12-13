@@ -35,14 +35,14 @@ namespace bench
 inline std::uint32_t cycles()
 {
 #ifdef KYMO_BENCH_BOARD
-	return kymo::timestamp();
+	return kymo::cycle_clock::now();
 #else
 	return 0;
 #endif
 }
 
 #ifdef KYMO_BENCH_BOARD
-/** @brief Starts the DWT cycle counter, which kymo::timestamp() reads. */
+/** @brief Starts the DWT cycle counter, which kymo::cycle_clock::now() reads. */
 inline void start_cycle_counter()
 {
 	constexpr std::uintptr_t demcr = 0xE000EDFC;

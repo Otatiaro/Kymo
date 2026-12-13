@@ -57,11 +57,8 @@ namespace kymo
 template<std::size_t Slots, typename Clock = cycle_clock>
 class ring;
 
-template<typename Trace>
-struct tracer;
-
-template<typename Event>
-struct begin_of;
+template<typename Type>
+class record;
 
 namespace detail
 {
@@ -133,15 +130,6 @@ constexpr std::size_t slots_for = sizeof(Event) <= head_payload
 	? 1
 	: 1 + ((sizeof(Event) - head_payload + tail_payload - 1) / tail_payload);
 
-/** @brief Whether a payload of @p Payload is written as an event of @p Type:
- *         @p Type itself, or the begin of a duration, whose payload is the
- *         event it opens. */
-template<typename Type, typename Payload>
-constexpr bool writes_as = std::is_same_v<Type, Payload>;
-
-template<typename Event>
-constexpr bool writes_as<begin_of<Event>, Event> = true;
-
 /// The ring's state, to Kymo's own tests: defined by them alone (target/tests/include).
 struct ring_inspector;
 
@@ -164,31 +152,29 @@ class ring
 {
 	static_assert(Slots >= 2 && (Slots & (Slots - 1)) == 0, "Slots must be a power of two");
 
+public:
 	/**
-	 * @brief Writes @p payload as an event of @p Type: its type id is
-	 *        @p Type's, its timestamp the clock's. @p Payload is @p Type but
-	 *        for a duration's begin, whose payload is the event it opens.
+	 * @brief Writes @p record: its type id is @p Type's, its timestamp the
+	 *        clock's. Called by the tracer, the only one to make a record.
 	 *        Safe from any priority, any context.
 	 */
-	template<typename Type, typename Payload = Type>
-	[[gnu::always_inline]] void write(Payload const& payload)
+	template<typename Type>
+	[[gnu::always_inline]] void write(record<Type> const& record)
 	{
-		static_assert(detail::writes_as<Type, Payload>, "a payload is written as its own type, or as begin_of it");
-		static_assert(std::is_trivially_copyable_v<Payload>, "an event is copied byte for byte");
 		static_assert(std::is_standard_layout_v<ring>, "the host reads the layout from the DWARF");
-		constexpr std::size_t count = detail::slots_for<Payload>;
+		constexpr std::size_t size = kymo::record<Type>::size;
+		constexpr std::size_t count = detail::slots_for<Type>;
 		static_assert(count <= Slots, "the event does not fit in the ring");
 
 		std::uint32_t const type = detail::type_id_word<Type>();
 		std::uint32_t const timestamp = Clock::now();
 		std::uint32_t const index = write_index.fetch_add(count, std::memory_order_relaxed);
 		detail::slot& first = slots[index & (Slots - 1)];
-		// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): an event is copied byte for byte, which aliasing allows
-		auto const* const bytes = reinterpret_cast<std::byte const*>(&payload);
+		std::byte const* const bytes = record.bytes();
 
 		first.words[0] = timestamp;
-		detail::copy_words<std::min(sizeof(Payload), detail::head_payload)>(&first.words[1], bytes);
-		write_tails<Payload>(type, index, bytes, std::make_index_sequence<count - 1>{});
+		detail::copy_words<std::min(size, detail::head_payload)>(&first.words[1], bytes);
+		write_tails<size>(type, index, bytes, std::make_index_sequence<count - 1>{});
 		first.header.store(header(type, index, true), std::memory_order_release);
 		// Keeps the read below after the store above: a writer lapped before
 		// its last write is never missed.
@@ -197,6 +183,7 @@ class ring
 			lapped.fetch_add(1, std::memory_order_relaxed);
 	}
 
+private:
 	// std::countr_zero is C++20; Kymo is C++17, on GCC or Clang.
 	static constexpr auto log2_slots = static_cast<std::uint32_t>(__builtin_ctz(Slots));
 
@@ -212,22 +199,22 @@ class ring
 	}
 
 	/** @brief Fills and publishes the slots after the first, one per @p Tails
-	 *         (none for a one-slot event). */
-	template<typename Payload, std::size_t... Tails>
+	 *         (none for a one-slot event), of an event of @p Size bytes. */
+	template<std::size_t Size, std::size_t... Tails>
 	[[gnu::always_inline]] void write_tails([[maybe_unused]] std::uint32_t type, [[maybe_unused]] std::uint32_t index,
 	                                        [[maybe_unused]] std::byte const* bytes,
 	                                        std::index_sequence<Tails...> /*tails*/)
 	{
-		(write_tail<Payload, Tails + 1>(type, index, bytes), ...);
+		(write_tail<Size, Tails + 1>(type, index, bytes), ...);
 	}
 
-	/** @brief Fills and publishes slot @p I of the event whose first index is
-	 *         @p index, I > 0. */
-	template<typename Payload, std::size_t I>
+	/** @brief Fills and publishes slot @p I of the event of @p Size bytes
+	 *         whose first index is @p index, I > 0. */
+	template<std::size_t Size, std::size_t I>
 	[[gnu::always_inline]] void write_tail(std::uint32_t type, std::uint32_t index, std::byte const* bytes)
 	{
 		constexpr std::size_t offset = detail::head_payload + ((I - 1) * detail::tail_payload);
-		constexpr std::size_t left = sizeof(Payload) - offset;
+		constexpr std::size_t left = Size - offset;
 		std::uint32_t const tail_index = index + I;
 		detail::slot& next = slots[tail_index & (Slots - 1)];
 		// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic): the event's bytes, past those already copied
@@ -235,8 +222,6 @@ class ring
 		next.header.store(header(type, tail_index, false), std::memory_order_release);
 	}
 
-	template<typename Trace>
-	friend struct tracer;   // write, after the control word
 	template<std::size_t S, typename C>
 	friend std::uintptr_t detail::anchor_address(ring<S, C> const&) noexcept; // slot 0's timestamp
 	friend struct detail::ring_inspector;

@@ -28,7 +28,7 @@ bool read_fault(kymo::ring<Slots, Clock> const& ring, std::uint32_t index, kymo:
 	using kymo::detail::head_payload;
 	using kymo::detail::tail_payload;
 	constexpr std::size_t count = kymo::detail::slots_for<kymo::fault>;
-	std::uint32_t const type = kymo::type_id<kymo::fault>();
+	std::uint32_t const type = kymo::detail::type_id_word<kymo::fault>();
 	std::array<std::byte, count * tail_payload> bytes{};
 	for (std::size_t i = 0; i < count; ++i)
 	{
