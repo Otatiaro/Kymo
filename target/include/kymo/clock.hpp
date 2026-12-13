@@ -9,16 +9,12 @@
  */
 #pragma once
 
+#include <kymo/registers.hpp>
+
 #include <cstdint>
 
 namespace kymo
 {
-
-namespace detail
-{
-/// Address of DWT_CYCCNT, the cycle counter (ARMv7-M and ARMv8-M).
-constexpr std::uintptr_t dwt_cyccnt = 0xE0001004;
-} // namespace detail
 
 /** @brief The DWT cycle counter, as a ring's clock. */
 struct cycle_clock

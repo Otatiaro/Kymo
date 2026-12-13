@@ -348,8 +348,9 @@ constexpr auto g_table = vector_table(&_estack, Reset_Handler)
 	.with<timer_irq, timer_isr>()
 	.with<nested_irq, nested_isr>();
 
-constexpr std::uint32_t vtor = 0xE000ED08;
-constexpr std::uint32_t demcr = 0xE000EDFC, dwt_ctrl = 0xE0001000;
+using kymo::detail::vtor;
+using kymo::detail::demcr;
+using kymo::detail::dwt_ctrl;
 
 /** @brief The cycle counter that timestamps the events: on from power-up, whatever a probe set */
 void start_cycle_counter()

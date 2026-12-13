@@ -6,6 +6,8 @@
  */
 #pragma once
 
+#include <kymo/registers.hpp>
+
 #include <array>
 #include <cstdint>
 
@@ -81,7 +83,7 @@ inline void prepare(void (*systick)(), void (*device)())
 #endif
 	vectors[15] = vector_of(systick);
 	vectors[16 + irq] = vector_of(device);
-	scs(0xE000ED08) = reinterpret_cast<std::uintptr_t>(vectors.data()); // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast): VTOR
+	scs(kymo::detail::vtor) = reinterpret_cast<std::uintptr_t>(vectors.data()); // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast): VTOR
 	asm volatile("dsb\n\tisb" ::: "memory");
 
 	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr,cppcoreguidelines-pro-bounds-pointer-arithmetic): NVIC_IPR, a byte per interrupt

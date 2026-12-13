@@ -70,6 +70,7 @@
 
 #include <kymo/clock.hpp>     // IWYU pragma: export
 #include <kymo/control.hpp>   // IWYU pragma: export
+#include <kymo/registers.hpp>
 #include <kymo/ring.hpp>      // IWYU pragma: export
 #include <kymo/type_id.hpp>   // IWYU pragma: export
 
@@ -88,17 +89,10 @@ namespace kymo
  */
 inline void enable_cycle_counter()
 {
-	constexpr std::uintptr_t demcr = 0xE000EDFC;      // ARMv7-M and ARMv8-M
-	constexpr std::uint32_t trcena = 1U << 24;        // the DWT on
-	constexpr std::uintptr_t dwt_ctrl = 0xE0001000;
-	constexpr std::uint32_t cyccntena = 1U << 0;      // the cycle counter running
-	constexpr std::uintptr_t dwt_lar = 0xE0001FB0;    // the DWT's lock, which some Cortex-M7 have
-	constexpr std::uint32_t unlock = 0xC5ACCE55;
-	// NOLINTBEGIN(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr): registers at fixed addresses
-	*reinterpret_cast<std::uint32_t volatile*>(demcr) |= trcena;
-	*reinterpret_cast<std::uint32_t volatile*>(dwt_lar) = unlock;   // ignored where there is no lock
-	*reinterpret_cast<std::uint32_t volatile*>(dwt_ctrl) |= cyccntena;
-	// NOLINTEND(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr)
+	using namespace detail;
+	word_at(demcr) |= demcr_trcena;
+	word_at(dwt_lar) = coresight_unlock; // ignored where there is no lock
+	word_at(dwt_ctrl) |= dwt_cyccntena;
 }
 
 /** @brief Opens a duration of @p Event, its fields those of @p event. */

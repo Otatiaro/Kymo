@@ -57,6 +57,7 @@
 #pragma once
 
 #include <kymo/kymo.hpp>
+#include <kymo/registers.hpp>
 #include <kymo/ring.hpp>
 
 #include <atomic>
@@ -84,9 +85,21 @@ constexpr bool armv8m = true;
 constexpr bool armv8m = false;
 #endif
 
-constexpr std::uintptr_t itm_tcr = 0xE0000E80;
-constexpr std::uintptr_t itm_lar = 0xE0000FB0;
-constexpr std::uint32_t itm_unlock = 0xC5ACCE55;
+// The registers, in registers.hpp; kymo::dwt::detail hides kymo::detail.
+using ::kymo::detail::coresight_unlock;
+using ::kymo::detail::dwt_comp0;
+using ::kymo::detail::dwt_comparator_stride;
+using ::kymo::detail::dwt_ctrl;
+using ::kymo::detail::dwt_function_offset;
+using ::kymo::detail::dwt_mask_offset;
+using ::kymo::detail::itm_lar;
+using ::kymo::detail::itm_tcr;
+using ::kymo::detail::tpiu_acpr;
+using ::kymo::detail::tpiu_cspsr;
+using ::kymo::detail::tpiu_ffcr;
+using ::kymo::detail::tpiu_sppr;
+using ::kymo::detail::word_at;
+
 constexpr std::uint32_t itm_itmena = 1U << 0;
 constexpr std::uint32_t itm_tsena = 1U << 1;
 constexpr std::uint32_t itm_txena = 1U << 3;
@@ -96,16 +109,11 @@ constexpr std::uint32_t itm_busy = 1U << 23;
 /// the line is idle, and then they no longer add up to the cycles.
 constexpr std::uint32_t itm_on = itm_itmena | itm_tsena | itm_txena;
 
-constexpr std::uintptr_t tpiu_cspsr = 0xE0040004;
-constexpr std::uintptr_t tpiu_acpr = 0xE0040010;
-constexpr std::uintptr_t tpiu_sppr = 0xE00400F0;
-constexpr std::uintptr_t tpiu_ffcr = 0xE0040304;
 constexpr std::uint32_t tpiu_nrz = 2;
 constexpr std::uint32_t tpiu_formatter_off = 0x100; ///< TrigIn kept, EnFCont cleared
 /// TPIU_ACPR.PRESCALER's 13 bits, on the Cortex-M3, M4 and M7: the divisor at most.
 constexpr std::uint32_t tpiu_max_divisor = 0x2000;
 
-constexpr std::uintptr_t dwt_ctrl = 0xE0001000;
 constexpr std::uint32_t dwt_exctrcena = 1U << 16;
 constexpr std::uint32_t dwt_cycevtena = 1U << 22;
 /// SYNCTAP, PCSAMPLENA, EXCTRCENA, the event counters' CPI to FOLD EVTENA and
@@ -123,10 +131,6 @@ constexpr std::uint32_t dwt_tick_fields =
 constexpr std::uint32_t dwt_notrcpkt = 1U << 27;
 constexpr std::uint32_t dwt_numcomp_shift = 28;
 
-constexpr std::uintptr_t dwt_comp0 = 0xE0001020;
-constexpr std::uintptr_t comparator_stride = 16;
-constexpr std::uintptr_t mask_offset = 4;     ///< DWT_MASKn, ARMv7-M only
-constexpr std::uintptr_t function_offset = 8; ///< DWT_FUNCTIONn
 constexpr std::uint32_t match_mask = 0xF;     ///< MATCH (ARMv8-M), FUNCTION (ARMv7-M): 0 is disabled
 
 // ARMv8-M's DWT_FUNCTIONn.
@@ -181,22 +185,15 @@ template<std::uint32_t TraceClock, std::uint32_t Baud>
 	return Baud == 0 || Baud > TraceClock ? 0 : (TraceClock / Baud) - 1;
 }
 
-/** @brief The register at @p address. */
-[[nodiscard]] inline std::uint32_t volatile& reg(std::uintptr_t address)
-{
-	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr): a register at a fixed address
-	return *reinterpret_cast<std::uint32_t volatile*>(address);
-}
-
 /** @brief The base of comparator @p n's registers, DWT_COMPn. */
 [[nodiscard]] inline std::uintptr_t comparator(std::uint32_t n)
 {
-	return dwt_comp0 + (comparator_stride * n);
+	return dwt_comp0 + (dwt_comparator_stride * n);
 }
 
 /// DWT_FUNCTIONn: a lambda, so that least_capable_free() reads it inline,
 /// with no call and no register saved around it.
-constexpr auto function_register = [](std::uint32_t n) { return reg(comparator(n) + function_offset); };
+constexpr auto function_register = [](std::uint32_t n) { return word_at(comparator(n) + dwt_function_offset); };
 
 /**
  * @brief Whether DWT_FUNCTIONn @p function sends trace packets: data values,
@@ -321,21 +318,21 @@ template<typename FunctionOf>
  */
 [[nodiscard, gnu::noinline]] inline bool set_comparator(role what, std::uintptr_t address, std::size_t size)
 {
-	std::optional<std::uint32_t> const n = choose(what, reg(dwt_ctrl), function_register);
+	std::optional<std::uint32_t> const n = choose(what, word_at(dwt_ctrl), function_register);
 	if (!n)
 		return false;
 	std::uintptr_t const base = comparator(*n);
 	// std::countr_zero is C++20; Kymo is C++17, on GCC or Clang. size is 1, 2 or 4.
 	auto const log2_size = static_cast<std::uint32_t>(__builtin_ctz(size));
-	reg(base) = static_cast<std::uint32_t>(address);
+	word_at(base) = static_cast<std::uint32_t>(address);
 	if constexpr (armv8m)
 	{
-		reg(base + function_offset) = (log2_size << datavsize_shift) | session_function;
+		word_at(base + dwt_function_offset) = (log2_size << datavsize_shift) | session_function;
 	}
 	else
 	{
-		reg(base + mask_offset) = log2_size;
-		reg(base + function_offset) = session_function;
+		word_at(base + dwt_mask_offset) = log2_size;
+		word_at(base + dwt_function_offset) = session_function;
 	}
 	return true;
 }
@@ -343,11 +340,11 @@ template<typename FunctionOf>
 /** @brief The ITM off and drained, then TPIU_ACPR set to @p prescaler. */
 inline void set_prescaler(std::uint32_t prescaler)
 {
-	reg(itm_tcr) = 0;
-	while ((reg(itm_tcr) & itm_busy) != 0)
+	word_at(itm_tcr) = 0;
+	while ((word_at(itm_tcr) & itm_busy) != 0)
 	{
 	}
-	reg(tpiu_acpr) = prescaler;
+	word_at(tpiu_acpr) = prescaler;
 }
 
 /// The session's state, to Kymo's own tests: defined by them alone (target/tests/include).
@@ -431,9 +428,9 @@ public:
 			return false;
 		// Published before it is written: a host putting it back meanwhile
 		// writes what the program is about to.
-		std::uint32_t const ctrl = reg(dwt_ctrl) | dwt_exctrcena;
+		std::uint32_t const ctrl = word_at(dwt_ctrl) | dwt_exctrcena;
 		ctrl_set.store(ctrl, std::memory_order_relaxed);
-		reg(dwt_ctrl) = ctrl;
+		word_at(dwt_ctrl) = ctrl;
 		return true;
 	}
 
@@ -458,11 +455,11 @@ public:
 		if (!started.load(std::memory_order_relaxed))
 			return false;
 		// The counter's fields are written with the tick off: POSTINIT takes only then.
-		std::uint32_t const ctrl = reg(dwt_ctrl) & ~dwt_tick_fields;
+		std::uint32_t const ctrl = word_at(dwt_ctrl) & ~dwt_tick_fields;
 		ctrl_set.store(ctrl | fields, std::memory_order_relaxed); // published first, as in exceptions()
-		reg(dwt_ctrl) = ctrl;
-		reg(dwt_ctrl) = ctrl | (fields & ~dwt_cycevtena);
-		reg(dwt_ctrl) = ctrl | fields;
+		word_at(dwt_ctrl) = ctrl;
+		word_at(dwt_ctrl) = ctrl | (fields & ~dwt_cycevtena);
+		word_at(dwt_ctrl) = ctrl | fields;
 		return true;
 	}
 
@@ -480,7 +477,7 @@ public:
 	{
 		constexpr std::uint32_t prescaler = detail::tpiu_prescaler<TraceClock, Baud>();
 		detail::set_prescaler(prescaler);
-		detail::reg(detail::itm_tcr) = detail::itm_on;
+		detail::word_at(detail::itm_tcr) = detail::itm_on;
 		swo_baud.store(Baud, std::memory_order_relaxed);
 	}
 
@@ -513,21 +510,21 @@ std::optional<session> start()
 	if (session::started.exchange(true, std::memory_order_relaxed))
 		return std::nullopt; // the session was given: nothing touched
 	enable_cycle_counter();   // the DWT on and unlocked, its cycle counter running
-	reg(itm_lar) = itm_unlock;
+	word_at(itm_lar) = coresight_unlock;
 	set_prescaler(prescaler);
-	reg(tpiu_cspsr) = 1; // a one-bit port
-	reg(tpiu_sppr) = tpiu_nrz;
-	reg(tpiu_ffcr) = tpiu_formatter_off;
+	word_at(tpiu_cspsr) = 1; // a one-bit port
+	word_at(tpiu_sppr) = tpiu_nrz;
+	word_at(tpiu_ffcr) = tpiu_formatter_off;
 	// A comparator keeps its function across a system reset: the trace of the
 	// program that ran before, freed.
-	for (std::uint32_t n = 0; n < (reg(dwt_ctrl) >> dwt_numcomp_shift); ++n)
+	for (std::uint32_t n = 0; n < (word_at(dwt_ctrl) >> dwt_numcomp_shift); ++n)
 		if (sends_trace(function_register(n)))
-			reg(comparator(n) + function_offset) = 0;
+			word_at(comparator(n) + dwt_function_offset) = 0;
 	// So does DWT_CTRL: its tick, the exceptions' trace, PC sampling, the
 	// event counters' and the synchronisation packets, off.
-	reg(dwt_ctrl) &= ~dwt_packet_fields;
-	session::ctrl_set.store(reg(dwt_ctrl), std::memory_order_relaxed);
-	reg(itm_tcr) = itm_on;
+	word_at(dwt_ctrl) &= ~dwt_packet_fields;
+	session::ctrl_set.store(word_at(dwt_ctrl), std::memory_order_relaxed);
+	word_at(itm_tcr) = itm_on;
 	session::swo_baud.store(Baud, std::memory_order_relaxed); // published last
 	return session{};
 }

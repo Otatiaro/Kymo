@@ -14,6 +14,8 @@
  */
 #include "../qemu/qemu.hpp"
 
+#include <kymo/registers.hpp>
+
 #include <cstdint>
 
 namespace
@@ -33,10 +35,10 @@ constexpr std::uint32_t ways_mask = 0x3FF;
 constexpr unsigned dcisw_way_shift = 30;   ///< four ways
 constexpr unsigned dcisw_set_shift = 5;    ///< 32-byte lines
 
-constexpr std::uintptr_t demcr = 0xE000EDFC;
-constexpr std::uint32_t demcr_trcena = 1U << 24;
-constexpr std::uintptr_t dwt_ctrl = 0xE0001000;
-constexpr std::uint32_t dwt_cyccntena = 1U << 0;
+using kymo::detail::demcr;
+using kymo::detail::demcr_trcena;
+using kymo::detail::dwt_ctrl;
+using kymo::detail::dwt_cyccntena;
 
 std::uint32_t volatile& reg(std::uintptr_t address)
 {

@@ -19,6 +19,7 @@
 
 #include "qemu_test.hpp"
 
+#include <kymo/registers.hpp>
 #include <opsy.hpp>
 
 #include <cstddef>
@@ -61,7 +62,7 @@ constexpr std::uint32_t tim2 = 0x40000000;
 constexpr std::uint32_t tim_cr1 = tim2 + 0x00, tim_dier = tim2 + 0x0C, tim_sr = tim2 + 0x10;
 constexpr std::uint32_t tim_egr = tim2 + 0x14, tim_psc = tim2 + 0x28, tim_arr = tim2 + 0x2C;
 
-constexpr std::uint32_t dwt_cyccnt = 0xE0001004;
+using kymo::detail::dwt_cyccnt;
 
 /// Some work: `cycles` of the core, on the cycle counter, preemptions included
 void spin(std::uint32_t cycles)
@@ -350,8 +351,9 @@ constexpr auto g_table = vector_table(&_estack, Reset_Handler)
 	.with<comms_irq, app::comms::rx_isr>()
 	.with<dma_irq, drv::dma_isr>();
 
-constexpr std::uint32_t vtor = 0xE000ED08;
-constexpr std::uint32_t demcr = 0xE000EDFC, dwt_ctrl = 0xE0001000;
+using kymo::detail::vtor;
+using kymo::detail::demcr;
+using kymo::detail::dwt_ctrl;
 
 opsy::idle_task<256> g_idle;
 

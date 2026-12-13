@@ -15,6 +15,7 @@
 #include "../qemu/qemu.hpp"
 
 #include <kymo/dwt.hpp>
+#include <kymo/registers.hpp>
 #include <kymo/ring.hpp>
 #include <session_inspector.hpp>
 
@@ -292,11 +293,11 @@ void test_main()
 		fail("a baud rate or DWT_CTRL published before start()");
 	// A call before start(), through a session start() did not give (as `->`
 	// on an empty one): false, the DWT untouched.
-	std::uint32_t const ctrl_before = kymo::dwt::detail::reg(kymo::dwt::detail::dwt_ctrl);
+	std::uint32_t const ctrl_before = kymo::detail::word_at(kymo::detail::dwt_ctrl);
 	kymo::dwt::session const unstarted = inspect::unstarted();
 	if (dwt_anchor(unstarted) || dwt_watch(unstarted) || dwt_exceptions(unstarted) || dwt_ticks(unstarted))
 		fail("a call before start() did not return false");
-	if (kymo::dwt::detail::reg(kymo::dwt::detail::dwt_ctrl) != ctrl_before || inspect::ctrl_set() != 0)
+	if (kymo::detail::word_at(kymo::detail::dwt_ctrl) != ctrl_before || inspect::ctrl_set() != 0)
 		fail("a call before start() wrote DWT_CTRL");
 	auto const swo = dwt_start();
 	if (!swo)

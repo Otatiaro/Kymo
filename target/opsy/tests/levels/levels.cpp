@@ -23,6 +23,7 @@
 #include "thumb.hpp"
 
 #include <fault_ring.hpp>
+#include <kymo/registers.hpp>
 #include <opsy.hpp>
 #include <opsy_trace.hpp>
 
@@ -89,7 +90,7 @@ struct alignas(512) vector_table
 	std::array<handler_t, 15 + 64> handlers{};
 };
 
-constexpr std::uint32_t vtor = 0xE000ED08U;
+using kymo::detail::vtor;
 constexpr std::uint32_t fpccr = 0xE000EF34U;
 constexpr std::uint32_t fpccr_lspen = 1U << 30;
 constexpr std::uint32_t unmapped = 0xF0000000U;

@@ -4,6 +4,8 @@
  */
 #include "qemu.hpp"
 
+#include <kymo/registers.hpp>
+
 #include <array>
 #include <cstddef>
 #include <cstdint>
@@ -168,8 +170,8 @@ extern "C" void Reset_Handler()
 		*destination = 0;
 	// NOLINTEND(cppcoreguidelines-pro-bounds-pointer-arithmetic,clang-analyzer-security.ArrayBound)
 
-	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr): VTOR, a register at a fixed address
-	*reinterpret_cast<std::uint32_t volatile*>(0xE000ED08U) = reinterpret_cast<std::uintptr_t>(&vectors);
+	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): the table's address
+	kymo::detail::word_at(kymo::detail::vtor) = reinterpret_cast<std::uintptr_t>(&vectors);
 
 	board_setup();
 	test_main();

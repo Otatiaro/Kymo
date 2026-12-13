@@ -45,15 +45,10 @@ inline std::uint32_t cycles()
 /** @brief Starts the DWT cycle counter, which kymo::cycle_clock::now() reads. */
 inline void start_cycle_counter()
 {
-	constexpr std::uintptr_t demcr = 0xE000EDFC;
-	constexpr std::uintptr_t dwt_ctrl = 0xE0001000;
-	constexpr std::uint32_t trcena = 1U << 24;
-	constexpr std::uint32_t cyccntena = 1U << 0;
-	// NOLINTBEGIN(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr): registers at fixed addresses
-	*reinterpret_cast<std::uint32_t volatile*>(demcr) |= trcena;
-	*reinterpret_cast<std::uint32_t volatile*>(kymo::detail::dwt_cyccnt) = 0;
-	*reinterpret_cast<std::uint32_t volatile*>(dwt_ctrl) |= cyccntena;
-	// NOLINTEND(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr)
+	using namespace kymo::detail;
+	word_at(demcr) |= demcr_trcena;
+	word_at(dwt_cyccnt) = 0;
+	word_at(dwt_ctrl) |= dwt_cyccntena;
 }
 #endif
 
