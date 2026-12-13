@@ -89,8 +89,9 @@ constexpr bool armv8m = true;
 constexpr bool armv8m = false;
 #endif
 
-// The registers, in registers.hpp, each named through it: a name declared
-// again here is an error, not a silent choice.
+// The registers, each named core::... (core::dwt_ctrl): registers.hpp's
+// table, the one place their addresses are written. A register declared
+// again here compiles, but the code, naming core::, does not read it.
 namespace core = ::kymo::detail;
 
 constexpr std::uint32_t itm_itmena = 1U << 0;
@@ -496,14 +497,13 @@ public:
 	// NOLINTNEXTLINE(readability-convert-member-functions-to-static): called through the session alone
 	[[nodiscard]] bool exceptions() const
 	{
-		using namespace detail;
-		if (!session_state::started.load(std::memory_order_relaxed))
+		if (!detail::session_state::started.load(std::memory_order_relaxed))
 			return false;
 		// Published before it is written: a host putting it back meanwhile
 		// writes what the program is about to.
-		std::uint32_t const ctrl = core::word_at(core::dwt_ctrl) | dwt_exctrcena;
-		session_state::ctrl_set.store(ctrl, std::memory_order_relaxed);
-		core::word_at(core::dwt_ctrl) = ctrl;
+		std::uint32_t const ctrl = detail::core::word_at(detail::core::dwt_ctrl) | detail::dwt_exctrcena;
+		detail::session_state::ctrl_set.store(ctrl, std::memory_order_relaxed);
+		detail::core::word_at(detail::core::dwt_ctrl) = ctrl;
 		return true;
 	}
 
@@ -522,17 +522,16 @@ public:
 	template<std::uint32_t Cycles = detail::longest_tick>
 	[[nodiscard]] bool ticks() const
 	{
-		using namespace detail;
-		constexpr std::uint32_t fields = tick_fields(Cycles);
+		constexpr std::uint32_t fields = detail::tick_fields(Cycles);
 		static_assert(fields != 0, "a tick period is 64 or 1024 cycles times 1 to 16");
-		if (!session_state::started.load(std::memory_order_relaxed))
+		if (!detail::session_state::started.load(std::memory_order_relaxed))
 			return false;
 		// The counter's fields are written with the tick off: POSTINIT takes only then.
-		std::uint32_t const ctrl = core::word_at(core::dwt_ctrl) & ~dwt_tick_fields;
-		session_state::ctrl_set.store(ctrl | fields, std::memory_order_relaxed); // published first, as in exceptions()
-		core::word_at(core::dwt_ctrl) = ctrl;
-		core::word_at(core::dwt_ctrl) = ctrl | (fields & ~dwt_cycevtena);
-		core::word_at(core::dwt_ctrl) = ctrl | fields;
+		std::uint32_t const ctrl = detail::core::word_at(detail::core::dwt_ctrl) & ~detail::dwt_tick_fields;
+		detail::session_state::ctrl_set.store(ctrl | fields, std::memory_order_relaxed); // published first, as in exceptions()
+		detail::core::word_at(detail::core::dwt_ctrl) = ctrl;
+		detail::core::word_at(detail::core::dwt_ctrl) = ctrl | (fields & ~detail::dwt_cycevtena);
+		detail::core::word_at(detail::core::dwt_ctrl) = ctrl | fields;
 		return true;
 	}
 
@@ -586,27 +585,26 @@ private:
 template<std::uint32_t TraceClock, std::uint32_t Baud>
 std::optional<session<Baud>> start()
 {
-	using namespace detail;
-	constexpr std::uint32_t prescaler = tpiu_prescaler<TraceClock, Baud>();
-	if (session_state::started.exchange(true, std::memory_order_relaxed))
+	constexpr std::uint32_t prescaler = detail::tpiu_prescaler<TraceClock, Baud>();
+	if (detail::session_state::started.exchange(true, std::memory_order_relaxed))
 		return std::nullopt; // the session was given: nothing touched
 	enable_cycle_counter();   // the DWT on and unlocked, its cycle counter running
-	core::word_at(core::itm_lar) = core::coresight_unlock;
-	set_prescaler(prescaler);
-	core::word_at(core::tpiu_cspsr) = 1; // a one-bit port
-	core::word_at(core::tpiu_sppr) = tpiu_nrz;
-	core::word_at(core::tpiu_ffcr) = tpiu_formatter_off;
+	detail::core::word_at(detail::core::itm_lar) = detail::core::coresight_unlock;
+	detail::set_prescaler(prescaler);
+	detail::core::word_at(detail::core::tpiu_cspsr) = 1; // a one-bit port
+	detail::core::word_at(detail::core::tpiu_sppr) = detail::tpiu_nrz;
+	detail::core::word_at(detail::core::tpiu_ffcr) = detail::tpiu_formatter_off;
 	// A comparator keeps its function across a system reset: the trace of the
 	// program that ran before, freed.
-	for (std::uint32_t n = 0; n < (core::word_at(core::dwt_ctrl) >> dwt_numcomp_shift); ++n)
-		if (sends_trace(function_register(n)))
-			core::word_at(comparator(n) + core::dwt_function_offset) = 0;
+	for (std::uint32_t n = 0; n < (detail::core::word_at(detail::core::dwt_ctrl) >> detail::dwt_numcomp_shift); ++n)
+		if (detail::sends_trace(detail::function_register(n)))
+			detail::core::word_at(detail::comparator(n) + detail::core::dwt_function_offset) = 0;
 	// So does DWT_CTRL: its tick, the exceptions' trace, PC sampling, the
 	// event counters' and the synchronisation packets, off.
-	core::word_at(core::dwt_ctrl) &= ~dwt_packet_fields;
-	session_state::ctrl_set.store(core::word_at(core::dwt_ctrl), std::memory_order_relaxed);
-	core::word_at(core::itm_tcr) = itm_on;
-	session_state::swo_baud.store(Baud, std::memory_order_relaxed); // published last
+	detail::core::word_at(detail::core::dwt_ctrl) &= ~detail::dwt_packet_fields;
+	detail::session_state::ctrl_set.store(detail::core::word_at(detail::core::dwt_ctrl), std::memory_order_relaxed);
+	detail::core::word_at(detail::core::itm_tcr) = detail::itm_on;
+	detail::session_state::swo_baud.store(Baud, std::memory_order_relaxed); // published last
 	return session<Baud>{};
 }
 
