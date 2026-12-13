@@ -99,6 +99,10 @@ kymo::enable_cycle_counter();   // once, at start
 trace::emit(sample{3, -42});
 ```
 
+An event must have no padding: a channel copies its bytes as they are, and the
+bytes the compiler leaves between fields hold whatever the stack held, which
+nothing detects in general. Fill them with a field of its own, zero.
+
 A ring's state is its own: the program only writes to it, through `emit`.
 Its second parameter is its clock, whose static `now()` timestamps each event:
 `kymo::cycle_clock`, the DWT cycle counter, by default
@@ -571,6 +575,25 @@ version by a word in its message, from the last release on: `+semver: major`
 (or `breaking`), `+semver: minor` (or `feature`), `+semver: none` (or `skip`,
 no release for it); with none of them, the patch. The strongest of the
 commits since the last release wins (`.github/version.sh`).
+
+### Breaking in the next release
+
+- OpSy adapter: `task_added`, `task_priority_changed` and `task_ready` end
+  with a `padding` field of three zero bytes, and `task_sleep` has a `padding`
+  word between `task` and `until`, where the compiler left bytes of the stack:
+  `kymo decode` prints these fields, zero. `kymo::opsy::exception()` is gone.
+- Zephyr adapter: `thread_sleep_ticks_enter.ticks` is the kernel's
+  `k_ticks_t`, a signed 64-bit count with `CONFIG_TIMEOUT_64BIT` (the
+  default), no longer cut to 32 bits: a delay past 2^31 ticks reads as it is,
+  and an absolute timeout as Zephyr encodes it, negative.
+- FreeRTOS adapter: `task_create::name` holds `configMAX_TASK_NAME_LEN`
+  characters rounded up to whole words, so that the event has no padding; the
+  functions `trace.h` declares take the kernel's handles
+  (`struct tskTaskControlBlock*`, `struct QueueDefinition*`...) in place of
+  `void const*`.
+- `kymo::fault_returns()`, `kymo::main_stack_top()`, `kymo::fault_return_count`,
+  `kymo::fault_return_words` and `kymo::fault_search_words` are gone from the
+  library's interface: the adapters capture a fault in `kymo::detail`.
 
 ## Targets and probes
 
