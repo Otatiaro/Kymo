@@ -15,6 +15,7 @@
  *     using trace = ::trace;
  *     }
  */
+#include <kymo/registers.hpp>
 #include <kymo/zephyr/events.hpp>
 #include <kymo/zephyr/trace.h>
 
@@ -29,8 +30,9 @@
 
 extern "C"
 {
-/// The idle threads, one per core (kernel/include/kthread.h).
-extern struct k_thread z_idle_threads[];
+/// The idle threads, one per core: the kernel's own declaration,
+/// kernel/include/kthread.h, which is not on an application's include path.
+extern struct k_thread z_idle_threads[CONFIG_MP_MAX_NUM_CPUS];
 }
 
 namespace kymo::zephyr
@@ -48,6 +50,7 @@ Object* handle(Object const* object)
 }
 // NOLINTEND(cppcoreguidelines-pro-type-const-cast)
 
+/// The kernel's k_thread::name, char: text, which the host reads as text.
 name_t name_of(char const* name)
 {
 	name_t copy{};
@@ -55,23 +58,13 @@ name_t name_of(char const* name)
 	return copy;
 }
 
-/// Address of VTOR, the vector table offset register (ARMv7-M and ARMv8-M).
-constexpr std::uintptr_t vtor = 0xE000ED08;
 /// The first exception that is an interrupt.
 constexpr std::uint32_t first_irq = 16;
-
-/** @brief The exception the core is handling, IPSR as read: 0 is thread mode. */
-std::uint32_t exception()
-{
-	std::uint32_t ipsr{};
-	asm volatile("mrs %0, ipsr" : "=r"(ipsr));
-	return ipsr;
-}
 
 /**
  * @brief The kernel starts: the cycle counter run, which the application
  *        cannot do before the kernel's first events; then the idle thread,
- *        before the threads exist.
+ *        before the threads exist. int: SYS_INIT's signature, int (*)(void).
  */
 int kymo_zephyr_start()
 {
@@ -117,7 +110,7 @@ void kymo_zephyr_thread_sched_ready(k_thread const* thread)
 	trace::emit(thread_sched_ready{handle(thread)});
 }
 
-void kymo_zephyr_thread_sleep_ticks_enter(std::int32_t ticks)
+void kymo_zephyr_thread_sleep_ticks_enter(k_ticks_t ticks)
 {
 	trace::emit(thread_sleep_ticks_enter{ticks});
 }
@@ -169,11 +162,8 @@ void kymo_zephyr_mutex_released(k_mutex const* mutex)
 
 void sys_trace_isr_enter()
 {
-	std::uint32_t const number = exception();
-	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr): VTOR, a register at a fixed address
-	auto const* table = reinterpret_cast<handler_t const*>(*reinterpret_cast<std::uint32_t const volatile*>(vtor));
-	// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic): the table's length is the part's
-	handler_t handler = table[number];
+	std::uint32_t const number = kymo::detail::ipsr();
+	handler_t handler = kymo::detail::handler_of(number);
 #ifdef CONFIG_GEN_SW_ISR_TABLE_ARRAY
 	if (handler == &_isr_wrapper && number >= first_irq)
 		// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,cppcoreguidelines-pro-bounds-constant-array-index): the ISR as the host names it, by its address; the table has an entry per interrupt
@@ -184,7 +174,7 @@ void sys_trace_isr_enter()
 
 void sys_trace_isr_exit()
 {
-	trace::emit(isr_exit{exception()});
+	trace::emit(isr_exit{kymo::detail::ipsr()});
 }
 
 /** Keeps the core awake in the idle thread (trace.h). */

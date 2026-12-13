@@ -38,6 +38,7 @@
 #define KYMO_ZEPHYR_TRACE_H
 
 #include <stdint.h>
+#include <zephyr/sys/clock.h> /* k_ticks_t */
 
 #ifdef __cplusplus
 extern "C" {
@@ -50,6 +51,7 @@ struct k_msgq;
 struct k_event;
 struct k_pipe;
 
+/* A name is the kernel's k_thread::name, char: text, which the host reads as text. */
 void kymo_zephyr_thread_create(struct k_thread const* thread, int32_t priority, char const* name);
 void kymo_zephyr_thread_name_set(struct k_thread const* thread, char const* name);
 void kymo_zephyr_thread_sched_abort(struct k_thread const* thread);
@@ -57,7 +59,7 @@ void kymo_zephyr_thread_switched_in(struct k_thread const* thread);
 void kymo_zephyr_thread_sched_priority_set(struct k_thread const* thread, int32_t priority);
 
 void kymo_zephyr_thread_sched_ready(struct k_thread const* thread);
-void kymo_zephyr_thread_sleep_ticks_enter(int32_t ticks);
+void kymo_zephyr_thread_sleep_ticks_enter(k_ticks_t ticks);
 void kymo_zephyr_sem_take_blocking(struct k_sem const* sem);
 void kymo_zephyr_msgq_get_blocking(struct k_msgq const* msgq);
 void kymo_zephyr_msgq_put_blocking(struct k_msgq const* msgq);
@@ -93,7 +95,7 @@ void kymo_zephyr_mutex_released(struct k_mutex const* mutex);
 
 #define sys_port_trace_k_thread_sched_ready(thread) kymo_zephyr_thread_sched_ready(thread)
 #define sys_port_trace_k_thread_sleep_ticks_enter(timeout) \
-	kymo_zephyr_thread_sleep_ticks_enter((int32_t)(timeout).ticks)
+	kymo_zephyr_thread_sleep_ticks_enter((timeout).ticks)
 #define sys_port_trace_k_sem_take_blocking(sem, timeout) kymo_zephyr_sem_take_blocking(sem)
 #define sys_port_trace_k_msgq_get_blocking(msgq, timeout) kymo_zephyr_msgq_get_blocking(msgq)
 #define sys_port_trace_k_msgq_put_blocking(msgq, timeout) kymo_zephyr_msgq_put_blocking(msgq)
