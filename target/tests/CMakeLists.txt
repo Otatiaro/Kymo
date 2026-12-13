@@ -407,7 +407,8 @@ endwhile()
 # The DWT is configured through the session start() gives, once, and only as
 # its checks allow: the use the README shows compiles (started); each misuse,
 # with the error it must give, does not. retune() keeps start()'s baud rate
-# (retune-baud); a member is watched in a static object only (member-*).
+# (retune-baud); a member is watched in a static object only (member-*); the
+# state and the writes to the hardware are the session's alone (*-written).
 set(dwt_session_errors
 	started ""
 	forged "error: [^\n]*session[^\n]* is private within this context"
@@ -433,7 +434,10 @@ set(dwt_session_errors
 	member-other "static assertion failed: watch<&object, &Type::member>\\(\\) takes a data member of the object's type"
 	member-packed "static assertion failed: a comparator watches an address aligned on its size: not a member of a packed type"
 	baud-written "error: [^\n]*swo_baud[^\n]* is private within this context"
-	control-written "error: [^\n]*word[^\n]* is private within this context")
+	control-written "error: [^\n]*word[^\n]* is private within this context"
+	prescaler-written "error: [^\n]*set_prescaler[^\n]* is private within this context"
+	comparator-written "error: [^\n]*set_comparator[^\n]* is private within this context"
+	function-written "error: lvalue required as left operand of assignment")
 while(dwt_session_errors)
 	list(POP_FRONT dwt_session_errors variant expected)
 	string(TOUPPER "${variant}" macro)

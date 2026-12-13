@@ -140,8 +140,8 @@ constexpr std::uint32_t datavsize_shift = 10;
 // ARMv7-M's DWT_FUNCTIONn.
 constexpr std::uint32_t function_write_value = 0b1101; ///< data value packet on write, EMITRANGE 0
 
-/// What set_comparator() writes to DWT_FUNCTIONn, size apart, and the bits
-/// that tell it: a data value on write.
+/// What session_state::set_comparator() writes to DWT_FUNCTIONn, size apart,
+/// and the bits that tell it: a data value on write.
 constexpr std::uint32_t session_function = armv8m ? action_data_value | match_write_with_value : function_write_value;
 constexpr std::uint32_t session_function_mask = armv8m ? (action_mask << action_shift) | match_mask : match_mask;
 
@@ -185,9 +185,9 @@ template<std::uint32_t TraceClock, std::uint32_t Baud>
 	return core::dwt_comp0 + (core::dwt_comparator_stride * n);
 }
 
-/// DWT_FUNCTIONn: a lambda, so that least_capable_free() reads it inline,
-/// with no call and no register saved around it.
-constexpr auto function_register = [](std::uint32_t n) { return core::word_at(comparator(n) + core::dwt_function_offset); };
+/// DWT_FUNCTIONn, as read: a lambda, so that choose() reads it inline, with
+/// no call and no register saved around it.
+constexpr auto function_register = [](std::uint32_t n) -> std::uint32_t { return core::word_at(comparator(n) + core::dwt_function_offset); };
 
 /**
  * @brief Whether DWT_FUNCTIONn @p function sends trace packets: data values,
@@ -250,8 +250,9 @@ enum class role : std::uint8_t
  *
  * Least capable: fewest capabilities, then the highest number, so that those
  * which match a value or the cycle counter stay free. @p ctrl is DWT_CTRL,
- * @p function_of(n) DWT_FUNCTIONn. A comparator set as set_comparator() sets
- * one is the session's: start() freed those of the program before.
+ * @p function_of(n) DWT_FUNCTIONn. A comparator set as
+ * session_state::set_comparator() sets one is the session's: start() freed
+ * those of the program before.
  */
 template<typename FunctionOf>
 [[nodiscard]] constexpr std::optional<std::uint32_t> choose(role what, std::uint32_t ctrl, FunctionOf function_of)
@@ -302,43 +303,6 @@ template<typename FunctionOf>
 	if (rank == none)
 		return std::nullopt;
 	return last ^ ((rank >> number_shift) & last);
-}
-
-/**
- * @brief Sends each write to the @p size bytes at @p address on SWO through
- *        the comparator choose() gives for @p what; false, nothing set, when
- *        there is none. Out of line: anchor() and watch() share it, at every
- *        level of optimisation.
- */
-[[nodiscard, gnu::noinline]] inline bool set_comparator(role what, std::uintptr_t address, std::size_t size)
-{
-	std::optional<std::uint32_t> const n = choose(what, core::word_at(core::dwt_ctrl), function_register);
-	if (!n)
-		return false;
-	std::uintptr_t const base = comparator(*n);
-	// std::countr_zero is C++20; Kymo is C++17, on GCC or Clang. size is 1, 2 or 4.
-	auto const log2_size = static_cast<std::uint32_t>(__builtin_ctz(size));
-	core::word_at(base) = static_cast<std::uint32_t>(address);
-	if constexpr (armv8m)
-	{
-		core::word_at(base + core::dwt_function_offset) = (log2_size << datavsize_shift) | session_function;
-	}
-	else
-	{
-		core::word_at(base + core::dwt_mask_offset) = log2_size;
-		core::word_at(base + core::dwt_function_offset) = session_function;
-	}
-	return true;
-}
-
-/** @brief The ITM off and drained, then TPIU_ACPR set to @p prescaler. */
-inline void set_prescaler(std::uint32_t prescaler)
-{
-	core::word_at(core::itm_tcr) = 0;
-	while ((core::word_at(core::itm_tcr) & itm_busy) != 0)
-	{
-	}
-	core::word_at(core::tpiu_acpr) = prescaler;
 }
 
 /// The class and the type of a pointer to member, `Type Class::*`; void for
@@ -392,7 +356,8 @@ namespace detail
 
 /**
  * @brief What the one session shares, whatever its baud rate: the guard that
- *        start() gives it once, and what the host reads.
+ *        start() gives it once, what the host reads, and the writes to the
+ *        hardware that start() and the session share.
  */
 class session_state
 {
@@ -401,6 +366,57 @@ class session_state
 	template<std::uint32_t TraceClock, std::uint32_t Baud>
 	friend std::optional<::kymo::dwt::session<Baud>> kymo::dwt::start();
 	friend struct session_inspector; // Kymo's own tests (target/tests/include)
+
+	/**
+	 * @brief @p set's result, @p set run once start() has given the session;
+	 *        false, nothing run, before: the session's one guard. Each @p set
+	 *        is a lambda always inline: no call more than the guard written in
+	 *        place, at every level of optimisation.
+	 */
+	template<typename Set>
+	[[nodiscard, gnu::always_inline]] static bool once_started(Set const& set)
+	{
+		if (!started.load(std::memory_order_relaxed))
+			return false;
+		return set();
+	}
+
+	/**
+	 * @brief Sends each write to the @p size bytes at @p address on SWO through
+	 *        the comparator choose() gives for @p what; false, nothing set, when
+	 *        there is none. Out of line: anchor() and watch() share it, at every
+	 *        level of optimisation.
+	 */
+	[[nodiscard, gnu::noinline]] static bool set_comparator(role what, std::uintptr_t address, std::size_t size)
+	{
+		std::optional<std::uint32_t> const n = choose(what, core::word_at(core::dwt_ctrl), function_register);
+		if (!n)
+			return false;
+		std::uintptr_t const base = comparator(*n);
+		// std::countr_zero is C++20; Kymo is C++17, on GCC or Clang. size is 1, 2 or 4.
+		auto const log2_size = static_cast<std::uint32_t>(__builtin_ctz(size));
+		core::word_at(base) = static_cast<std::uint32_t>(address);
+		if constexpr (armv8m)
+		{
+			core::word_at(base + core::dwt_function_offset) = (log2_size << datavsize_shift) | session_function;
+		}
+		else
+		{
+			core::word_at(base + core::dwt_mask_offset) = log2_size;
+			core::word_at(base + core::dwt_function_offset) = session_function;
+		}
+		return true;
+	}
+
+	/** @brief The ITM off and drained, then TPIU_ACPR set to @p prescaler. */
+	static void set_prescaler(std::uint32_t prescaler)
+	{
+		core::word_at(core::itm_tcr) = 0;
+		while ((core::word_at(core::itm_tcr) & itm_busy) != 0)
+		{
+		}
+		core::word_at(core::tpiu_acpr) = prescaler;
+	}
 
 	/// start() has given its session.
 	// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): the one session's guard
@@ -428,6 +444,8 @@ class session_state
 template<std::uint32_t Baud>
 class session
 {
+	using state = detail::session_state;
+
 public:
 	/**
 	 * @brief Puts the anchor on the timestamp word of *@p Ring's slot 0, @p Ring
@@ -439,9 +457,8 @@ public:
 	{
 		static_assert(kymo::detail::is_ring<std::remove_cv_t<std::remove_pointer_t<decltype(Ring)>>>,
 		              "anchor<&ring>() takes a kymo::ring");
-		if (!detail::session_state::started.load(std::memory_order_relaxed))
-			return false;
-		return detail::set_comparator(detail::role::anchor, kymo::detail::anchor_address(*Ring), sizeof(std::uint32_t));
+		return state::once_started(
+			[]() __attribute__((always_inline)) { return state::set_comparator(detail::role::anchor, kymo::detail::anchor_address(*Ring), sizeof(std::uint32_t)); });
 	}
 
 	/**
@@ -497,14 +514,16 @@ public:
 	// NOLINTNEXTLINE(readability-convert-member-functions-to-static): called through the session alone
 	[[nodiscard]] bool exceptions() const
 	{
-		if (!detail::session_state::started.load(std::memory_order_relaxed))
-			return false;
-		// Published before it is written: a host putting it back meanwhile
-		// writes what the program is about to.
-		std::uint32_t const ctrl = detail::core::word_at(detail::core::dwt_ctrl) | detail::dwt_exctrcena;
-		detail::session_state::ctrl_set.store(ctrl, std::memory_order_relaxed);
-		detail::core::word_at(detail::core::dwt_ctrl) = ctrl;
-		return true;
+		return state::once_started(
+			[]() __attribute__((always_inline))
+			{
+				// Published before it is written: a host putting it back meanwhile
+				// writes what the program is about to.
+				std::uint32_t const ctrl = detail::core::word_at(detail::core::dwt_ctrl) | detail::dwt_exctrcena;
+				state::ctrl_set.store(ctrl, std::memory_order_relaxed);
+				detail::core::word_at(detail::core::dwt_ctrl) = ctrl;
+				return true;
+			});
 	}
 
 	/**
@@ -524,15 +543,17 @@ public:
 	{
 		constexpr std::uint32_t fields = detail::tick_fields(Cycles);
 		static_assert(fields != 0, "a tick period is 64 or 1024 cycles times 1 to 16");
-		if (!detail::session_state::started.load(std::memory_order_relaxed))
-			return false;
-		// The counter's fields are written with the tick off: POSTINIT takes only then.
-		std::uint32_t const ctrl = detail::core::word_at(detail::core::dwt_ctrl) & ~detail::dwt_tick_fields;
-		detail::session_state::ctrl_set.store(ctrl | fields, std::memory_order_relaxed); // published first, as in exceptions()
-		detail::core::word_at(detail::core::dwt_ctrl) = ctrl;
-		detail::core::word_at(detail::core::dwt_ctrl) = ctrl | (fields & ~detail::dwt_cycevtena);
-		detail::core::word_at(detail::core::dwt_ctrl) = ctrl | fields;
-		return true;
+		return state::once_started(
+			[]() __attribute__((always_inline))
+			{
+				// The counter's fields are written with the tick off: POSTINIT takes only then.
+				std::uint32_t const ctrl = detail::core::word_at(detail::core::dwt_ctrl) & ~detail::dwt_tick_fields;
+				state::ctrl_set.store(ctrl | fields, std::memory_order_relaxed); // published first, as in exceptions()
+				detail::core::word_at(detail::core::dwt_ctrl) = ctrl;
+				detail::core::word_at(detail::core::dwt_ctrl) = ctrl | (fields & ~detail::dwt_cycevtena);
+				detail::core::word_at(detail::core::dwt_ctrl) = ctrl | fields;
+				return true;
+			});
 	}
 
 	/**
@@ -550,11 +571,13 @@ public:
 	[[nodiscard]] bool retune() const
 	{
 		constexpr std::uint32_t prescaler = detail::tpiu_prescaler<TraceClock, Baud>();
-		if (!detail::session_state::started.load(std::memory_order_relaxed))
-			return false;
-		detail::set_prescaler(prescaler);
-		detail::core::word_at(detail::core::itm_tcr) = detail::itm_on;
-		return true;
+		return state::once_started(
+			[]() __attribute__((always_inline))
+			{
+				state::set_prescaler(prescaler);
+				detail::core::word_at(detail::core::itm_tcr) = detail::itm_on;
+				return true;
+			});
 	}
 
 private:
@@ -572,9 +595,8 @@ private:
 		static_assert(std::is_trivially_copyable_v<Type>, "the host reads the value's bytes");
 		static_assert(sizeof(Type) == 1 || sizeof(Type) == 2 || sizeof(Type) == 4, "a comparator watches 1, 2 or 4 bytes");
 		static_assert(alignof(Type) >= sizeof(Type), "a comparator watches an address aligned on its size");
-		if (!detail::session_state::started.load(std::memory_order_relaxed))
-			return false;
-		return detail::set_comparator(detail::role::variable, address, sizeof(Type));
+		return state::once_started([address]() __attribute__((always_inline))
+		                           { return state::set_comparator(detail::role::variable, address, sizeof(Type)); });
 	}
 
 	template<std::uint32_t TraceClock, std::uint32_t StartBaud>
@@ -590,7 +612,7 @@ std::optional<session<Baud>> start()
 		return std::nullopt; // the session was given: nothing touched
 	enable_cycle_counter();   // the DWT on and unlocked, its cycle counter running
 	detail::core::word_at(detail::core::itm_lar) = detail::core::coresight_unlock;
-	detail::set_prescaler(prescaler);
+	detail::session_state::set_prescaler(prescaler);
 	detail::core::word_at(detail::core::tpiu_cspsr) = 1; // a one-bit port
 	detail::core::word_at(detail::core::tpiu_sppr) = detail::tpiu_nrz;
 	detail::core::word_at(detail::core::tpiu_ffcr) = detail::tpiu_formatter_off;
