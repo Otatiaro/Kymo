@@ -40,7 +40,7 @@ namespace
 
 opsy::task<1024> g_owner;
 std::atomic<std::uint32_t> g_handed = 0;
-unsigned g_irq = qemu_test::no_irq; // external: OpSy's qemu_test takes and gives an IRQ as unsigned
+std::uint32_t g_irq = qemu_test::no_irq;
 
 void end_handover()
 {

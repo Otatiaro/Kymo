@@ -52,7 +52,7 @@ opsy::isr_lock g_lock{opsy::scheduler::os_callable_priority};
 opsy::condition_variable g_wake{opsy::scheduler::os_callable_priority};
 bool g_raised = false;
 std::atomic<std::int32_t> g_woken = 0;
-unsigned g_irq = qemu_test::no_irq; // external: OpSy's qemu_test takes and gives an IRQ as unsigned
+std::uint32_t g_irq = qemu_test::no_irq;
 
 void wake_worker()
 {
