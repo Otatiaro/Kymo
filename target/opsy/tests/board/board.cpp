@@ -375,6 +375,7 @@ void start_swo()
 	// checks the anchor's comparator.
 	if (swo && swo->watch<&g_position>() && swo->anchor<&trace_ring>())
 	{
+		swo->retune<core_clock, swo_baud>(); // the comparators kept: board.py finds them after it
 		swo->exceptions();
 #ifdef KYMO_BOARD_INTERRUPTS_ON_SWO
 		kymo::disable(kymo::family::interrupts);

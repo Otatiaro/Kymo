@@ -5,7 +5,7 @@
  *          anchor() and watch(), checked at compile time against the registers
  *          of real chips; and, under QEMU, which models no DWT comparator,
  *          start() giving its session once, anchor() and watch() refusing,
- *          and what start(), exceptions() and ticks() publish.
+ *          and what start(), exceptions(), ticks() and retune() publish.
  *
  * The data trace itself runs on hardware only: the NUCLEO-H563ZI's board
  * test (target/opsy/tests/board).
@@ -236,6 +236,11 @@ using inspect = kymo::dwt::detail::session_inspector;
 	swo.ticks();
 }
 
+[[gnu::noinline]] void dwt_retune(kymo::dwt::session const& swo)
+{
+	swo.retune<16'000'000, 4'000'000>();
+}
+
 void test_main()
 {
 	if (inspect::swo_baud() != 0 || inspect::ctrl_set() != 0)
@@ -260,5 +265,11 @@ void test_main()
 	dwt_ticks(*swo);
 	if ((inspect::ctrl_set() & 0x4003FEU) != 0x4003FEU)
 		fail("ctrl_set misses the tick");
+	std::uint32_t const ctrl = inspect::ctrl_set();
+	dwt_retune(*swo);
+	if (inspect::swo_baud() != 4'000'000)
+		fail("retune() did not publish its baud rate");
+	if (inspect::ctrl_set() != ctrl)
+		fail("retune() changed DWT_CTRL");
 	qemu::finish(true);
 }

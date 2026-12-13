@@ -28,6 +28,7 @@ void configure()
 		swo->exceptions();
 		swo->ticks();
 		swo->ticks<1024>();
+		swo->retune<64'000'000, 2'000'000>();
 	}
 #elif defined(KYMO_TEST_VARIANT_FORGED)
 	kymo::dwt::session{}.ticks();
@@ -68,6 +69,9 @@ void configure()
 	(void)kymo::dwt::start<8'000'000, 3'000'000>();
 #elif defined(KYMO_TEST_VARIANT_TOO_SLOW)
 	(void)kymo::dwt::start<250'000'000, 25'000>(); // a whole divisor, 10 000
+#elif defined(KYMO_TEST_VARIANT_RETUNE_INEXACT)
+	auto const swo = kymo::dwt::start<8'000'000, 2'000'000>();
+	swo->retune<8'000'000, 3'000'000>();
 #elif defined(KYMO_TEST_VARIANT_BAUD_WRITTEN)
 	kymo::dwt::session::swo_baud.store(0);
 #elif defined(KYMO_TEST_VARIANT_CONTROL_WRITTEN)

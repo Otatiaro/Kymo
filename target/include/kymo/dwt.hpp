@@ -25,7 +25,8 @@
  * once: a later call touches nothing and gives none. `->` on an empty
  * session is undefined: test it first. The session is an empty token, copied
  * freely; dropping it stops nothing, the configuration lives in the
- * hardware.
+ * hardware. After the trace clock changes, retune() sets the TPIU's divisor
+ * again and leaves the comparators.
  *
  * SWO needs no ring: without one, the ticks date the stream (the host's
  * `kymo record --swo-only`).
@@ -90,7 +91,7 @@ constexpr std::uint32_t itm_itmena = 1U << 0;
 constexpr std::uint32_t itm_tsena = 1U << 1;
 constexpr std::uint32_t itm_txena = 1U << 3;
 constexpr std::uint32_t itm_busy = 1U << 23;
-/// ITM_TCR as start() leaves it. Its timestamp prescaler is left
+/// ITM_TCR as start() and retune() leave it. Its timestamp prescaler is left
 /// off: it needs SWOENA, which holds the timestamps' counter in reset while
 /// the line is idle, and then they no longer add up to the cycles.
 constexpr std::uint32_t itm_on = itm_itmena | itm_tsena | itm_txena;
@@ -420,6 +421,24 @@ public:
 		reg(dwt_ctrl) = ctrl | fields;
 	}
 
+	/**
+	 * @brief Sets the TPIU's divisor again for a trace clock of @p TraceClock
+	 *        and a baud rate of @p Baud, checked as start() checks them; the
+	 *        comparators and DWT_CTRL untouched.
+	 *
+	 * Call it right after the trace clock changes; the packets sent meanwhile
+	 * are lost. A host already recording keeps the baud rate it read when it
+	 * started.
+	 */
+	template<std::uint32_t TraceClock, std::uint32_t Baud>
+	void retune() const
+	{
+		constexpr std::uint32_t prescaler = detail::tpiu_prescaler<TraceClock, Baud>();
+		detail::set_prescaler(prescaler);
+		detail::reg(detail::itm_tcr) = detail::itm_on;
+		swo_baud.store(Baud, std::memory_order_relaxed);
+	}
+
 private:
 	explicit session() = default; // explicit: not an aggregate in C++17, session{} does not compile
 
@@ -430,8 +449,8 @@ private:
 	/// start() has given its session.
 	// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): the one session's guard
 	static inline std::atomic<bool> started{false};
-	/// Contract with the host (host/src/record.rs): the baud rate start() set,
-	/// 0 before.
+	/// Contract with the host (host/src/record.rs): the baud rate start() or
+	/// retune() set, 0 before start().
 	// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): written by the program, read by the host
 	static inline std::atomic<std::uint32_t> swo_baud{0};
 	/// Contract with the host: DWT_CTRL as start(), exceptions() and ticks()

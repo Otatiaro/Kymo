@@ -339,7 +339,9 @@ the ITM and the TPIU (asynchronous NRZ, formatter off), and gives the session
 through which everything else is configured: nothing compiles without it.
 It gives it once; a later call touches nothing and gives none, so test the
 session before `->`. Its baud rate divides the trace clock exactly, by 1 to
-8192, or it does not compile.
+8192, or it does not compile. After the trace clock changes,
+`swo->retune<64'000'000, 2'000'000>()` sets the divisor again: the comparators
+stay. A host already recording keeps the baud rate it read when it started.
 `start()` needs no ring: a program with SWO alone calls the session's
 `ticks()` and the host dates the stream by them (`kymo record --swo-only`).
 With a ring read through SWD, `anchor()` puts the anchor on the ring's slot 0;

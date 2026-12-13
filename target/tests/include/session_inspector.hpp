@@ -16,7 +16,7 @@ namespace kymo::dwt::detail
 
 struct session_inspector
 {
-	/** @brief The baud rate start() set, 0 before. */
+	/** @brief The baud rate start() or retune() set, 0 before start(). */
 	[[nodiscard]] static std::uint32_t swo_baud()
 	{
 		return session::swo_baud.load(std::memory_order_relaxed);

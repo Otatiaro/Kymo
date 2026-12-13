@@ -354,6 +354,7 @@ set(dwt_session_errors
 	swapped "static assertion failed: the baud rate is at most the trace clock"
 	inexact "static assertion failed: the TPIU divides the trace clock by a whole number"
 	too-slow "static assertion failed: the TPIU divides the trace clock by 8192 at most"
+	retune-inexact "static assertion failed: the TPIU divides the trace clock by a whole number"
 	baud-written "error: [^\n]*swo_baud[^\n]* is private within this context"
 	control-written "error: [^\n]*word[^\n]* is private within this context")
 while(dwt_session_errors)
