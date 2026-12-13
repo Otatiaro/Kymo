@@ -21,10 +21,13 @@
  * Emitting it records nothing more: what the program does next, freeze the
  * trace, reset, wait for the host, is its own choice (kymo::freeze() keeps the
  * events before the fault from being overwritten).
+ *
+ * The adapters record it (FreeRTOS, OpSy): the capture below is theirs.
  */
 #pragma once
 
 #include <kymo/control.hpp>
+#include <kymo/registers.hpp>
 
 #include <array>
 #include <cstddef>
@@ -33,11 +36,13 @@
 namespace kymo
 {
 
-/** @brief How many words that may be return addresses a fault event carries. */
+namespace detail
+{
+/// How many words that may be return addresses a fault event carries.
 inline constexpr std::size_t fault_return_count = 8;
-
-/** @brief Those words, nearest the frame first; 0 past the last. */
-using fault_return_words = std::array<std::uint32_t, fault_return_count>;
+/// How many words above a fault's frame the capture reads, at most.
+inline constexpr std::uint32_t fault_search_words = 64;
+} // namespace detail
 
 /** @brief A Cortex-M fault (ARMv7-M, ARMv8-M Mainline). The host reads the fields by name. */
 struct fault
@@ -65,50 +70,140 @@ struct fault
 	std::uint32_t stack_base; ///< the lowest address of the stack the frame should be on, 0 when unknown
 	std::uint32_t stack_top;  ///< the address that stack starts from, 0 when unknown
 
-	fault_return_words returns; ///< words above the frame that may be return addresses
+	/// Words above the frame that may be return addresses, nearest the frame first; 0 past the last.
+	std::array<std::uint32_t, detail::fault_return_count> returns;
 };
 
-/** @brief How many words above a fault's frame fault_returns() reads, at most. */
-inline constexpr std::uint32_t fault_search_words = 64;
+namespace detail
+{
+
+/// The eight words the core stacks on exception entry, in its order.
+struct frame_registers
+{
+	std::uint32_t r0;
+	std::uint32_t r1;
+	std::uint32_t r2;
+	std::uint32_t r3;
+	std::uint32_t r12;
+	std::uint32_t lr;
+	std::uint32_t pc;
+	std::uint32_t xpsr;
+};
+
+/// The stack of the task a fault's frame may be on: @p size bytes up from
+/// @p base, its lowest address. task_stack{}, no task, holds no frame.
+struct task_stack
+{
+	void const* base;
+	std::uint32_t size;
+};
 
 /**
- * @brief The words above the frame at @p frame_address that may be return addresses:
- *        odd, as a Thumb return address is, and in the Code region.
+ * @brief The fault the core is handling, its frame's @p registers at
+ *        @p frame, entered with @p exc_return; on the process stack, in
+ *        @p stack when it is known, by any task's stack when not (nullptr).
  *
- * Reads from the end of the frame, its floating-point part included when
- * EXC_RETURN says one was stacked, up to @p limit or fault_search_words
- * further, whichever comes first. The caller makes sure that much is
- * readable. Without frame pointers nor unwind tables on the target, which
- * word holds which function's LR is unknown here: the host keeps the words
- * that follow a call in the program.
+ * Words above the frame are read from the end of the frame, its
+ * floating-point part included when EXC_RETURN says one was stacked, up to
+ * fault_search_words of them: on the main stack, below its start, from the
+ * vector table; in a known task stack, below its top, and only if the frame
+ * lies inside it; on an unknown one, whatever they are, the application
+ * keeping them readable. They are kept when odd, as a Thumb return address
+ * is, and in the Code region. Without frame pointers nor unwind tables on the
+ * target, which word holds which function's LR is unknown here: the host keeps
+ * the words that follow a call in the program.
+ *
+ * Call capture_fault(), which says which: this is its body.
  */
-inline fault_return_words fault_returns(std::uint32_t frame_address, std::uint32_t exc_return, std::uint32_t limit) noexcept
+[[nodiscard]] inline fault fault_of(frame_registers const& registers, void const* frame, std::uint32_t exc_return,
+                                    task_stack const* stack) noexcept
 {
+	constexpr std::uint32_t process_stack = 1U << 2; // EXC_RETURN.SPSEL
+	constexpr std::uint32_t no_fp_frame = 1U << 4;   // EXC_RETURN.FType
 	constexpr std::uint32_t basic_frame = 8 * 4;     // r0-r3, r12, lr, pc, xPSR
 	constexpr std::uint32_t extended_frame = 26 * 4; // and s0-s15, FPSCR, a reserved word
-	constexpr std::uint32_t no_fp_frame = 1U << 4;   // EXC_RETURN.FType
 	constexpr std::uint32_t code_end = 0x20000000;
+	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): an address, as the event records it
+	auto const address = [](void const* pointer) { return static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(pointer)); };
+	// The words from @p start up to @p end, a partial one counted, fault_search_words at most.
+	auto const words_below = [](std::uint32_t start, std::uint32_t end)
+	{
+		std::uint32_t const words = end > start ? ((end - start) / 4) + ((end - start) % 4 != 0 ? 1 : 0) : 0;
+		return words < fault_search_words ? words : fault_search_words;
+	};
 
-	std::uint32_t address = frame_address + ((exc_return & no_fp_frame) != 0 ? basic_frame : extended_frame);
-	std::uint32_t const end = (limit > address && limit - address > fault_search_words * 4) ? address + (fault_search_words * 4) : limit;
-	fault_return_words found{};
+	fault event{};
+	event.cfsr = word_at(cfsr);
+	event.hfsr = word_at(hfsr);
+	event.mmfar = word_at(mmfar);
+	event.bfar = word_at(bfar);
+	event.r0 = registers.r0;
+	event.r1 = registers.r1;
+	event.r2 = registers.r2;
+	event.r3 = registers.r3;
+	event.r12 = registers.r12;
+	event.lr = registers.lr;
+	event.pc = registers.pc;
+	event.xpsr = registers.xpsr;
+	event.exc_return = exc_return;
+	event.sp = address(frame);
+
+	std::uint32_t const start = event.sp + ((exc_return & no_fp_frame) != 0 ? basic_frame : extended_frame);
+	std::uint32_t words = 0;
+	if ((exc_return & process_stack) == 0)
+	{
+		event.stack_top = vector(0);
+		if (event.sp < event.stack_top)
+			words = words_below(start, event.stack_top);
+	}
+	else if (stack == nullptr)
+	{
+		std::uint32_t const to_the_end = (~start / 4) + 1; // the words left up to the end of the address space
+		words = to_the_end < fault_search_words ? to_the_end : fault_search_words;
+	}
+	else
+	{
+		event.stack_base = address(stack->base);
+		event.stack_top = event.stack_base + stack->size;
+		if (event.sp >= event.stack_base && event.sp < event.stack_top)
+			words = words_below(start, event.stack_top);
+	}
+
 	std::size_t count = 0;
-	for (; address < end && count < found.size(); address += 4)
+	for (std::uint32_t n = 0; n < words && count < event.returns.size(); ++n)
 	{
 		// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr): a word of the stack, by its address
-		std::uint32_t const word = *reinterpret_cast<std::uint32_t const volatile*>(address);
+		std::uint32_t const word = *reinterpret_cast<std::uint32_t const volatile*>(start + (n * 4));
 		if ((word & 1U) != 0 && word < code_end)
-			found[count++] = word;
+			event.returns[count++] = word;
 	}
-	return found;
+	return event;
 }
 
-/** @brief Where the main stack starts: the initial stack pointer, first word of the vector table VTOR points to. */
-inline std::uint32_t main_stack_top() noexcept
+/**
+ * @brief The fault the core is handling, its frame's @p registers at
+ *        @p frame, entered with @p exc_return. On the process stack, the
+ *        frame is on a task's stack whose bounds are not known: the
+ *        fault_search_words words above it are read whatever they are, and
+ *        the application keeps them readable (FreeRTOS).
+ */
+[[nodiscard]] inline fault capture_fault(frame_registers const& registers, void const* frame, std::uint32_t exc_return) noexcept
 {
-	constexpr std::uintptr_t vtor = 0xE000ED08;
-	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr): a register at a fixed address, then the word it points to
-	return **reinterpret_cast<std::uint32_t const* const volatile*>(vtor);
+	return fault_of(registers, frame, exc_return, nullptr);
 }
+
+/**
+ * @brief The fault the core is handling, its frame's @p registers at
+ *        @p frame, entered with @p exc_return. On the process stack, the
+ *        frame is in @p stack, the current task's, or task_stack{} when there
+ *        is none: searched only if it lies inside.
+ */
+[[nodiscard]] inline fault capture_fault(frame_registers const& registers, void const* frame, std::uint32_t exc_return,
+                                         task_stack stack) noexcept
+{
+	return fault_of(registers, frame, exc_return, &stack);
+}
+
+} // namespace detail
 
 } // namespace kymo

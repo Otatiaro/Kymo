@@ -93,6 +93,19 @@ struct family_trait<Event, std::void_t<decltype(Event::kymo_family)>>
 	static constexpr family value = Event::kymo_family;
 };
 
+/**
+ * @brief Whether each of @p Events has no padding, which a channel would copy
+ *        from whatever the stack held: the adapters' check of their events.
+ *        An empty event is let through.
+ */
+template<typename... Events>
+[[nodiscard]] constexpr bool unpadded()
+{
+	static_assert(((std::is_empty_v<Events> || std::has_unique_object_representations_v<Events>) && ...),
+	              "an adapter's event has no padding: every byte is a field's");
+	return true;
+}
+
 class control;
 
 /// The control word's state, to Kymo's own tests: defined by them alone (target/tests/include).

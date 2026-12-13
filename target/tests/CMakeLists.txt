@@ -405,6 +405,34 @@ while(dwt_session_errors)
 	endif()
 endwhile()
 
+# The fault capture the adapters share, and the check of their events'
+# padding: their use compiles (clean); each misuse, with the error it must
+# give, does not: the event dropped (discarded), the frame and EXC_RETURN
+# swapped (swapped), a size for the task's stack (raw-stack), its base and
+# size swapped (stack-swapped), the capture before the adapters shared it
+# (old-api, old-stack-top), an event with padding (padded).
+set(fault_misuse_errors
+	clean ""
+	discarded "error: ignoring return value[^\n]*capture_fault"
+	swapped "error: invalid conversion from 'uint32_t'[^\n]* to 'const void\\*'"
+	raw-stack "error: no matching function for call to 'capture_fault\\("
+	stack-swapped "error: invalid conversion from 'unsigned int' to 'const void\\*'"
+	old-api "error: 'fault_returns' is not a member of 'kymo'"
+	old-stack-top "error: 'main_stack_top' is not a member of 'kymo'"
+	padded "error: static assertion failed: an adapter's event has no padding")
+while(fault_misuse_errors)
+	list(POP_FRONT fault_misuse_errors variant expected)
+	string(TOUPPER "${variant}" macro)
+	string(REPLACE "-" "_" macro "${macro}")
+	add_test(NAME fault-misuse-${variant}
+		COMMAND ${CMAKE_CXX_COMPILER} -std=c++17 -mcpu=cortex-m4 -mthumb -fsyntax-only
+			-Wall -Wextra -Werror -DKYMO_TEST_VARIANT_${macro}
+			-I ${CMAKE_CURRENT_SOURCE_DIR}/../include ${CMAKE_CURRENT_SOURCE_DIR}/fault/misuse.cpp)
+	if(expected)
+		set_tests_properties(fault-misuse-${variant} PROPERTIES PASS_REGULAR_EXPRESSION "${expected}")
+	endif()
+endwhile()
+
 # - record-lap: writers held for more than a lap while the host records,
 #   which follows (it reads each held writer before the lap) or falls behind
 #   (the lap comes between two of its reads).

@@ -140,6 +140,31 @@ foreach(cpu cortex-m4 cortex-m33)
 	endif()
 endforeach()
 
+# The functions trace.h declares take the kernel's handles, each its own
+# type, compiled with the kernel's headers and this FreeRTOSConfig.h: each
+# called with its handle compiles (clean); a queue passed for a task
+# (queue-as-task), a task for a queue (task-as-queue), a bare pointer
+# (void-pointer) do not.
+set(freertos_misuse_errors
+	clean ""
+	queue-as-task "error: cannot convert[^\n]*to 'tskTaskControlBlock\\*'"
+	task-as-queue "error: cannot convert[^\n]*to 'QueueDefinition\\*'"
+	void-pointer "error: invalid conversion from 'void\\*' to 'tskTaskControlBlock\\*'")
+while(freertos_misuse_errors)
+	list(POP_FRONT freertos_misuse_errors variant expected)
+	string(TOUPPER "${variant}" macro)
+	string(REPLACE "-" "_" macro "${macro}")
+	add_test(NAME freertos-misuse-${variant}
+		COMMAND ${CMAKE_CXX_COMPILER} -std=c++17 -mcpu=cortex-m4 -mthumb ${float_cortex-m4} -fsyntax-only
+			-Wall -Wextra -Werror -DKYMO_TEST_VARIANT_${macro}
+			-I ${CMAKE_CURRENT_SOURCE_DIR} -I ${KYMO_FREERTOS_DIR}/include -I ${port_cortex-m4}
+			-I ${target_dir}/include -I ${target_dir}/freertos/include
+			${CMAKE_CURRENT_SOURCE_DIR}/misuse/misuse.cpp)
+	if(expected)
+		set_tests_properties(freertos-misuse-${variant} PROPERTIES PASS_REGULAR_EXPRESSION "${expected}")
+	endif()
+endwhile()
+
 # The bench on a NUCLEO-H563ZI at 250 MHz, timed in cycles, as OpSy's and
 # Zephyr's bench images are on the same board (see the README, comparing
 # kernels on a board). Built always, so that its board code keeps compiling;

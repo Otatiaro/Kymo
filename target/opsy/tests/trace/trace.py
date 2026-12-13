@@ -69,13 +69,13 @@ ELAPSED = {"timed_out", "sleep_elapsed"}
 # Each event of the adapter: its family and its fields, in order.
 EVENTS = {
     "starting": ("scheduling", ["core_clock"]),
-    "task_added": ("scheduling", ["task", "priority"]),
+    "task_added": ("scheduling", ["task", "priority", "padding"]),
     "task_terminated": ("scheduling", ["task"]),
     "task_started": ("scheduling", ["task"]),
     "enter_idle": ("scheduling", []),
-    "task_priority_changed": ("scheduling", ["task", "priority"]),
-    "task_ready": ("causality", ["task", "reason"]),
-    "task_sleep": ("causality", ["task", "until"]),
+    "task_priority_changed": ("scheduling", ["task", "priority", "padding"]),
+    "task_ready": ("causality", ["task", "reason", "padding"]),
+    "task_sleep": ("causality", ["task", "padding", "until"]),
     "task_wait": ("causality", ["task", "condition"]),
     "task_wait_timeout": ("causality", ["task", "condition", "until"]),
     "condition_variable_notify_one": ("causality", ["condition"]),
@@ -172,6 +172,8 @@ def check(output: str, enabled: set[str] = DEFAULT_FAMILIES) -> list[str]:
             errors.append(f"{line}: expected the fields {expected}")
             continue
         values = dict(fields)
+        if "padding" in values and any(int(word, 0) != 0 for word in values["padding"].strip("[]").split(",")):
+            errors.append(f"{line}: padding is not zero: {values['padding']}")
         for field in POINTERS & values.keys():
             if values[field].startswith("0x"):
                 errors.append(f"{line}: {field} is not named")
