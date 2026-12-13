@@ -46,7 +46,7 @@ struct sample
 	float gain;
 	double volts;
 	bool ok;
-	char unit;
+	char unit; // external: a C type an application's event holds, which the host writes as a character
 	static constexpr char kymo_text[] =   // NOLINT(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays): the host reads it from the DWARF
 	    "delta={delta:+} raw={raw:#06x} gain={gain} volts={volts:.3f} ok={ok} unit={unit}";
 };

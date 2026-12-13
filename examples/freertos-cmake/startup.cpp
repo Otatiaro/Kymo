@@ -9,7 +9,7 @@
 extern "C"
 {
 extern std::uint32_t _sidata, _sdata, _edata, _sbss, _ebss, _estack;
-int main();
+int main(); // external: the C++ entry point
 void Reset_Handler();
 void Default_Handler();
 void vPortSVCHandler();
