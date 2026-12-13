@@ -1,6 +1,7 @@
 //! The catalogue of event types, read from the target's ELF: each type id the
 //! linker assigned, the type it stands for, and that type's layout from the
-//! DWARF; and every trace ring, each static object of type `kymo::ring<N>`.
+//! DWARF; and every trace ring, each static object of type
+//! `kymo::ring<Slots, Clock>`.
 //! Nothing about an event is known to the host in advance.
 //!
 //! A type id is the offset of a symbol `kymo::anchor<Event>::name.kymo_id` in
@@ -117,7 +118,7 @@ impl Duration {
     }
 }
 
-/// A static object of type `kymo::ring<Slots>`.
+/// A static object of type `kymo::ring<Slots, Clock>`, its clock whatever it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ring {
     /// The object's qualified name.
@@ -681,7 +682,8 @@ fn base_classes(
     Ok(())
 }
 
-/// The ring `name` at `address`, of the type `kymo::ring<Slots>` at `offset`.
+/// The ring `name` at `address`, of the type `kymo::ring<Slots, Clock>` at
+/// `offset`: `Slots` read by its name, the clock left aside.
 fn ring_layout(
     dwarf: &gimli::Dwarf<Slice>,
     unit: &gimli::Unit<Slice>,
