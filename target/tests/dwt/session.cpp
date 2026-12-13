@@ -23,20 +23,16 @@ void configure()
 #if defined(KYMO_TEST_VARIANT_STARTED)
 	static std::uint16_t level; // a static local is a static variable
 	auto const swo = kymo::dwt::start<8'000'000, 2'000'000>();
-	if (swo && swo->watch<&position>() && swo->anchor<&trace_ring>() && swo->watch<&level>()) // in any order
-	{
-		swo->exceptions();
-		swo->ticks();
-		swo->ticks<1024>();
+	if (swo && swo->watch<&position>() && swo->anchor<&trace_ring>() && swo->watch<&level>() // in any order
+	    && swo->exceptions() && swo->ticks() && swo->ticks<1024>())
 		swo->retune<64'000'000, 2'000'000>();
-	}
 #elif defined(KYMO_TEST_VARIANT_FORGED)
-	kymo::dwt::session{}.ticks();
+	(void)kymo::dwt::session{}.ticks();
 #elif defined(KYMO_TEST_VARIANT_FORGED_OPTIONAL)
 	std::optional<kymo::dwt::session> const swo{std::in_place};
-	swo->ticks();
+	(void)swo->ticks();
 #elif defined(KYMO_TEST_VARIANT_STATIC_CALL)
-	kymo::dwt::session::exceptions();
+	(void)kymo::dwt::session::exceptions();
 #elif defined(KYMO_TEST_VARIANT_STARTED_WRITTEN)
 	kymo::dwt::session::started.store(false);
 #elif defined(KYMO_TEST_VARIANT_DISCARDED)
@@ -60,7 +56,7 @@ void configure()
 	(void)swo->watch<&wide>();
 #elif defined(KYMO_TEST_VARIANT_TICK_PERIOD)
 	auto const swo = kymo::dwt::start<8'000'000, 2'000'000>();
-	swo->ticks<100>();
+	(void)swo->ticks<100>();
 #elif defined(KYMO_TEST_VARIANT_BAUD_ZERO)
 	(void)kymo::dwt::start<8'000'000, 0>();
 #elif defined(KYMO_TEST_VARIANT_SWAPPED)

@@ -376,13 +376,14 @@ void start_swo()
 	if (swo && swo->watch<&g_position>() && swo->anchor<&trace_ring>())
 	{
 		swo->retune<core_clock, swo_baud>(); // the comparators kept: board.py finds them after it
-		swo->exceptions();
+		bool on = swo->exceptions();
 #ifdef KYMO_BOARD_INTERRUPTS_ON_SWO
 		kymo::disable(kymo::family::interrupts);
 #endif
 		if constexpr (ticks_on)
-			swo->ticks();
-		g_dwt_started = 1;
+			on = on && swo->ticks();
+		if (on)
+			g_dwt_started = 1;
 	}
 }
 

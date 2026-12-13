@@ -27,6 +27,12 @@ struct session_inspector
 	{
 		return session::ctrl_set.load(std::memory_order_relaxed);
 	}
+
+	/** @brief A session start() did not give: what reaches a call before start(), as `->` on an empty one would. */
+	[[nodiscard]] static session unstarted()
+	{
+		return session{};
+	}
 };
 
 } // namespace kymo::dwt::detail

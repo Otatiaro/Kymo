@@ -1,11 +1,13 @@
 /**
  * @file    dwt.cpp
  * @brief   The comparators a kymo::dwt session takes: the least capable free
- *          one that sends data values for the anchor, whatever the order of
- *          anchor() and watch(), checked at compile time against the registers
- *          of real chips; and, under QEMU, which models no DWT comparator,
- *          start() giving its session once, anchor() and watch() refusing,
- *          and what start(), exceptions(), ticks() and retune() publish.
+ *          one that sends data values for the anchor, the next ones for the
+ *          variables, the same whatever the order of anchor() and watch(),
+ *          checked at compile time against the registers of real chips; and,
+ *          under QEMU, which models no DWT comparator, every call before
+ *          start() refused, start() giving its session once, anchor() and
+ *          watch() refusing, and what start(), exceptions(), ticks() and
+ *          retune() publish.
  *
  * The data trace itself runs on hardware only: the NUCLEO-H563ZI's board
  * test (target/opsy/tests/board).
@@ -25,9 +27,6 @@ namespace
 {
 
 using kymo::dwt::detail::armv8m;
-using kymo::dwt::detail::least_capable_free;
-using kymo::dwt::detail::match_mask;
-using kymo::dwt::detail::watch_comparator;
 
 /** @brief DWT_CTRL with @p comparators comparators, trace packets supported. */
 constexpr std::uint32_t ctrl_with(std::size_t comparators)
@@ -37,14 +36,25 @@ constexpr std::uint32_t ctrl_with(std::size_t comparators)
 
 constexpr std::uint32_t notrcpkt = 1U << 27;
 
-/** @brief The comparator least_capable_free() chooses among @p functions. */
+using kymo::dwt::detail::role;
+
+/** @brief The comparator anchor() (@p what role::anchor) or watch() takes among @p functions. */
+template<std::size_t N>
+constexpr std::optional<std::uint32_t> take(role what, std::uint32_t ctrl, std::array<std::uint32_t, N> const& functions)
+{
+	return kymo::dwt::detail::choose(what, ctrl, [&](std::uint32_t n) { return functions.at(n); });
+}
+
+/** @brief The comparator anchor() takes among @p functions: the least capable free one. */
 template<std::size_t N>
 constexpr std::optional<std::uint32_t> choose(std::uint32_t ctrl, std::array<std::uint32_t, N> const& functions)
 {
-	return least_capable_free(ctrl, [&](std::uint32_t n) { return functions.at(n); });
+	return take(role::anchor, ctrl, functions);
 }
 
 constexpr std::uint32_t in_use = 0x82D; ///< a data value on write, 4 bytes
+/// What set_comparator() writes to DWT_FUNCTIONn, 4 bytes: the session's comparator.
+constexpr std::uint32_t session_set = armv8m ? in_use : 0b1101U;
 
 // Each table is checked on the architecture it reads as: `!armv8m ||` or
 // `armv8m ||` before each check.
@@ -98,15 +108,19 @@ static_assert(armv8m || choose(ctrl_with(4) | notrcpkt, cortex_m4) == std::nullo
 /// The M4 with comparator 1 taken by the debugger: a watchpoint.
 constexpr std::array<std::uint32_t, 4> m4_debugged{0, 0b0101, 0, 0};
 
+/// The Cortex-M7's four comparators: ARMv7-M's, which do not tell their capabilities either.
+constexpr std::array<std::uint32_t, 4> cortex_m7{0, 0, 0, 0};
+
 static_assert(choose(ctrl_with(0), std::array<std::uint32_t, 0>{}) == std::nullopt, "no comparator");
 
-/// No comparator, in place().
+/// No comparator, in place() and base().
 constexpr std::uint32_t none = 0xFFFFFFFF;
 
 /**
  * @brief The comparator each of @p calls calls takes, in call order, on a DWT
- *        whose comparators start as @p functions: the anchor's at rank
- *        @p anchor_at, the rest watch(); none where a call finds none.
+ *        whose comparators start as @p functions: anchor() at rank
+ *        @p anchor_at, watch() at the others; none where a call finds none.
+ *        Each call sets its comparator as set_comparator() does.
  */
 template<std::size_t N>
 constexpr std::array<std::uint32_t, N> place(std::array<std::uint32_t, N> functions, std::size_t calls, std::size_t anchor_at)
@@ -114,11 +128,28 @@ constexpr std::array<std::uint32_t, N> place(std::array<std::uint32_t, N> functi
 	std::array<std::uint32_t, N> taken{};
 	for (std::size_t call = 0; call < calls; ++call)
 	{
-		auto const function_of = [&](std::uint32_t n) { return functions.at(n); };
-		std::optional<std::uint32_t> const n = call == anchor_at ? least_capable_free(ctrl_with(N), function_of)
-		                                                          : watch_comparator(ctrl_with(N), function_of);
+		std::optional<std::uint32_t> const n = take(call == anchor_at ? role::anchor : role::variable, ctrl_with(N), functions);
 		if (n)
-			functions.at(*n) |= match_mask; // taken
+			functions.at(*n) |= session_set;
+		taken.at(call) = n ? *n : none;
+	}
+	return taken;
+}
+
+/**
+ * @brief The comparators the anchor and then N - 1 variables took before the
+ *        order had no effect (470c4fc, the base): each call the least capable
+ *        free one, anchor() called first; none where a call finds none.
+ */
+template<std::size_t N>
+constexpr std::array<std::uint32_t, N> base(std::array<std::uint32_t, N> functions)
+{
+	std::array<std::uint32_t, N> taken{};
+	for (std::size_t call = 0; call < N; ++call)
+	{
+		std::optional<std::uint32_t> const n = choose(ctrl_with(N), functions);
+		if (n)
+			functions.at(*n) |= session_set;
 		taken.at(call) = n ? *n : none;
 	}
 	return taken;
@@ -128,35 +159,49 @@ constexpr std::array<std::uint32_t, N> place(std::array<std::uint32_t, N> functi
  * @brief Whether the order of anchor() and watch() has no effect on a DWT
  *        whose comparators start as @p functions (A14): for every number of
  *        calls the free comparators hold and every rank of the anchor among
- *        them, every call finds a comparator, and the anchor's is the least
- *        capable free one at the start.
+ *        them, the anchor takes the base's anchor comparator, and the k-th
+ *        variable called the base's k-th variable comparator (base()).
  */
 template<std::size_t N>
 constexpr bool order_has_no_effect(std::array<std::uint32_t, N> const& functions)
 {
-	std::optional<std::uint32_t> const anchor = choose(ctrl_with(N), functions);
-	if (!anchor)
+	std::array<std::uint32_t, N> const expected = base(functions);
+	if (expected.at(0) == none)
 		return false;
 	std::size_t free = 0;
-	for (auto left = functions; auto const n = choose(ctrl_with(N), left); ++free)
-		left.at(*n) |= match_mask;
+	while (free < N && expected.at(free) != none)
+		++free;
 	for (std::size_t calls = 1; calls <= free; ++calls)
 		for (std::size_t anchor_at = 0; anchor_at < calls; ++anchor_at)
 		{
 			std::array<std::uint32_t, N> const taken = place(functions, calls, anchor_at);
+			std::size_t variable = 1;
 			for (std::size_t call = 0; call < calls; ++call)
-				if (taken.at(call) == none)
+				if (taken.at(call) != (call == anchor_at ? expected.at(0) : expected.at(variable++)))
 					return false;
-			if (taken.at(anchor_at) != *anchor)
-				return false;
 		}
 	return true;
 }
 
-static_assert(!armv8m || order_has_no_effect(h563), "the H563: the anchor on comparator 2 whatever the order");
+/** @brief @p left == @p right: std::array's == is constexpr from C++20 only. */
+template<std::size_t N>
+constexpr bool same(std::array<std::uint32_t, N> const& left, std::array<std::uint32_t, N> const& right)
+{
+	for (std::size_t i = 0; i < N; ++i)
+		if (left.at(i) != right.at(i))
+			return false;
+	return true;
+}
+
+static_assert(!armv8m || same(base(h563), {2, 1, 0, 3}),
+              "the H563 at the base: the anchor on comparator 2, the variables on 1, 0, then 3");
+static_assert(!armv8m || order_has_no_effect(h563), "the H563: those comparators whatever the order");
 static_assert(!armv8m || order_has_no_effect(h563_debugged), "the H563, one comparator the debugger's: likewise");
-static_assert(armv8m || order_has_no_effect(cortex_m4), "the M4: the anchor on the last comparator whatever the order");
+static_assert(armv8m || same(base(cortex_m4), {3, 2, 1, 0}),
+              "the M4 at the base: the anchor on the last comparator, the variables down from it");
+static_assert(armv8m || order_has_no_effect(cortex_m4), "the M4: those comparators whatever the order");
 static_assert(armv8m || order_has_no_effect(m4_debugged), "the M4, one comparator the debugger's: likewise");
+static_assert(armv8m || order_has_no_effect(cortex_m7), "the M7: likewise");
 
 // What start() frees after a reset: what sends trace packets, not a debugger's
 // watchpoint or trigger.
@@ -226,14 +271,14 @@ using inspect = kymo::dwt::detail::session_inspector;
 	return swo.watch<&watched>();
 }
 
-[[gnu::noinline]] void dwt_exceptions(kymo::dwt::session const& swo)
+[[gnu::noinline]] bool dwt_exceptions(kymo::dwt::session const& swo)
 {
-	swo.exceptions();
+	return swo.exceptions();
 }
 
-[[gnu::noinline]] void dwt_ticks(kymo::dwt::session const& swo)
+[[gnu::noinline]] bool dwt_ticks(kymo::dwt::session const& swo)
 {
-	swo.ticks();
+	return swo.ticks();
 }
 
 [[gnu::noinline]] void dwt_retune(kymo::dwt::session const& swo)
@@ -245,6 +290,14 @@ void test_main()
 {
 	if (inspect::swo_baud() != 0 || inspect::ctrl_set() != 0)
 		fail("a baud rate or DWT_CTRL published before start()");
+	// A call before start(), through a session start() did not give (as `->`
+	// on an empty one): false, the DWT untouched.
+	std::uint32_t const ctrl_before = kymo::dwt::detail::reg(kymo::dwt::detail::dwt_ctrl);
+	kymo::dwt::session const unstarted = inspect::unstarted();
+	if (dwt_anchor(unstarted) || dwt_watch(unstarted) || dwt_exceptions(unstarted) || dwt_ticks(unstarted))
+		fail("a call before start() did not return false");
+	if (kymo::dwt::detail::reg(kymo::dwt::detail::dwt_ctrl) != ctrl_before || inspect::ctrl_set() != 0)
+		fail("a call before start() wrote DWT_CTRL");
 	auto const swo = dwt_start();
 	if (!swo)
 		fail("start() gave no session");
@@ -259,11 +312,9 @@ void test_main()
 	if (dwt_watch(*swo))
 		fail("watch() took a comparator QEMU does not model");
 	// What each call sets, published whatever QEMU's DWT_CTRL reads back.
-	dwt_exceptions(*swo);
-	if ((inspect::ctrl_set() & 0x10000U) == 0)
+	if (!dwt_exceptions(*swo) || (inspect::ctrl_set() & 0x10000U) == 0)
 		fail("ctrl_set misses the exceptions' trace");
-	dwt_ticks(*swo);
-	if ((inspect::ctrl_set() & 0x4003FEU) != 0x4003FEU)
+	if (!dwt_ticks(*swo) || (inspect::ctrl_set() & 0x4003FEU) != 0x4003FEU)
 		fail("ctrl_set misses the tick");
 	std::uint32_t const ctrl = inspect::ctrl_set();
 	dwt_retune(*swo);

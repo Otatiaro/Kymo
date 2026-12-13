@@ -15,15 +15,14 @@
  *
  *     // Trace clock and baud rate, checked at compile time: a whole divisor.
  *     auto const swo = kymo::dwt::start<8'000'000, 2'000'000>();
- *     if (swo && swo->anchor<&os>() && swo->watch<&speed>())   // in any order
- *     {
- *         swo->exceptions();   // optional: every exception
- *         swo->ticks();        // optional: a tick every 16384 cycles
- *     }
+ *     bool const on = swo && swo->anchor<&os>() && swo->watch<&speed>()   // in any order
+ *                     && swo->exceptions()   // optional: every exception
+ *                     && swo->ticks();       // optional: a tick every 16384 cycles
  *
  * Nothing configures the DWT but through the session, and start() gives it
  * once: a later call touches nothing and gives none. `->` on an empty
- * session is undefined: test it first. The session is an empty token, copied
+ * session is undefined: test it first; a call that runs before start()
+ * returns false and sets nothing. The session is an empty token, copied
  * freely; dropping it stops nothing, the configuration lives in the
  * hardware. After the trace clock changes, retune() sets the TPIU's divisor
  * again and leaves the comparators.
@@ -41,8 +40,9 @@
  * be dated any more. It is the least capable comparator able to send data
  * values, so that those which match a value or the cycle counter stay free:
  * chosen by DWT_FUNCTIONn.ID on ARMv8-M, the last one on ARMv7-M, which does
- * not tell. watch() leaves it to the anchor as long as another is free, so
- * anchor() and watch() are called in any order.
+ * not tell. watch() leaves it to the anchor as long as another is free, and
+ * a variable takes the next least capable, as with anchor() called first:
+ * anchor() and watch() are called in any order, with the same comparators.
  *
  * A comparator keeps its function across a system reset, so start() first
  * frees every comparator that sends trace packets: SWO is Kymo's channel, and
@@ -142,6 +142,11 @@ constexpr std::uint32_t datavsize_shift = 10;
 // ARMv7-M's DWT_FUNCTIONn.
 constexpr std::uint32_t function_write_value = 0b1101; ///< data value packet on write, EMITRANGE 0
 
+/// What set_comparator() writes to DWT_FUNCTIONn, size apart, and the bits
+/// that tell it: a data value on write.
+constexpr std::uint32_t session_function = armv8m ? action_data_value | match_write_with_value : function_write_value;
+constexpr std::uint32_t session_function_mask = armv8m ? (action_mask << action_shift) | match_mask : match_mask;
+
 /**
  * @brief DWT_CTRL's CYCEVTENA, CYCTAP, POSTINIT and POSTPRESET for a tick
  *        every @p cycles cycles; 0 when no tap and count give it.
@@ -216,75 +221,107 @@ constexpr auto function_register = [](std::uint32_t n) { return reg(comparator(n
 }
 
 /**
- * @brief The least capable free comparator that sends data values: fewest
- *        capabilities, then the highest number; none when none is free.
- *        @p ctrl is DWT_CTRL, @p function_of(n) DWT_FUNCTIONn; bit n of
- *        @p taken counts comparator n as taken, whatever its function.
+ * @brief The capabilities of a comparator whose DWT_FUNCTIONn.ID is @p id:
+ *        the bits set among its five on ARMv8-M; 0 on ARMv7-M, which does
+ *        not tell.
+ *
+ * Counted here: std::popcount is C++20, and __builtin_popcount calls libgcc's
+ * __popcountsi2 on a Cortex-M, which has no instruction for it, in an image
+ * linked without libgcc. Pairs, then fours, then all, with no loop.
+ */
+[[nodiscard]] constexpr std::uint32_t capabilities(std::uint32_t id)
+{
+	if constexpr (!armv8m)
+		return 0;
+	// NOLINTBEGIN(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers): the masks of a bit count
+	std::uint32_t const pairs = id - ((id >> 1) & 0x55U);
+	std::uint32_t const fours = (pairs & 0x33U) + ((pairs >> 2) & 0x33U);
+	return (fours + (fours >> 4)) & 0x0FU;
+	// NOLINTEND(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
+}
+
+/// What a comparator is set for: the anchor, or a variable.
+enum class role : std::uint8_t
+{
+	anchor,
+	variable,
+};
+
+/**
+ * @brief The comparator anchor() (@p what role::anchor) or watch() takes,
+ *        none when none is left, found in one pass: among the comparators
+ *        that send data values, the least capable is the anchor's place,
+ *        whether the anchor holds it already or not. The anchor takes the
+ *        least capable free one; a variable the least capable free one but
+ *        the place, as the anchor called first would leave it, and the place
+ *        when no other is free. So the order of anchor() and watch() has no
+ *        effect while they all find one.
+ *
+ * Least capable: fewest capabilities, then the highest number, so that those
+ * which match a value or the cycle counter stay free. @p ctrl is DWT_CTRL,
+ * @p function_of(n) DWT_FUNCTIONn. A comparator set as set_comparator() sets
+ * one is the session's: start() freed those of the program before.
  */
 template<typename FunctionOf>
-[[nodiscard]] constexpr std::optional<std::uint32_t> least_capable_free(std::uint32_t ctrl, FunctionOf function_of,
-                                                                      std::uint32_t taken = 0)
+[[nodiscard]] constexpr std::optional<std::uint32_t> choose(role what, std::uint32_t ctrl, FunctionOf function_of)
 {
 	if ((ctrl & dwt_notrcpkt) != 0)
 		return std::nullopt;
 	std::uint32_t count = ctrl >> dwt_numcomp_shift;
 	if constexpr (armv8m)
 		count = count < with_value_comparators ? count : with_value_comparators;
-	// A flag and a number, not an optional assigned in the loop: that assignment is constexpr from C++20 only.
-	bool found = false;
-	std::uint32_t chosen = 0;
-	std::uint32_t fewest = 0;
-	for (std::uint32_t n = 0; n < count; ++n)
+	// Each comparator ranked by one number, lowest the least capable: its
+	// capabilities, then the higher number first; its lowest bit tells a
+	// taken one, and never decides, the numbers being different. Numbers, not
+	// optionals assigned in the loop: that assignment is constexpr from C++20
+	// only. Fewer values live in the loop: no stack for them.
+	constexpr std::uint32_t taken = 1;
+	constexpr std::uint32_t number_shift = 1;
+	constexpr std::uint32_t last = 0xF; // DWT_CTRL.NUMCOMP's 4 bits
+	constexpr std::uint32_t capability_shift = 5;
+	constexpr std::uint32_t none = 0xFFFFFFFF; // taken
+	std::uint32_t place = none; // the anchor's place: the least capable, free or the session's
+	std::uint32_t other = none; // the least capable free one but the place
+	for (std::uint32_t n = count; n-- != 0;) // down: no count kept, the rank tells the order
 	{
-		if ((taken & (1U << n)) != 0)
-			continue;
 		std::uint32_t const function = function_of(n);
-		if ((function & match_mask) != 0)
+		bool const free = (function & match_mask) == 0;
+		if (!free && (function & session_function_mask) != session_function)
+			continue; // not the session's: a debugger's watchpoint or trigger
+		std::uint32_t const id = function >> id_shift; // ARMv8-M only
+		if (armv8m && (id & id_with_value) == 0)
 			continue;
-		std::uint32_t capabilities = 0;
-		if constexpr (armv8m)
+		std::uint32_t const rank = (capabilities(id) << capability_shift) | ((last ^ n) << number_shift) |
+		                           (free ? 0 : taken); // last ^ n: last - n
+		if (rank < place)
 		{
-			std::uint32_t const id = function >> id_shift;
-			if ((id & id_with_value) == 0)
-				continue;
-			// The bits set, counted here: std::popcount is C++20, and
-			// __builtin_popcount calls libgcc's __popcountsi2 on a Cortex-M,
-			// which has no instruction for it, in an image linked without libgcc.
-			for (std::uint32_t bits = id; bits != 0; bits &= bits - 1)
-				++capabilities;
+			if ((place & taken) == 0) // the former place, free, ahead of every other
+				other = place;
+			place = rank;
 		}
-		if (!found || capabilities <= fewest)
+		else if (free && rank < other)
 		{
-			found = true;
-			chosen = n;
-			fewest = capabilities;
+			other = rank;
 		}
 	}
-	return found ? std::optional<std::uint32_t>{chosen} : std::nullopt;
-}
-
-/**
- * @brief The comparator for a variable: the least capable free one but the
- *        anchor's, which least_capable_free() gives, as long as another is
- *        free; the anchor's when it is the last. So the order of anchor() and
- *        watch() has no effect while they all find one.
- */
-template<typename FunctionOf>
-[[nodiscard]] constexpr std::optional<std::uint32_t> watch_comparator(std::uint32_t ctrl, FunctionOf function_of)
-{
-	std::optional<std::uint32_t> const anchor = least_capable_free(ctrl, function_of);
-	if (!anchor)
+	std::uint32_t const free_place = (place & taken) == 0 ? place : none;
+	std::uint32_t rank = free_place < other ? free_place : other; // the least capable free one: the anchor's
+	if (what == role::variable && other != none)
+		rank = other;
+	if (rank == none)
 		return std::nullopt;
-	std::optional<std::uint32_t> const other = least_capable_free(ctrl, function_of, 1U << *anchor); // the anchor's, as taken
-	return other ? other : anchor;
+	return last ^ ((rank >> number_shift) & last);
 }
 
 /**
  * @brief Sends each write to the @p size bytes at @p address on SWO through
- *        comparator @p n; false, nothing set, when there is none.
+ *        the comparator choose() gives for @p what; false, nothing set, when
+ *        there is none. Out of line: anchor() and watch() share it, at every
+ *        level of optimisation.
  */
-[[nodiscard]] inline bool set_comparator(std::optional<std::uint32_t> n, std::uintptr_t address, std::size_t size)
+[[nodiscard, gnu::noinline]] inline bool set_comparator(role what, std::uintptr_t address, std::size_t size)
 {
+	std::optional<std::uint32_t> const n = choose(what, reg(dwt_ctrl), function_register);
 	if (!n)
 		return false;
 	std::uintptr_t const base = comparator(*n);
@@ -293,12 +330,12 @@ template<typename FunctionOf>
 	reg(base) = static_cast<std::uint32_t>(address);
 	if constexpr (armv8m)
 	{
-		reg(base + function_offset) = (log2_size << datavsize_shift) | action_data_value | match_write_with_value;
+		reg(base + function_offset) = (log2_size << datavsize_shift) | session_function;
 	}
 	else
 	{
 		reg(base + mask_offset) = log2_size;
-		reg(base + function_offset) = function_write_value;
+		reg(base + function_offset) = session_function;
 	}
 	return true;
 }
@@ -344,24 +381,25 @@ class session
 public:
 	/**
 	 * @brief Puts the anchor on the timestamp word of *@p Ring's slot 0, @p Ring
-	 *        a static kymo::ring. False, nothing set, when no comparator can
-	 *        send data values.
+	 *        a static kymo::ring. False, nothing set, before start() or when no
+	 *        comparator can send data values.
 	 */
 	template<auto* Ring>
 	[[nodiscard]] bool anchor() const
 	{
 		static_assert(kymo::detail::is_ring<std::remove_cv_t<std::remove_pointer_t<decltype(Ring)>>>,
 		              "anchor<&ring>() takes a kymo::ring");
-		using namespace detail;
-		return set_comparator(least_capable_free(reg(dwt_ctrl), function_register), kymo::detail::anchor_address(*Ring),
-		                      sizeof(std::uint32_t));
+		if (!started.load(std::memory_order_relaxed))
+			return false;
+		return detail::set_comparator(detail::role::anchor, kymo::detail::anchor_address(*Ring), sizeof(std::uint32_t));
 	}
 
 	/**
 	 * @brief Sends each write to *@p Variable on SWO, its value and a local
-	 *        timestamp; false, nothing set, when no comparator is left.
-	 *        @p Variable is a static variable of its own, not a member nor an
-	 *        element, of 1, 2 or 4 bytes, aligned on its size.
+	 *        timestamp; false, nothing set, before start() or when no
+	 *        comparator is left. @p Variable is a static variable of its own,
+	 *        not a member nor an element, of 1, 2 or 4 bytes, aligned on its
+	 *        size.
 	 */
 	template<auto* Variable>
 	[[nodiscard]] bool watch() const
@@ -370,15 +408,15 @@ public:
 		static_assert(std::is_trivially_copyable_v<type>, "the host reads the value's bytes");
 		static_assert(sizeof(type) == 1 || sizeof(type) == 2 || sizeof(type) == 4, "a comparator watches 1, 2 or 4 bytes");
 		static_assert(alignof(type) >= sizeof(type), "a comparator watches an address aligned on its size");
-		using namespace detail;
+		if (!started.load(std::memory_order_relaxed))
+			return false;
 		// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): the address a comparator matches
-		return set_comparator(watch_comparator(reg(dwt_ctrl), function_register), reinterpret_cast<std::uintptr_t>(Variable),
-		                      sizeof(type));
+		return detail::set_comparator(detail::role::variable, reinterpret_cast<std::uintptr_t>(Variable), sizeof(type));
 	}
 
 	/**
 	 * @brief Sends every exception's entry, exit and return on SWO, each with
-	 *        a local timestamp.
+	 *        a local timestamp; false, nothing set, before start().
 	 *
 	 * The DWT traces all exceptions or none: SWO's load follows the program's
 	 * interrupts. A packet is about 6 bytes with its timestamp; at an 8 MHz core
@@ -386,14 +424,17 @@ public:
 	 * at 250 MHz, 12.5 MBd overflows (README, "Variables on SWO").
 	 */
 	// NOLINTNEXTLINE(readability-convert-member-functions-to-static): called through the session alone
-	void exceptions() const
+	[[nodiscard]] bool exceptions() const
 	{
 		using namespace detail;
+		if (!started.load(std::memory_order_relaxed))
+			return false;
 		// Published before it is written: a host putting it back meanwhile
 		// writes what the program is about to.
 		std::uint32_t const ctrl = reg(dwt_ctrl) | dwt_exctrcena;
 		ctrl_set.store(ctrl, std::memory_order_relaxed);
 		reg(dwt_ctrl) = ctrl;
+		return true;
 	}
 
 	/**
@@ -405,20 +446,24 @@ public:
 	 * @p Cycles is 64 or 1024 times 1 to 16. The default, 16384, the longest,
 	 * keeps the load lowest: a tick takes about 4 bytes with its timestamp, so
 	 * the load follows the core clock, 2 KB/s at 8 MHz and 60 KB/s at 250 MHz.
-	 * A shorter period cuts less of the stream around a loss.
+	 * A shorter period cuts less of the stream around a loss. False, nothing
+	 * set, before start().
 	 */
 	template<std::uint32_t Cycles = detail::longest_tick>
-	void ticks() const
+	[[nodiscard]] bool ticks() const
 	{
 		using namespace detail;
 		constexpr std::uint32_t fields = tick_fields(Cycles);
 		static_assert(fields != 0, "a tick period is 64 or 1024 cycles times 1 to 16");
+		if (!started.load(std::memory_order_relaxed))
+			return false;
 		// The counter's fields are written with the tick off: POSTINIT takes only then.
 		std::uint32_t const ctrl = reg(dwt_ctrl) & ~dwt_tick_fields;
 		ctrl_set.store(ctrl | fields, std::memory_order_relaxed); // published first, as in exceptions()
 		reg(dwt_ctrl) = ctrl;
 		reg(dwt_ctrl) = ctrl | (fields & ~dwt_cycevtena);
 		reg(dwt_ctrl) = ctrl | fields;
+		return true;
 	}
 
 	/**

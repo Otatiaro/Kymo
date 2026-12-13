@@ -147,9 +147,9 @@ foreach(cpu ${KYMO_CPUS})
 		kymo_qemu_test(control-${cpu}-${level} ${cpu} ${level} ICOUNT
 			SOURCES control/control.cpp qemu/preempt.cpp)
 		# The DWT data trace: the comparator chosen against real chips' registers,
-		# whatever the order of anchor() and watch() (at compile time); start()
-		# giving its session once, and anchor() and watch() refusing under QEMU,
-		# which models no comparator.
+		# whatever the order of anchor() and watch() (at compile time); every
+		# call before start() refused, start() giving its session once, and
+		# anchor() and watch() refusing under QEMU, which models no comparator.
 		kymo_qemu_test(dwt-${cpu}-${level} ${cpu} ${level} SOURCES dwt/dwt.cpp)
 	endforeach()
 endforeach()
