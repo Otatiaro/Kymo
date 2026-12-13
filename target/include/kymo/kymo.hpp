@@ -189,10 +189,16 @@ struct tracer;
 
 /**
  * @brief An event of @p Type as the tracer hands it to a channel's write():
- *        made by the tracer alone, after the control word.
+ *        made by the tracer alone, after the control word and its checks.
+ *
+ * A channel keeps neither the record nor its address past its write(): both
+ * die when write() returns, and a use after that is undefined behaviour,
+ * which nothing can detect. An application that specialises kymo::tracer to
+ * make records of its own works around the tracer on purpose, as would a
+ * ring_inspector of its own.
  */
 template<typename Type>
-class record   // NOLINT(cppcoreguidelines-special-member-functions): copy deleted, move falls back on it, nothing to destroy
+class record
 {
 public:
 	/// Bytes of the payload: sizeof(Type); begin_of<Event> is laid out as Event.
@@ -203,8 +209,12 @@ public:
 	/// The payload's first byte: valid until write() returns; a channel that sends later copies the bytes.
 	[[nodiscard, gnu::always_inline]] std::byte const* bytes() const noexcept { return payload; }
 
-	record(record const&) = delete;   // kept past write(), a record would write stale bytes elsewhere
+	// Kept past write(), a record would write stale bytes elsewhere.
+	record(record const&) = delete;
+	record(record&&) = delete;
 	record& operator=(record const&) = delete;
+	record& operator=(record&&) = delete;
+	~record() = default;
 
 private:
 	[[gnu::always_inline]] explicit record(std::byte const* bytes) noexcept : payload{bytes} {}
