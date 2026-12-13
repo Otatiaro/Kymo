@@ -57,27 +57,26 @@ void emit_events()
 void on_fault(std::uint32_t const* frame, std::uint32_t exc_return)
 {
 	alignas(8) static std::array<std::uint32_t, 64> stack{};
-	kymo::detail::frame_registers const registers{frame[0], frame[1], frame[2], frame[3], frame[4], frame[5], frame[6], frame[7]};
-	trace::emit(kymo::detail::capture_fault(registers, frame, exc_return));              // FreeRTOS: the stack unknown
-	trace::emit(kymo::detail::capture_fault_without_task(registers, frame, exc_return)); // OpSy with no task
+	trace::emit(kymo::detail::capture_fault(frame, exc_return));              // FreeRTOS: the stack unknown
+	trace::emit(kymo::detail::capture_fault_without_task(frame, exc_return)); // OpSy with no task
 	// OpSy: the current task's stack. Each variant makes this call wrong.
 #if defined(KYMO_TEST_VARIANT_DISCARDED)
-	kymo::detail::capture_fault(registers, frame, exc_return, kymo::detail::task_stack{stack.data(), sizeof stack});
+	kymo::detail::capture_fault(frame, exc_return, kymo::detail::task_stack{stack.data(), sizeof stack});
 #elif defined(KYMO_TEST_VARIANT_SWAPPED)
-	trace::emit(kymo::detail::capture_fault(registers, exc_return, frame, kymo::detail::task_stack{stack.data(), sizeof stack}));
+	trace::emit(kymo::detail::capture_fault(exc_return, frame, kymo::detail::task_stack{stack.data(), sizeof stack}));
 #elif defined(KYMO_TEST_VARIANT_RAW_STACK)
-	trace::emit(kymo::detail::capture_fault(registers, frame, exc_return, sizeof stack));
+	trace::emit(kymo::detail::capture_fault(frame, exc_return, sizeof stack));
 #elif defined(KYMO_TEST_VARIANT_STACK_SWAPPED)
-	trace::emit(kymo::detail::capture_fault(registers, frame, exc_return, kymo::detail::task_stack{sizeof stack, stack.data()}));
+	trace::emit(kymo::detail::capture_fault(frame, exc_return, kymo::detail::task_stack{sizeof stack, stack.data()}));
 #elif defined(KYMO_TEST_VARIANT_OLD_API)
-	trace::emit(kymo::detail::capture_fault(registers, frame, exc_return, kymo::detail::task_stack{stack.data(), sizeof stack}));
+	trace::emit(kymo::detail::capture_fault(frame, exc_return, kymo::detail::task_stack{stack.data(), sizeof stack}));
 	static_cast<void>(kymo::fault_returns(frame[0], exc_return, 0));
 #elif defined(KYMO_TEST_VARIANT_OLD_STACK_TOP)
-	trace::emit(kymo::detail::capture_fault(registers, frame, exc_return, kymo::detail::task_stack{stack.data(), sizeof stack}));
+	trace::emit(kymo::detail::capture_fault(frame, exc_return, kymo::detail::task_stack{stack.data(), sizeof stack}));
 	static_cast<void>(kymo::main_stack_top());
 #elif defined(KYMO_TEST_VARIANT_BODY)
-	trace::emit(kymo::detail::fault_capture::capture(registers, frame, exc_return, kymo::detail::task_stack{stack.data(), sizeof stack}));
+	trace::emit(kymo::detail::fault_capture::capture(frame, exc_return, kymo::detail::task_stack{stack.data(), sizeof stack}));
 #else
-	trace::emit(kymo::detail::capture_fault(registers, frame, exc_return, kymo::detail::task_stack{stack.data(), sizeof stack}));
+	trace::emit(kymo::detail::capture_fault(frame, exc_return, kymo::detail::task_stack{stack.data(), sizeof stack}));
 #endif
 }

@@ -195,10 +195,7 @@ void kymo_freertos_fault(std::uint32_t const* frame, std::uint32_t exc_return)
 {
 	// A task's stack is FreeRTOS's own, its bounds not known here: the words
 	// above a frame on it are read whatever they are (trace.h).
-	// NOLINTBEGIN(cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers): the frame the core stacked, in its order
-	kymo::detail::frame_registers const registers{frame[0], frame[1], frame[2], frame[3], frame[4], frame[5], frame[6], frame[7]};
-	// NOLINTEND(cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
-	emit(kymo::detail::capture_fault(registers, frame, exc_return));
+	emit(kymo::detail::capture_fault(frame, exc_return));
 }
 
 } // extern "C"

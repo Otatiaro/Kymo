@@ -363,21 +363,12 @@ private:
 	template<typename Scheduler>
 	static void fault_on(auto const& frame, std::uint32_t exc_return)
 	{
-		kymo::detail::frame_registers const registers{
-			.r0 = frame.r0,
-			.r1 = frame.r1,
-			.r2 = frame.r2,
-			.r3 = frame.r3,
-			.r12 = frame.r12,
-			.lr = frame.lr,
-			.pc = frame.pc,
-			.xpsr = frame.xpsr,
-		};
+		// OpSy's exception_frame is the frame where the core stacked it, r0 to xPSR: the capture reads it there.
 		auto const* const task = Scheduler::current_task();
 		emit(task == nullptr
-		         ? kymo::detail::capture_fault_without_task(registers, &frame, exc_return)
+		         ? kymo::detail::capture_fault_without_task(&frame, exc_return)
 		         : kymo::detail::capture_fault(
-		               registers, &frame, exc_return,
+		               &frame, exc_return,
 		               kymo::detail::task_stack{.base = task->stack_base(), .size = static_cast<std::uint32_t>(task->stack_size())}));
 	}
 };
