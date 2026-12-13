@@ -27,6 +27,9 @@
 #include <cstring>
 #include <type_traits>
 
+namespace
+{
+
 /// What the channel sent, written from the thread alone: its first sent_size bytes.
 std::array<std::byte, 256> sent{};
 
@@ -45,8 +48,15 @@ void uart_send(std::byte const* bytes, std::size_t count)
 
 #include <uart_channel.hpp>   // the README's uart_channel, as CMakeLists.txt copies it
 
-namespace
+/// The README's routing, compiled: each family to the channel it names.
+namespace readme
 {
+#include <uart_routing.hpp>   // as CMakeLists.txt copies it
+static_assert(std::is_same_v<decltype(trace::channel(kymo::on<kymo::family::application>{})), uart_channel<>&>,
+              "the README routes the application family to the UART");
+static_assert(std::is_same_v<decltype(trace::channel(kymo::on<kymo::family::scheduling>{})), kymo::ring<256>&>,
+              "the README routes every other family to a ring");
+} // namespace readme
 
 /// Each channel's clock: each read 10 cycles after the previous one.
 using step_clock = test_clock<10>;

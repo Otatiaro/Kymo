@@ -336,7 +336,11 @@ a background task, a timer, the DMA free); Kymo adds no flush. The record
 carries no timestamp: each channel reads its own clock, `kymo::cycle_clock` by
 default, as a ring does. `write()` is called from any context and may be
 interrupted by another `write()` to the same channel: the channel makes itself
-safe from that, as a ring does without a lock.
+safe from that, as a ring does without a lock. A channel has no
+generic `write()`, one that takes any type: a public one does not compile,
+the tracer refusing a channel it can give the bare event to; a private one
+that the tracer is a friend of compiles, and is given the record in place of
+the event.
 
 This one sends each event as a packet (`target/tests/packets` compiles it
 from this file and runs it):
@@ -360,9 +364,11 @@ struct uart_channel
 };
 ```
 
-The tracer routes the application family to it, every other family to a ring:
+The tracer routes the application family to it, every other family to a ring
+(the same test compiles this too):
 
 ```cpp
+/// Each family to its channel: the application's to the UART, every other to a ring.
 inline kymo::ring<256> os;
 inline uart_channel<> serial;
 
