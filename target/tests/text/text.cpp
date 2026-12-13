@@ -16,7 +16,8 @@
  */
 #include "../qemu/qemu.hpp"
 
-#include "../clocked_trace.hpp"
+#define KYMO_TEST_SETS_TIME   // test_trace.hpp: the ring on test_clock<>
+#include "../test_trace.hpp"
 
 #include <ring_inspector.hpp>
 
@@ -91,7 +92,7 @@ void emitted(char const* type, Event const& event, char const* written)
 	std::uint32_t const index = inspect::write_index(trace_ring);
 	// QEMU has no cycle counter: each event gets its own timestamp.
 	std::uint32_t const timestamp = 0x10000000U + (index * 7);
-	test_clock::time = timestamp;
+	test_clock<>::time = timestamp;
 	trace::emit(event);
 	qemu::write("emitted ");
 	qemu::write_unsigned(index);

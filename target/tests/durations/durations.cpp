@@ -65,7 +65,7 @@ namespace
 {
 
 /// The ring the host drains, large enough to hold every event, on the test's clock.
-kymo::ring<256, test_clock> durations_ring;
+kymo::ring<256, test_clock<>> durations_ring;
 
 /// The gap to the next event.
 std::uint32_t gap;
@@ -96,8 +96,8 @@ struct mark
 mark next()
 {
 	gap += 10;
-	test_clock::time += gap;
-	return {inspect::write_index(durations_ring), test_clock::time};
+	test_clock<>::time += gap;
+	return {inspect::write_index(durations_ring), test_clock<>::time};
 }
 
 /// Reports the line of the event of type @p Event written at @p where.

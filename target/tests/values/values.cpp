@@ -15,6 +15,7 @@
 
 #include <kymo/kymo.hpp>
 #include <ring_inspector.hpp>
+#include <test_clock.hpp>
 
 #include <array>
 #include <cstdint>
@@ -59,20 +60,8 @@ struct batch
 namespace
 {
 
-/** @brief The test's clock: each event 10 cycles after the previous one. */
-struct stepping_clock
-{
-	static inline std::uint32_t time = 0; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables): the clock's count
-
-	[[nodiscard]] static std::uint32_t now()
-	{
-		time += 10;
-		return time;
-	}
-};
-
-/// The ring the host drains, large enough to hold every event.
-kymo::ring<2048, stepping_clock> values_ring;
+/// The ring the host drains, large enough to hold every event, each 10 cycles after the previous one.
+kymo::ring<2048, test_clock<10>> values_ring;
 
 } // namespace
 
