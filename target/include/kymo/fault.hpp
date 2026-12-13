@@ -32,7 +32,6 @@
 #include <array>
 #include <cstddef>
 #include <cstdint>
-#include <type_traits>
 
 namespace kymo
 {
@@ -98,9 +97,8 @@ struct frame_registers
 	std::uint32_t xpsr;
 };
 
-/// The stack of the task a fault's frame may be on: @p size bytes up from
-/// @p base, its lowest address. With no task, there is no task_stack: the
-/// capture without one takes the stack as unknown.
+/// The stack of the current task, which a fault's frame may be on: @p size
+/// bytes up from @p base, its lowest address.
 struct task_stack
 {
 	void const* base;
@@ -110,9 +108,9 @@ struct task_stack
 /**
  * @brief The fault the core is handling, its frame's @p registers at
  *        @p frame, entered with @p exc_return. On the process stack, the
- *        frame is on a stack whose bounds are not known (FreeRTOS, or OpSy
- *        with no current task): the fault_search_words words above it are
- *        read whatever they are, and the application keeps them readable.
+ *        frame is on a task's stack whose bounds are not known (FreeRTOS):
+ *        the fault_search_words words above it are read whatever they are,
+ *        and the application keeps them readable.
  */
 [[nodiscard]] inline fault capture_fault(frame_registers const& registers, void const* frame, std::uint32_t exc_return) noexcept;
 
@@ -125,7 +123,16 @@ struct task_stack
 [[nodiscard]] inline fault capture_fault(frame_registers const& registers, void const* frame, std::uint32_t exc_return,
                                          task_stack stack) noexcept;
 
-/** @brief The body the two capture_fault() share: theirs alone. */
+/**
+ * @brief The fault the core is handling, its frame's @p registers at
+ *        @p frame, entered with @p exc_return, with no current task (OpSy
+ *        before its first task): on the process stack, no stack is known to
+ *        hold the frame, and no word above it is read.
+ */
+[[nodiscard]] inline fault capture_fault_without_task(frame_registers const& registers, void const* frame,
+                                                      std::uint32_t exc_return) noexcept;
+
+/** @brief The body the three captures share: theirs alone. */
 class fault_capture
 {
 	/// The stack of a task whose bounds the adapter does not know.
@@ -133,32 +140,73 @@ class fault_capture
 	{
 	};
 
+	/// No current task: no stack to search.
+	struct no_task
+	{
+	};
+
+	/// Where the words above a frame on the process stack are searched: by
+	/// default, no stack, none of them.
+	struct bounds
+	{
+		std::uint32_t base = 0;  ///< the stack's lowest address, 0 when no stack is known
+		std::uint32_t top = 0;   ///< the address it starts from, 0 when no stack is known
+		bool anywhere = false;   ///< no bounds known, but a stack: the words are read whatever they are
+	};
+
+	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): an address, as the event records it
+	[[nodiscard]] static std::uint32_t address(void const* pointer) noexcept { return static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(pointer)); }
+
+	/// The fault, its frame on the process stack in the current task's @p stack.
+	[[nodiscard]] static fault capture(frame_registers const& registers, void const* frame, std::uint32_t exc_return,
+	                                   task_stack const& stack) noexcept
+	{
+		bounds searched;
+		searched.base = address(stack.base);
+		searched.top = searched.base + stack.size;
+		return capture_in(registers, frame, exc_return, searched);
+	}
+
+	/// The fault, its frame on the process stack in a stack whose bounds are unknown.
+	[[nodiscard]] static fault capture(frame_registers const& registers, void const* frame, std::uint32_t exc_return,
+	                                   unknown_stack /*stack*/) noexcept
+	{
+		bounds searched;
+		searched.anywhere = true;
+		return capture_in(registers, frame, exc_return, searched);
+	}
+
+	/// The fault, with no current task.
+	[[nodiscard]] static fault capture(frame_registers const& registers, void const* frame, std::uint32_t exc_return,
+	                                   no_task /*stack*/) noexcept
+	{
+		return capture_in(registers, frame, exc_return, bounds{});
+	}
+
 	/**
 	 * @brief The fault the core is handling, its frame's @p registers at
-	 *        @p frame, entered with @p exc_return; on the process stack, in
-	 *        @p stack, a task_stack or an unknown_stack.
+	 *        @p frame, entered with @p exc_return; on the process stack,
+	 *        searched within @p stack.
 	 *
 	 * Words above the frame are read from the end of the frame, its
 	 * floating-point part included when EXC_RETURN says one was stacked, up to
 	 * fault_search_words of them: on the main stack, below its start, from the
 	 * vector table; in a known task stack, below its top, and only if the
-	 * frame lies inside it; on an unknown one, whatever they are, the
-	 * application keeping them readable. They are kept when odd, as a Thumb
-	 * return address is, and in the Code region. Without frame pointers nor
-	 * unwind tables on the target, which word holds which function's LR is
-	 * unknown here: the host keeps the words that follow a call in the program.
+	 * frame lies inside it; with no task, none; on a stack of unknown bounds,
+	 * whatever they are, the application keeping them readable. They are kept
+	 * when odd, as a Thumb return address is, and in the Code region. Without
+	 * frame pointers nor unwind tables on the target, which word holds which
+	 * function's LR is unknown here: the host keeps the words that follow a
+	 * call in the program.
 	 */
-	template<typename Stack>
-	[[nodiscard]] static fault capture(frame_registers const& registers, void const* frame, std::uint32_t exc_return,
-	                                   Stack const& stack) noexcept
+	[[nodiscard]] static fault capture_in(frame_registers const& registers, void const* frame, std::uint32_t exc_return,
+	                                      bounds stack) noexcept
 	{
 		constexpr std::uint32_t process_stack = 1U << 2; // EXC_RETURN.SPSEL
 		constexpr std::uint32_t no_fp_frame = 1U << 4;   // EXC_RETURN.FType
 		constexpr std::uint32_t basic_frame = 8 * 4;     // r0-r3, r12, lr, pc, xPSR
 		constexpr std::uint32_t extended_frame = 26 * 4; // and s0-s15, FPSCR, a reserved word
 		constexpr std::uint32_t code_end = 0x20000000;
-		// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): an address, as the event records it
-		auto const address = [](void const* pointer) { return static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(pointer)); };
 		// The words from @p start up to @p end, a partial one counted, fault_search_words at most.
 		auto const words_below = [](std::uint32_t start, std::uint32_t end)
 		{
@@ -190,15 +238,15 @@ class fault_capture
 			if (event.sp < event.stack_top)
 				words = words_below(start, event.stack_top);
 		}
-		else if constexpr (std::is_same_v<Stack, unknown_stack>)
+		else if (stack.anywhere)
 		{
 			std::uint32_t const to_the_end = (~start / 4) + 1; // the words left up to the end of the address space
 			words = to_the_end < fault_search_words ? to_the_end : fault_search_words;
 		}
 		else
 		{
-			event.stack_base = address(stack.base);
-			event.stack_top = event.stack_base + stack.size;
+			event.stack_base = stack.base;
+			event.stack_top = stack.top;
 			if (event.sp >= event.stack_base && event.sp < event.stack_top)
 				words = words_below(start, event.stack_top);
 		}
@@ -217,6 +265,7 @@ class fault_capture
 	friend fault capture_fault(frame_registers const& registers, void const* frame, std::uint32_t exc_return) noexcept;
 	friend fault capture_fault(frame_registers const& registers, void const* frame, std::uint32_t exc_return,
 	                           task_stack stack) noexcept;
+	friend fault capture_fault_without_task(frame_registers const& registers, void const* frame, std::uint32_t exc_return) noexcept;
 };
 
 inline fault capture_fault(frame_registers const& registers, void const* frame, std::uint32_t exc_return) noexcept
@@ -228,6 +277,11 @@ inline fault capture_fault(frame_registers const& registers, void const* frame, 
                            task_stack stack) noexcept
 {
 	return fault_capture::capture(registers, frame, exc_return, stack);
+}
+
+inline fault capture_fault_without_task(frame_registers const& registers, void const* frame, std::uint32_t exc_return) noexcept
+{
+	return fault_capture::capture(registers, frame, exc_return, fault_capture::no_task{});
 }
 
 } // namespace detail

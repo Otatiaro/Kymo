@@ -58,7 +58,8 @@ void on_fault(std::uint32_t const* frame, std::uint32_t exc_return)
 {
 	alignas(8) static std::array<std::uint32_t, 64> stack{};
 	kymo::detail::frame_registers const registers{frame[0], frame[1], frame[2], frame[3], frame[4], frame[5], frame[6], frame[7]};
-	trace::emit(kymo::detail::capture_fault(registers, frame, exc_return)); // FreeRTOS, or OpSy with no task: the stack unknown
+	trace::emit(kymo::detail::capture_fault(registers, frame, exc_return));              // FreeRTOS: the stack unknown
+	trace::emit(kymo::detail::capture_fault_without_task(registers, frame, exc_return)); // OpSy with no task
 	// OpSy: the current task's stack. Each variant makes this call wrong.
 #if defined(KYMO_TEST_VARIANT_DISCARDED)
 	kymo::detail::capture_fault(registers, frame, exc_return, kymo::detail::task_stack{stack.data(), sizeof stack});

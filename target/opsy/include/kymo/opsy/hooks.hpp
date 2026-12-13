@@ -374,12 +374,11 @@ private:
 			.xpsr = frame.xpsr,
 		};
 		auto const* const task = Scheduler::current_task();
-		if (task == nullptr) // no task: on the process stack, its bounds are unknown
-			emit(kymo::detail::capture_fault(registers, &frame, exc_return));
-		else
-			emit(kymo::detail::capture_fault(
-				registers, &frame, exc_return,
-				kymo::detail::task_stack{.base = task->stack_base(), .size = static_cast<std::uint32_t>(task->stack_size())}));
+		emit(task == nullptr
+		         ? kymo::detail::capture_fault_without_task(registers, &frame, exc_return)
+		         : kymo::detail::capture_fault(
+		               registers, &frame, exc_return,
+		               kymo::detail::task_stack{.base = task->stack_base(), .size = static_cast<std::uint32_t>(task->stack_size())}));
 	}
 };
 
