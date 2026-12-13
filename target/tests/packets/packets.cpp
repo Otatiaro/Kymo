@@ -2,7 +2,9 @@
  * @file    packets.cpp
  * @brief   A channel that is not a ring, in one image with a ring: the
  *          README's uart_channel, sending each event as a packet into a
- *          buffer instead of a UART.
+ *          buffer instead of a UART. CMakeLists.txt copies the channel from
+ *          the README into the build, as uart_channel.hpp: the README's code
+ *          is the code this test runs.
  *
  * The tracer routes the application family to the packets and every other
  * family to a ring. The image emits an event, opens and closes durations of
@@ -25,6 +27,24 @@
 #include <cstring>
 #include <type_traits>
 
+/// What the channel sent, written from the thread alone: its first sent_size bytes.
+std::array<std::byte, 256> sent{};
+
+/// How many bytes the channel sent.
+std::size_t sent_size = 0;
+
+/** @brief The application's uart_send, which the README's channel calls: the
+ *         bytes go out, here into sent, or are dropped when it is full. */
+void uart_send(std::byte const* bytes, std::size_t count)
+{
+	if (count > sent.size() - sent_size)
+		return;
+	std::memcpy(&sent[sent_size], bytes, count);
+	sent_size += count;
+}
+
+#include <uart_channel.hpp>   // the README's uart_channel, as CMakeLists.txt copies it
+
 namespace
 {
 
@@ -34,44 +54,7 @@ using step_clock = test_clock<10>;
 /// Bytes of a packet before the payload: the type id (2), the timestamp (4).
 constexpr std::size_t packet_header = 6;
 
-/** @brief The README's uart_channel, its packets kept in a buffer: written from the thread alone. */
-template<typename Clock>
-class packet_channel
-{
-public:
-	template<typename Type>
-	void write(kymo::record<Type> const& record)
-	{
-		std::array<std::byte, packet_header + kymo::record<Type>::size> packet{};
-		std::uint16_t const id = record.id();
-		std::uint32_t const time = Clock::now();
-		std::memcpy(packet.data(), &id, sizeof id);
-		std::memcpy(&packet[2], &time, sizeof time);
-		std::memcpy(&packet[packet_header], record.bytes(), kymo::record<Type>::size);
-		send(packet.data(), packet.size());
-	}
-
-	/** @brief The buffer, its first size() bytes sent. */
-	[[nodiscard]] std::array<std::byte, 256> const& buffer() const { return sent; }
-
-	/** @brief How many bytes were sent. */
-	[[nodiscard]] std::size_t size() const { return length; }
-
-private:
-	/// What uart_send would do: the bytes go out, here into the buffer, or are dropped when it is full.
-	void send(std::byte const* bytes, std::size_t count)
-	{
-		if (count > sent.size() - length)
-			return;
-		std::memcpy(&sent[length], bytes, count);
-		length += count;
-	}
-
-	std::array<std::byte, 256> sent{};
-	std::size_t length = 0;
-};
-
-packet_channel<step_clock> packets;
+uart_channel<step_clock> packets;
 
 /// The ring of every family but the application's.
 kymo::ring<16, step_clock> os_ring;
@@ -128,7 +111,7 @@ void expect(Payload const& payload, char const* what)
 {
 	static_assert(sizeof(Payload) == sizeof(Type));
 	constexpr std::size_t size = packet_header + sizeof(Type);
-	if (packets.size() - cursor < size)
+	if (sent_size - cursor < size)
 		fail(what);
 	std::array<std::byte, size> expected{};
 	std::uint16_t const id = kymo::detail::type_id<Type>();
@@ -137,7 +120,7 @@ void expect(Payload const& payload, char const* what)
 	std::memcpy(&expected[2], &next_time, sizeof next_time);
 	std::memcpy(&expected[packet_header], &payload, sizeof(Payload));
 	constexpr std::size_t compared = std::is_empty_v<Type> ? packet_header : size;
-	if (std::memcmp(&packets.buffer()[cursor], expected.data(), compared) != 0)
+	if (std::memcmp(&sent[cursor], expected.data(), compared) != 0)
 		fail(what);
 	cursor += size;
 }
@@ -169,7 +152,7 @@ void test_main()
 	expect<kymo::end_of<job>>(kymo::end_of<job>{}, "end");
 	expect<kymo::begin_of<job>>(first, "scope's begin");
 	expect<kymo::end_of<job>>(kymo::end_of<job>{}, "scope's end");
-	if (packets.size() != cursor)
+	if (sent_size != cursor)
 		fail("a packet after the application family was disabled, or of another family");
 	if (inspect::write_index(os_ring) != 1)
 		fail("the scheduling event in the ring");

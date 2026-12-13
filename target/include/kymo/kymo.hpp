@@ -27,34 +27,18 @@
  * ring does without a lock.
  *
  * A ring (ring.hpp) is the channel the host drains through the debug port.
- * Another sends each event as a packet, on a UART for instance:
- *
- *     /// Each event as one packet: type id (2 bytes), timestamp (4), payload, little-endian, no padding.
- *     template<typename Clock = kymo::cycle_clock>
- *     struct uart_channel
- *     {
- *         template<typename Type>
- *         void write(kymo::record<Type> const& record)
- *         {
- *             std::array<std::byte, 6 + kymo::record<Type>::size> packet{};
- *             std::uint16_t const id = record.id();
- *             std::uint32_t const time = Clock::now();
- *             std::memcpy(packet.data(), &id, sizeof id);
- *             std::memcpy(packet.data() + 2, &time, sizeof time);
- *             std::memcpy(packet.data() + 6, record.bytes(), kymo::record<Type>::size);
- *             uart_send(packet.data(), packet.size());   // the application's: safe from any context, may group
- *         }
- *     };
+ * Another sends each event elsewhere: the README's "Channels" has one that
+ * sends each event as a packet, on a UART, which a test compiles and runs.
  *
  * The application declares its channels and routes each family to one by
  * overloading `channel`; tracer gives it `emit`:
  *
  *     inline kymo::ring<256> os;
- *     inline uart_channel<> serial;
+ *     inline kymo::ring<64> app;
  *
  *     struct trace : kymo::tracer<trace>
  *     {
- *         static auto& channel(kymo::on<kymo::family::application>) { return serial; }
+ *         static auto& channel(kymo::on<kymo::family::application>) { return app; }
  *         template<kymo::family F>
  *         static auto& channel(kymo::on<F>) { return os; }
  *     };

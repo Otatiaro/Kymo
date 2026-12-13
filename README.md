@@ -23,9 +23,11 @@ recording into a timeline, statistics and rule checks on the host.
 
 ## Principles
 
-- **Data flows from the target to the host only.** The host reads the trace
-  through the debug port and never touches the application. The one word
-  meant for it to write is the control word, which families are recorded
+- **Data flows from the target to the host only.** The host reads the rings
+  through the debug port and never touches the application; a channel that
+  is not a ring sends its events the way the application chooses (a UART,
+  for instance; see [Channels](#channels)). The one word
+  meant for the host to write is the control word, which families are recorded
   (`target/include/kymo/control.hpp`); `kymo` does not write it yet, and the
   program sets it with `kymo::enable()`, `kymo::disable()` and
   `kymo::freeze()`.
@@ -35,10 +37,12 @@ recording into a timeline, statistics and rule checks on the host.
   names, except where the kernel only knows a name at run time (a FreeRTOS
   task's, in `task_create`; a Zephyr thread's, in `thread_create` and
   `thread_name_set`).
-- **Lock-free on the target.** Overwrite rings of fixed-size slots, one per
-  channel the application routes event families to, reserved with
-  `LDREX`/`STREX`; interrupts are never masked; losses are counted exactly,
-  and a write overrun by a full ring lap is reported as suspect.
+- **Lock-free rings.** The application routes each event family to a
+  channel. A ring, the channel the probe reads in memory, is an overwrite
+  ring of fixed-size slots, reserved with `LDREX`/`STREX`; interrupts are
+  never masked; losses are counted exactly, and a write overrun by a full
+  ring lap is reported as suspect. Any other channel makes itself safe from
+  preemption its own way.
 - **The ring outlives the program.** It is plain RAM: a copy dumped from a
   stopped or crashed target decodes like a recording (`kymo snapshot`), up to
   a reset, whose start-up clears it with the rest of `.bss`.
@@ -329,7 +333,8 @@ default, as a ring does. `write()` is called from any context and may be
 interrupted by another `write()` to the same channel: the channel makes itself
 safe from that, as a ring does without a lock.
 
-This one sends each event as a packet:
+This one sends each event as a packet (`target/tests/packets` compiles it
+from this file and runs it):
 
 ```cpp
 /// Each event as one packet: type id (2 bytes), timestamp (4), payload, little-endian, no padding.
@@ -348,7 +353,11 @@ struct uart_channel
         uart_send(packet.data(), packet.size());   // the application's: safe from any context, may group
     }
 };
+```
 
+The tracer routes the application family to it, every other family to a ring:
+
+```cpp
 inline kymo::ring<256> os;
 inline uart_channel<> serial;
 

@@ -133,6 +133,25 @@ function(kymo_qemu_test name cpu level)
 		--qemu ${KYMO_QEMU} --machine ${machine_${cpu}} --image $<TARGET_FILE:${name}> ${icount})
 endfunction()
 
+# The README's packet channel, the code block that opens with its first
+# line, copied as it is into the build as uart_channel.hpp, which
+# packets/packets.cpp includes: the README shows the code the test runs.
+set(readme ${CMAKE_CURRENT_SOURCE_DIR}/../../README.md)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${readme})
+file(READ ${readme} readme_text)
+string(REPLACE "\r\n" "\n" readme_text "${readme_text}")
+set(fence "```cpp\n")
+string(FIND "${readme_text}" "${fence}/// Each event as one packet:" start)
+if(start EQUAL -1)
+	message(FATAL_ERROR "README.md: no cpp block opening with \"/// Each event as one packet:\"")
+endif()
+string(LENGTH "${fence}" length)
+math(EXPR start "${start} + ${length}")
+string(SUBSTRING "${readme_text}" ${start} -1 readme_text)
+string(FIND "${readme_text}" "\n```" end)
+string(SUBSTRING "${readme_text}" 0 ${end} uart_channel)
+file(CONFIGURE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/readme/uart_channel.hpp CONTENT "${uart_channel}\n" @ONLY)
+
 foreach(cpu ${KYMO_CPUS})
 	foreach(level Og Os O2)
 		# Lock-free writes: an interrupt that emits, at every instruction of an emit.
@@ -156,6 +175,7 @@ foreach(cpu ${KYMO_CPUS})
 	# in one image: each event its packet, byte for byte, in its family's
 	# channel, and none once its family is disabled.
 	kymo_qemu_test(packets-${cpu}-Os ${cpu} Os SOURCES packets/packets.cpp)
+	target_include_directories(packets-${cpu}-Os PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/readme)
 endforeach()
 
 # What the host reads from an image, checked against the image itself. Needs
