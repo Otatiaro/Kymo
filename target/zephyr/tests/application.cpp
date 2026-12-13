@@ -58,7 +58,7 @@ constexpr std::uint32_t attach_milliseconds = 3000;
  *        the recording starts with it: an EARLY initialisation, ahead of the
  *        adapter's PRE_KERNEL_1 one. The kernel sets SysTick up again after.
  */
-int wait_for_probe()
+int wait_for_probe() // external: SYS_INIT's int (*)(void)
 {
 	SysTick->LOAD = (reset_clock / 1000) - 1;
 	SysTick->VAL = 0;
@@ -96,13 +96,13 @@ extern "C"
 #endif
 }
 
-void application_assert(char const* file, int line)
+void application_assert(char const* file, std::uint32_t line)
 {
 #ifndef KYMO_BOARD
 	qemu::write("assertion failed: ");
 	qemu::write(file);
 	qemu::write(":");
-	qemu::write_unsigned(static_cast<std::uint32_t>(line));
+	qemu::write_unsigned(line);
 	qemu::write("\n");
 #else
 	static_cast<void>(file);
@@ -117,12 +117,12 @@ namespace application
 
 constexpr std::size_t stack_size = 1024;
 /// The rounds of the switch scenario, each a switch to pong and one back.
-constexpr unsigned rounds = 3;
+constexpr std::uint32_t rounds = 3;
 constexpr std::uint32_t sent_by_handler = 42;
 /// The interrupt the handler serves: the last of the part, which no driver
 /// uses.
-constexpr unsigned device_irq = CONFIG_NUM_IRQS - 1;
-constexpr int low_priority = 5;
+constexpr std::uint32_t device_irq = CONFIG_NUM_IRQS - 1;
+constexpr std::int32_t low_priority = 5;
 constexpr std::size_t pipe_size = 4;
 
 /// What low does when control signals it.
@@ -133,7 +133,7 @@ enum class job : std::uint8_t
 };
 job volatile low_job = job::nothing;
 
-unsigned volatile bounces = 0;
+std::uint32_t volatile bounces = 0;
 std::uint32_t volatile received = 0;
 
 K_SEM_DEFINE(ping_sem, 0, 1);
@@ -175,7 +175,7 @@ void ping_entry(void* /*unused*/, void* /*unused*/, void* /*unused*/)
 	for (;;)
 	{
 		k_sem_take(&ping_sem, K_FOREVER);
-		for (unsigned round = 0; round < rounds; ++round)
+		for (std::uint32_t round = 0; round < rounds; ++round)
 		{
 			k_sem_give(&pong_sem);
 			k_sem_take(&ping_sem, K_FOREVER);
@@ -305,7 +305,7 @@ bool waits()
 	pass = k_event_wait(&event, 1, false, K_TICKS(1)) == 0 && pass;
 	std::array<std::uint8_t, pipe_size> bytes{};
 	pass = k_pipe_read(&pipe, bytes.data(), bytes.size(), K_TICKS(1)) == -EAGAIN && pass;
-	pass = k_pipe_write(&pipe, bytes.data(), bytes.size(), K_NO_WAIT) == static_cast<int>(bytes.size()) && pass;
+	pass = k_pipe_write(&pipe, bytes.data(), bytes.size(), K_NO_WAIT) == static_cast<std::int32_t>(bytes.size()) && pass;
 	pass = k_pipe_write(&pipe, bytes.data(), 1, K_TICKS(1)) == -EAGAIN && pass;
 	return pass;
 }
@@ -334,7 +334,7 @@ bool creation()
 
 } // namespace application
 
-int main()
+int main() // external: the C++ entry point
 {
 	using namespace application;
 	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-cstyle-cast,misc-redundant-expression,bugprone-signed-bitwise,misc-const-correctness): the kernel's macro

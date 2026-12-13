@@ -35,7 +35,7 @@ bool call(std::uint32_t delay, void (*function)(std::uint32_t), std::uint32_t ar
 /**
  * @brief Arms SysTick to interrupt after @p delay ticks (>= 1). From
  *        test_interrupt(), lands a second interrupt on the code it returns
- *        to, within the same call(); too short a delay expires before the
+ *        to, within the same call(); too brief a delay expires before the
  *        return, and interrupts the same instruction again.
  */
 void arm(std::uint32_t delay);

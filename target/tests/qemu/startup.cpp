@@ -36,8 +36,8 @@ extern "C" [[gnu::used, NO_LOOP_PATTERNS]]
 void* memcpy(void* destination, void const* source, std::size_t size)
 {
 	// NOLINTNEXTLINE(misc-const-correctness): written through *out++, which clang-tidy 23 takes for a read
-	auto* out = static_cast<unsigned char*>(destination);
-	auto const* from = static_cast<unsigned char const*>(source);
+	auto* out = static_cast<std::uint8_t*>(destination);
+	auto const* from = static_cast<std::uint8_t const*>(source);
 	while (size-- != 0)
 		*out++ = *from++;   // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic): memcpy itself
 	return destination;
@@ -47,8 +47,8 @@ extern "C" [[gnu::used, NO_LOOP_PATTERNS]]
 void* memmove(void* destination, void const* source, std::size_t size)
 {
 	// NOLINTNEXTLINE(misc-const-correctness): written through *out, which clang-tidy 23 takes for a read
-	auto* out = static_cast<unsigned char*>(destination);
-	auto const* from = static_cast<unsigned char const*>(source);
+	auto* out = static_cast<std::uint8_t*>(destination);
+	auto const* from = static_cast<std::uint8_t const*>(source);
 	if (out < from)
 		return memcpy(destination, source, size);
 	while (size-- != 0)
@@ -57,20 +57,20 @@ void* memmove(void* destination, void const* source, std::size_t size)
 }
 
 extern "C" [[gnu::used, NO_LOOP_PATTERNS]]
-void* memset(void* destination, int value, std::size_t size)
+void* memset(void* destination, int value, std::size_t size) // external: the C library's memset
 {
 	// NOLINTNEXTLINE(misc-const-correctness): written through *out++, which clang-tidy 23 takes for a read
-	auto* out = static_cast<unsigned char*>(destination);
+	auto* out = static_cast<std::uint8_t*>(destination);
 	while (size-- != 0)
-		*out++ = static_cast<unsigned char>(value);   // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic): memset itself
+		*out++ = static_cast<std::uint8_t>(value);   // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic): memset itself
 	return destination;
 }
 
 extern "C" [[gnu::used, NO_LOOP_PATTERNS]]
-int memcmp(void const* left, void const* right, std::size_t size)
+int memcmp(void const* left, void const* right, std::size_t size) // external: the C library's memcmp
 {
-	auto const* one = static_cast<unsigned char const*>(left);
-	auto const* other = static_cast<unsigned char const*>(right);
+	auto const* one = static_cast<std::uint8_t const*>(left);
+	auto const* other = static_cast<std::uint8_t const*>(right);
 	for (; size != 0; --size, ++one, ++other)   // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic): memcmp itself
 		if (*one != *other)
 			return *one < *other ? -1 : 1;
@@ -99,12 +99,12 @@ extern "C" [[gnu::used, gnu::alias("__aeabi_memmove")]] void __aeabi_memmove8(vo
 
 /// The ABI's memset takes the size before the value.
 extern "C" [[gnu::used, NO_LOOP_PATTERNS]]
-void __aeabi_memset(void* destination, std::size_t size, int value) noexcept
+void __aeabi_memset(void* destination, std::size_t size, int value) noexcept // external: the run-time ABI's
 {
 	memset(destination, value, size);
 }
-extern "C" [[gnu::used, gnu::alias("__aeabi_memset")]] void __aeabi_memset4(void* destination, std::size_t size, int value) noexcept;
-extern "C" [[gnu::used, gnu::alias("__aeabi_memset")]] void __aeabi_memset8(void* destination, std::size_t size, int value) noexcept;
+extern "C" [[gnu::used, gnu::alias("__aeabi_memset")]] void __aeabi_memset4(void* destination, std::size_t size, int value) noexcept; // external: the run-time ABI's
+extern "C" [[gnu::used, gnu::alias("__aeabi_memset")]] void __aeabi_memset8(void* destination, std::size_t size, int value) noexcept; // external: the run-time ABI's
 
 extern "C" [[gnu::used, NO_LOOP_PATTERNS]]
 void __aeabi_memclr(void* destination, std::size_t size) noexcept

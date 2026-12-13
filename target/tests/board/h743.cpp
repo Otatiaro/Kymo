@@ -28,12 +28,12 @@ constexpr std::uintptr_t scb_ccsidr = 0xE000ED80;
 constexpr std::uintptr_t scb_csselr = 0xE000ED84;
 constexpr std::uintptr_t scb_iciallu = 0xE000EF50;
 constexpr std::uintptr_t scb_dcisw = 0xE000EF60;
-constexpr unsigned sets_shift = 13;
+constexpr std::uint32_t sets_shift = 13;
 constexpr std::uint32_t sets_mask = 0x7FFF;
-constexpr unsigned ways_shift = 3;
+constexpr std::uint32_t ways_shift = 3;
 constexpr std::uint32_t ways_mask = 0x3FF;
-constexpr unsigned dcisw_way_shift = 30;   ///< four ways
-constexpr unsigned dcisw_set_shift = 5;    ///< 32-byte lines
+constexpr std::uint32_t dcisw_way_shift = 30;   ///< four ways
+constexpr std::uint32_t dcisw_set_shift = 5;    ///< 32-byte lines
 
 using kymo::detail::demcr;
 using kymo::detail::demcr_trcena;
@@ -42,7 +42,7 @@ using kymo::detail::dwt_cyccntena;
 
 std::uint32_t volatile& reg(std::uintptr_t address)
 {
-	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr): a register at a fixed address
+	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): a register at a fixed address
 	return *reinterpret_cast<std::uint32_t volatile*>(address);
 }
 

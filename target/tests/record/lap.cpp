@@ -20,14 +20,14 @@
  * SLOTS - 1 `held` events come with no pause, a burst the host has not read
  * when the writer resumes; and the interrupt that held it steps the resumed
  * writer an instruction or so at a time, until it changes a word of its slots, then
- * pauses it as long as each other `held` event: the host reads the window, and
+ * pauses it for the length of each other `held` event: the host reads the window, and
  * must not take what it finds there for the newer event.
  *
  * Each `held` event carries its index and the ring's `lapped` count when it
  * was written: record.py sees from them that writers were lapped while it
  * recorded.
  *
- * KYMO_TEST_HOLD_PAUSE sets the loop rounds after each `held` event: long,
+ * KYMO_TEST_HOLD_PAUSE sets the loop rounds after each `held` event: many,
  * the host reads the held writer's slot unpublished before the lap; zero, the
  * lap falls between two of its reads.
  */
@@ -79,7 +79,7 @@ std::array<slot_copy, max_slots> before;   // the writer's slots when it resumes
 std::uint32_t step = 1;
 /// Added to the step on the way to the reservation, grown each time a step
 /// lands back in a loop: an interrupt between LDREX and STREX fails the
-/// reservation, which a step too short would interrupt again forever.
+/// reservation, which a step too small would interrupt again forever.
 std::uint32_t stride;
 std::uint32_t stepped_from;
 

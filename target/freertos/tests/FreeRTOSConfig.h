@@ -9,13 +9,16 @@
 #ifndef FREERTOS_CONFIG_H
 #define FREERTOS_CONFIG_H
 
+#ifndef __ASSEMBLER__
+#include <stdint.h>
 #ifdef __cplusplus
 extern "C" {
 #endif
 /** @brief A failed configASSERT: says where, and fails the test. */
-void application_assert(char const* file, int line);
+void application_assert(char const* file, uint32_t line);
 #ifdef __cplusplus
 }
+#endif
 #endif
 
 #ifdef KYMO_BENCH_BOARD

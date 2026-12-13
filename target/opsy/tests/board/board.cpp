@@ -391,7 +391,7 @@ void start_swo()
 } // namespace
 } // namespace app
 
-int opsy_test_main()
+int opsy_test_main() // external: OpSy's qemu_test entry point
 {
 	app::board_clock();
 	app::start_cycle_counter();

@@ -39,12 +39,12 @@
  * its timestamp on SWO, a point both streams share exactly. The host dates
  * the samples between two anchors by the ITM's local timestamps, and checks
  * that their sum matches the anchors' difference. **This comparator must
- * stay as anchor() configured it for as long as the trace runs**: a debugger
+ * stay as anchor() configured it while the trace runs**: a debugger
  * or a program that takes it over cuts the synchronisation, and no sample can
  * be dated any more. It is the least capable comparator able to send data
  * values, so that those which match a value or the cycle counter stay free:
  * chosen by DWT_FUNCTIONn.ID on ARMv8-M, the last one on ARMv7-M, which does
- * not tell. watch() leaves it to the anchor as long as another is free, and
+ * not tell. watch() leaves it to the anchor while another is free, and
  * a variable takes the next least capable, as with anchor() called first:
  * anchor() and watch() are called in any order, with the same comparators.
  *

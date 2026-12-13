@@ -12,10 +12,10 @@
 namespace qemu
 {
 
-inline int semihosting_call(int operation, void const* argument)
+inline std::uint32_t semihosting_call(std::uint32_t operation, void const* argument)
 {
 	// NOLINTNEXTLINE(misc-const-correctness): the asm statement writes it
-	register int r0 asm("r0") = operation;
+	register std::uint32_t r0 asm("r0") = operation;
 	register void const* r1 asm("r1") = argument;
 	asm volatile("bkpt 0xAB" : "+r"(r0) : "r"(r1) : "memory");
 	return r0;
@@ -43,7 +43,7 @@ inline void write_unsigned(std::uint32_t value)
  * Out of line at every optimisation level: record.py halts the image on a
  * breakpoint at this function, before QEMU leaves.
  */
-[[noreturn, gnu::noinline]] inline void exit(int code)
+[[noreturn, gnu::noinline]] inline void exit(int code) // external: OpSy's qemu::exit(int), the one name record.py halts on
 {
 	std::array<std::uint32_t, 2> const parameters{0x20026U, static_cast<std::uint32_t>(code)};   // ADP_Stopped_ApplicationExit
 	semihosting_call(0x20, parameters.data());

@@ -72,9 +72,9 @@ constexpr std::uint32_t first_irq = 16;
 /**
  * @brief The kernel starts: the cycle counter run, which the application
  *        cannot do before the kernel's first events; then the idle thread,
- *        before the threads exist. int: SYS_INIT's signature, int (*)(void).
+ *        before the threads exist. Its signature is SYS_INIT's.
  */
-int kymo_zephyr_start()
+int kymo_zephyr_start() // external: SYS_INIT's int (*)(void)
 {
 	kymo::enable_cycle_counter();
 	emit(starting{sys_clock_hw_cycles_per_sec(), &z_idle_threads[0]});

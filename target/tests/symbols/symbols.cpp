@@ -121,7 +121,7 @@ void test_main()
 		trace::emit(mutex_taken{&app::uart.lock, &app::second_task});
 		trace::emit(notify{&app::ready});
 		trace::emit(isr_enter{&app::timer_handler});
-		// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr): an address in no symbol
+		// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): an address in no symbol
 		trace::emit(unnamed{reinterpret_cast<void const*>(0x40000000U), nullptr});
 		for (std::uint32_t volatile k = 0; k < pause; k = k + 1)
 		{

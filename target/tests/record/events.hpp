@@ -43,7 +43,7 @@ inline std::uint32_t type_of(std::uint32_t n)
 
 /**
  * @brief Emits the @p n th event, with the values of @p index: the index the
- *        ring gives it, as long as nothing else emits before it reserves.
+ *        ring gives it, provided nothing else emits before it reserves.
  */
 inline void emit_numbered(std::uint32_t n, std::uint32_t index)
 {

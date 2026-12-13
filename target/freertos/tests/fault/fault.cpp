@@ -247,12 +247,12 @@ void faulting_task(void* /*unused*/)
 
 extern "C"
 {
-void application_assert(char const* file, int line) // int: configASSERT passes __LINE__
+void application_assert(char const* file, std::uint32_t line)
 {
 	qemu::write("assertion failed: ");
 	qemu::write(file);
 	qemu::write(":");
-	qemu::write_unsigned(static_cast<std::uint32_t>(line));
+	qemu::write_unsigned(line);
 	qemu::write("\n");
 	qemu::finish(false);
 }
@@ -295,7 +295,7 @@ void test_main()
 {
 	platform::prepare(&platform::port_systick, &on_interrupt);
 	// HardFault, MemManage, BusFault and UsageFault, in the table prepare() installed.
-	auto* const vectors = reinterpret_cast<platform::vector*>(platform::scs(kymo::detail::vtor));   // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr): VTOR
+	auto* const vectors = reinterpret_cast<platform::vector*>(platform::scs(kymo::detail::vtor));   // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast): VTOR
 	for (std::size_t slot = 3; slot <= 6; ++slot)
 		vectors[slot] = platform::vector_of(&fault_entry);   // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic): the table's own slots
 	// The main stack the port starts the scheduler on, from the table's first

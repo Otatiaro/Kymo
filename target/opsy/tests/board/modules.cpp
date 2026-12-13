@@ -378,7 +378,7 @@ void start()
 } // namespace
 } // namespace board
 
-int opsy_test_main()
+int opsy_test_main() // external: OpSy's qemu_test entry point
 {
 	board::clock();
 	board::start_cycle_counter();

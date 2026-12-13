@@ -2,7 +2,7 @@
  * @file    members.cpp
  * @brief   A static object whose data members the host names and reads from
  *          the DWARF as watched members (members.py): members of a base
- *          class, signed, unsigned, a float, and a bit-field, which is no
+ *          class, signed and not, a float, and a bit-field, which is no
  *          member a comparator watches.
  *
  * The image does not run: members.py writes a capture of SWO alone that

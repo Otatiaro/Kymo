@@ -233,12 +233,12 @@ void driver(void* /*unused*/)
 
 } // namespace bench
 
-extern "C" void application_assert(char const* file, int line)
+extern "C" void application_assert(char const* file, std::uint32_t line)
 {
 	qemu::write("assertion failed: ");
 	qemu::write(file);
 	qemu::write(":");
-	qemu::write_unsigned(static_cast<std::uint32_t>(line));
+	qemu::write_unsigned(line);
 	qemu::write("\n");
 	qemu::finish(false);
 }

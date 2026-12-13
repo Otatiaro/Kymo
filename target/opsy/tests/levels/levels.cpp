@@ -98,7 +98,7 @@ constexpr std::uint32_t exc_return_psp = 1U << 2;
 
 opsy::task<1024> g_task;
 opsy::idle_task<256> g_idle;
-unsigned g_irq = qemu_test::no_irq;
+unsigned g_irq = qemu_test::no_irq; // external: OpSy's qemu_test takes and gives an IRQ as unsigned
 volatile std::uint32_t g_faults = 0;
 
 /// Each level's return address, as it is entered: [0] in level_two, [1] in level_one, [2] in its caller.
@@ -317,7 +317,7 @@ void run_cases()
 
 } // namespace
 
-int opsy_test_main()
+int opsy_test_main() // external: OpSy's qemu_test entry point
 {
 	qemu::write("Kymo fault call levels\n\n");
 

@@ -25,7 +25,7 @@
 #include <algorithm>
 #include <cstdint>
 
-// The kernel's ticks and its unsigned base type are passed as 32-bit words:
+// The kernel's ticks and its UBaseType_t are passed as 32-bit words:
 // refused at build time rather than traced wrong.
 static_assert(sizeof(TickType_t) == sizeof(std::uint32_t), "the Kymo FreeRTOS adapter needs 32-bit ticks: configTICK_TYPE_WIDTH_IN_BITS TICK_TYPE_WIDTH_32_BITS");
 static_assert(sizeof(UBaseType_t) == sizeof(std::uint32_t), "the Kymo FreeRTOS adapter needs a 32-bit UBaseType_t: a Cortex-M port");
