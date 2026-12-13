@@ -57,6 +57,7 @@
 #include <config.hpp>
 
 #include <array>
+#include <cstddef>
 #include <cstdint>
 
 namespace opsy
@@ -360,10 +361,22 @@ private:
 	[[gnu::always_inline]] static void emit(auto const& event) { kymo::detail::emit_unpadded<Trace>(event); }
 
 	/** @brief fault(), its scheduler a parameter: complete only where OpSy calls the hook. */
-	template<typename Scheduler>
-	static void fault_on(auto const& frame, std::uint32_t exc_return)
+	template<typename Scheduler, typename Frame>
+	static void fault_on(Frame const& frame, std::uint32_t exc_return)
 	{
 		// OpSy's exception_frame is the frame where the core stacked it, r0 to xPSR: the capture reads it there.
+		constexpr auto word = sizeof(std::uint32_t);
+		constexpr std::uint32_t frame_words = 8;
+		static_assert(sizeof(Frame) == frame_words * word);
+		static_assert(offsetof(Frame, r0) == 0);
+		static_assert(offsetof(Frame, r1) == word);
+		static_assert(offsetof(Frame, r2) == 2 * word);
+		static_assert(offsetof(Frame, r3) == 3 * word);
+		static_assert(offsetof(Frame, r12) == 4 * word);
+		static_assert(offsetof(Frame, lr) == (frame_words - 3) * word);
+		static_assert(offsetof(Frame, pc) == (frame_words - 2) * word);
+		static_assert(offsetof(Frame, xpsr) == (frame_words - 1) * word);
+
 		auto const* const task = Scheduler::current_task();
 		emit(task == nullptr
 		         ? kymo::detail::capture_fault_without_task(&frame, exc_return)
