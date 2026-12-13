@@ -343,8 +343,14 @@ struct hooks
 	 * the process stack is the current task's. A frame outside its task's
 	 * stack (an overflow, a corrupted PSP) and a fault on the process stack
 	 * with no current task are recorded without searching.
+	 *
+	 * The capture reads CFSR, HFSR, MMFAR and BFAR again, in place of
+	 * @p status: right only while OpSy reads them without clearing them
+	 * before this hook, as the OpSy the CI builds with does (OPSY_COMMIT in
+	 * .github/workflows/target.yml, 1c94801: cortex_m::read_fault_status(),
+	 * then hook::fault()). Check it again when OPSY_COMMIT moves.
 	 */
-	static void fault(auto const& /*status*/, auto const& frame, std::uint32_t exc_return) // status: read again by the capture, as OpSy left it
+	static void fault(auto const& /*status*/, auto const& frame, std::uint32_t exc_return)
 	{
 		fault_on<::opsy::scheduler>(frame, exc_return);
 	}

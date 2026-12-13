@@ -45,7 +45,14 @@ inline constexpr std::size_t fault_return_count = 8;
 inline constexpr std::uint32_t fault_search_words = 64;
 } // namespace detail
 
-/** @brief A Cortex-M fault (ARMv7-M, ARMv8-M Mainline). The host reads the fields by name. */
+/**
+ * @brief A Cortex-M fault (ARMv7-M, ARMv8-M Mainline). The host reads the fields by name.
+ *
+ * An event like any other: the application may emit one of its own, which the
+ * host shows as a fault. The adapters' fault hooks trust the frame and the
+ * EXC_RETURN the kernel passes them: called with others, they record what
+ * those point to, and read the words above.
+ */
 struct fault
 {
 	static constexpr family kymo_family = family::faults;
