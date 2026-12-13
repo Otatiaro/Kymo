@@ -222,7 +222,7 @@ constexpr std::int32_t peak = 10000;   ///< micrometres, reached at the middle p
 constexpr double cosine(double x)
 {
 	double term = 1.0, sum = 1.0;
-	for (int n = 1; n < 16; ++n)
+	for (std::int32_t n = 1; n < 16; ++n)
 	{
 		term *= -x * x / ((2 * n - 1) * (2 * n));
 		sum += term;
