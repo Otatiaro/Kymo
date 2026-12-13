@@ -1267,7 +1267,10 @@ fn an_image_of_an_earlier_kymo_is_warned_of() {
         warning.contains("earlier Kymo") && warning.contains("rebuild it"),
         "{warning}"
     );
-    assert_eq!(super::earlier_kymo(&image("kymo::dwt::session::swo_baud")), None);
+    assert_eq!(
+        super::earlier_kymo(&image("kymo::dwt::detail::session_state::swo_baud")),
+        None
+    );
     assert_eq!(super::earlier_kymo(&Symbols::default()), None);
 }
 

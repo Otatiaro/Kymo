@@ -371,11 +371,12 @@ endwhile()
 
 # The DWT is configured through the session start() gives, once, and only as
 # its checks allow: the use the README shows compiles (started); each misuse,
-# with the error it must give, does not.
+# with the error it must give, does not. retune() keeps start()'s baud rate
+# (retune-baud).
 set(dwt_session_errors
 	started ""
 	forged "error: [^\n]*session[^\n]* is private within this context"
-	forged-optional "error: no matching function for call to 'std::optional<kymo::dwt::session>::optional\\("
+	forged-optional "error: no matching function for call to 'std::optional<kymo::dwt::session<2000000> >::optional\\("
 	static-call "error: cannot call member function[^\n]*without object"
 	started-written "error: [^\n]*started[^\n]* is private within this context"
 	discarded "error: ignoring return value[^\n]*start"
@@ -390,6 +391,8 @@ set(dwt_session_errors
 	inexact "static assertion failed: the TPIU divides the trace clock by a whole number"
 	too-slow "static assertion failed: the TPIU divides the trace clock by 8192 at most"
 	retune-inexact "static assertion failed: the TPIU divides the trace clock by a whole number"
+	retune-unchecked "error: ignoring return value[^\n]*retune"
+	retune-baud "error: no matching function for call to '[^\n]*retune<16000000, 4000000>\\(\\)"
 	baud-written "error: [^\n]*swo_baud[^\n]* is private within this context"
 	control-written "error: [^\n]*word[^\n]* is private within this context")
 while(dwt_session_errors)

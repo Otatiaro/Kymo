@@ -408,9 +408,11 @@ through which everything else is configured: nothing compiles without it.
 It gives it once; a later call touches nothing and gives none, so test the
 session before `->`. A call that runs before `start()` all the same returns
 false and sets nothing. Its baud rate divides the trace clock exactly, by 1 to
-8192, or it does not compile. After the trace clock changes,
-`swo->retune<64'000'000, 2'000'000>()` sets the divisor again: the comparators
-stay. A host already recording keeps the baud rate it read when it started.
+8192, or it does not compile. The session's type carries that baud rate:
+after the trace clock changes, `swo->retune<64'000'000>()` sets the divisor
+again for it, checked the same way, and returns false before `start()`. The
+comparators stay, and so does the baud rate, which a host already recording
+read when it started; changing the baud rate takes a restart.
 `start()` needs no ring: a program with SWO alone calls the session's
 `ticks()` and the host dates the stream by them (`kymo record --swo-only`).
 With a ring read through SWD, `anchor()` puts the anchor on the ring's slot 0;
@@ -468,7 +470,7 @@ configuration once `start()` has run, receives SWO beside the ring and keeps
 both in the capture; through probe-rs it writes nothing to the target.
 SEGGER's J-Link library rewrites DWT_CTRL as it connects, the exceptions'
 trace and the tick off, and no command string keeps it from it:
-`kymo record` then puts back `kymo::dwt::session::ctrl_set`, DWT_CTRL as the program
+`kymo record` then puts back `kymo::dwt::detail::session_state::ctrl_set`, DWT_CTRL as the program
 left it, unless it already reads so: its only writes, and it warns when they
 do not hold. On the STM32H523 measured (J-Link library V9.94), record with
 `--chip Cortex-M33`: the chip's own J-Link script left DBGMCU_CR at 0 at

@@ -25,16 +25,16 @@ void configure()
 	auto const swo = kymo::dwt::start<8'000'000, 2'000'000>();
 	if (swo && swo->watch<&position>() && swo->anchor<&trace_ring>() && swo->watch<&level>() // in any order
 	    && swo->exceptions() && swo->ticks() && swo->ticks<1024>())
-		swo->retune<64'000'000, 2'000'000>();
+		(void)swo->retune<64'000'000>();
 #elif defined(KYMO_TEST_VARIANT_FORGED)
-	(void)kymo::dwt::session{}.ticks();
+	(void)kymo::dwt::session<2'000'000>{}.ticks();
 #elif defined(KYMO_TEST_VARIANT_FORGED_OPTIONAL)
-	std::optional<kymo::dwt::session> const swo{std::in_place};
+	std::optional<kymo::dwt::session<2'000'000>> const swo{std::in_place};
 	(void)swo->ticks();
 #elif defined(KYMO_TEST_VARIANT_STATIC_CALL)
-	(void)kymo::dwt::session::exceptions();
+	(void)kymo::dwt::session<2'000'000>::exceptions();
 #elif defined(KYMO_TEST_VARIANT_STARTED_WRITTEN)
-	kymo::dwt::session::started.store(false);
+	kymo::dwt::detail::session_state::started.store(false);
 #elif defined(KYMO_TEST_VARIANT_DISCARDED)
 	kymo::dwt::start<8'000'000, 2'000'000>();
 #elif defined(KYMO_TEST_VARIANT_UNCHECKED)
@@ -67,9 +67,15 @@ void configure()
 	(void)kymo::dwt::start<250'000'000, 25'000>(); // a whole divisor, 10 000
 #elif defined(KYMO_TEST_VARIANT_RETUNE_INEXACT)
 	auto const swo = kymo::dwt::start<8'000'000, 2'000'000>();
-	swo->retune<8'000'000, 3'000'000>();
+	(void)swo->retune<9'000'000>(); // 2 MBd, start()'s, out of 9 MHz
+#elif defined(KYMO_TEST_VARIANT_RETUNE_UNCHECKED)
+	auto const swo = kymo::dwt::start<8'000'000, 2'000'000>();
+	swo->retune<16'000'000>();
+#elif defined(KYMO_TEST_VARIANT_RETUNE_BAUD)
+	auto const swo = kymo::dwt::start<8'000'000, 2'000'000>();
+	(void)swo->retune<16'000'000, 4'000'000>(); // the baud rate is start()'s
 #elif defined(KYMO_TEST_VARIANT_BAUD_WRITTEN)
-	kymo::dwt::session::swo_baud.store(0);
+	kymo::dwt::detail::session_state::swo_baud.store(0);
 #elif defined(KYMO_TEST_VARIANT_CONTROL_WRITTEN)
 	kymo::detail::control::word.store(0);
 #else

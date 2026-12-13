@@ -254,37 +254,40 @@ std::uint32_t watched;
 
 using inspect = kymo::dwt::detail::session_inspector;
 
+/// The session start<8'000'000, 2'000'000>() gives.
+using session = kymo::dwt::session<2'000'000>;
+
 } // namespace
 
 /// What each function costs, out of line for cost measures: their sizes in the image.
-[[gnu::noinline]] std::optional<kymo::dwt::session> dwt_start()
+[[gnu::noinline]] std::optional<session> dwt_start()
 {
 	return kymo::dwt::start<8'000'000, 2'000'000>();
 }
 
-[[gnu::noinline]] bool dwt_anchor(kymo::dwt::session const& swo)
+[[gnu::noinline]] bool dwt_anchor(session const& swo)
 {
 	return swo.anchor<&dwt_ring>();
 }
 
-[[gnu::noinline]] bool dwt_watch(kymo::dwt::session const& swo)
+[[gnu::noinline]] bool dwt_watch(session const& swo)
 {
 	return swo.watch<&watched>();
 }
 
-[[gnu::noinline]] bool dwt_exceptions(kymo::dwt::session const& swo)
+[[gnu::noinline]] bool dwt_exceptions(session const& swo)
 {
 	return swo.exceptions();
 }
 
-[[gnu::noinline]] bool dwt_ticks(kymo::dwt::session const& swo)
+[[gnu::noinline]] bool dwt_ticks(session const& swo)
 {
 	return swo.ticks();
 }
 
-[[gnu::noinline]] void dwt_retune(kymo::dwt::session const& swo)
+[[gnu::noinline]] bool dwt_retune(session const& swo)
 {
-	swo.retune<16'000'000, 4'000'000>();
+	return swo.retune<16'000'000>();
 }
 
 void test_main()
@@ -293,12 +296,18 @@ void test_main()
 		fail("a baud rate or DWT_CTRL published before start()");
 	// A call before start(), through a session start() did not give (as `->`
 	// on an empty one): false, the DWT untouched.
-	std::uint32_t const ctrl_before = kymo::detail::word_at(kymo::detail::dwt_ctrl);
-	kymo::dwt::session const unstarted = inspect::unstarted();
-	if (dwt_anchor(unstarted) || dwt_watch(unstarted) || dwt_exceptions(unstarted) || dwt_ticks(unstarted))
+	using kymo::detail::word_at;
+	std::uint32_t const ctrl_before = word_at(kymo::detail::dwt_ctrl);
+	std::uint32_t const tcr_before = word_at(kymo::detail::itm_tcr);
+	std::uint32_t const acpr_before = word_at(kymo::detail::tpiu_acpr);
+	session const unstarted = inspect::unstarted<2'000'000>();
+	if (dwt_anchor(unstarted) || dwt_watch(unstarted) || dwt_exceptions(unstarted) || dwt_ticks(unstarted) ||
+	    dwt_retune(unstarted))
 		fail("a call before start() did not return false");
-	if (kymo::detail::word_at(kymo::detail::dwt_ctrl) != ctrl_before || inspect::ctrl_set() != 0)
-		fail("a call before start() wrote DWT_CTRL");
+	if (word_at(kymo::detail::dwt_ctrl) != ctrl_before || inspect::ctrl_set() != 0 || inspect::swo_baud() != 0)
+		fail("a call before start() wrote DWT_CTRL or a baud rate");
+	if (word_at(kymo::detail::itm_tcr) != tcr_before || word_at(kymo::detail::tpiu_acpr) != acpr_before)
+		fail("a call before start() wrote ITM_TCR or TPIU_ACPR");
 	auto const swo = dwt_start();
 	if (!swo)
 		fail("start() gave no session");
@@ -318,9 +327,10 @@ void test_main()
 	if (!dwt_ticks(*swo) || (inspect::ctrl_set() & 0x4003FEU) != 0x4003FEU)
 		fail("ctrl_set misses the tick");
 	std::uint32_t const ctrl = inspect::ctrl_set();
-	dwt_retune(*swo);
-	if (inspect::swo_baud() != 4'000'000)
-		fail("retune() did not publish its baud rate");
+	if (!dwt_retune(*swo))
+		fail("retune() after start() returned false");
+	if (inspect::swo_baud() != 2'000'000)
+		fail("retune() changed the baud rate start() set");
 	if (inspect::ctrl_set() != ctrl)
 		fail("retune() changed DWT_CTRL");
 	qemu::finish(true);
