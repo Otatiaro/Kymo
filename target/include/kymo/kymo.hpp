@@ -303,7 +303,7 @@ namespace detail
  * @brief Emits @p event through @p Trace, refused at build time when it has
  *        padding, which a channel would copy from whatever the stack held:
  *        the one way an adapter emits, so that each event it emits is checked.
- *        An empty event is let through.
+ *        An empty event is let through: a ring copies none of its one byte.
  */
 template<typename Trace, typename Event>
 [[gnu::always_inline]] inline void emit_unpadded(Event const& event)

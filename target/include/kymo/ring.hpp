@@ -162,7 +162,8 @@ public:
 	[[gnu::always_inline]] void write(record<Type> const& record)
 	{
 		static_assert(std::is_standard_layout_v<ring>, "the host reads the layout from the DWARF");
-		constexpr std::size_t size = kymo::record<Type>::size;
+		// An empty event's one byte holds no value: none is copied.
+		constexpr std::size_t size = std::is_empty_v<Type> ? 0 : kymo::record<Type>::size;
 		constexpr std::size_t count = detail::slots_for<Type>;
 		static_assert(count <= Slots, "the event does not fit in the ring");
 
