@@ -312,6 +312,27 @@ endforeach()
 set_tests_properties(channels-unrouted PROPERTIES
 	PASS_REGULAR_EXPRESSION "error: [^\n]*on<kymo::family::scheduling>")
 
+# A ring is written through its tracer alone, each payload as its own type or
+# as the begin of a duration of it: the program writing to the ring itself
+# (direct), or a payload written as another type (mismatched), does not
+# compile; through the tracer (traced), the same source compiles.
+foreach(variant traced direct mismatched)
+	set(definitions "")
+	if(variant STREQUAL direct)
+		set(definitions -DKYMO_TEST_DIRECT)
+	elseif(variant STREQUAL mismatched)
+		set(definitions -DKYMO_TEST_MISMATCHED)
+	endif()
+	add_test(NAME ring-write-${variant}
+		COMMAND ${CMAKE_CXX_COMPILER} -std=c++17 -mcpu=cortex-m4 -mthumb -fsyntax-only
+			-Wall -Wextra -Werror ${definitions}
+			-I ${CMAKE_CURRENT_SOURCE_DIR}/../include ${CMAKE_CURRENT_SOURCE_DIR}/ring/write.cpp)
+endforeach()
+set_tests_properties(ring-write-direct PROPERTIES
+	PASS_REGULAR_EXPRESSION "error: [^\n]*write[^\n]* is private within this context")
+set_tests_properties(ring-write-mismatched PROPERTIES
+	PASS_REGULAR_EXPRESSION "error: static assertion failed: a payload is written as its own type, or as begin_of it")
+
 # - record-lap: writers held for more than a lap while the host records,
 #   which follows (it reads each held writer before the lap) or falls behind
 #   (the lap comes between two of its reads).

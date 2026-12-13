@@ -57,6 +57,12 @@ namespace kymo
 template<std::size_t Slots, typename Clock = cycle_clock>
 class ring;
 
+template<typename Trace>
+struct tracer;
+
+template<typename Event>
+struct begin_of;
+
 namespace dwt
 {
 template<std::size_t Slots, typename Clock>
@@ -123,6 +129,15 @@ constexpr std::size_t slots_for = sizeof(Event) <= head_payload
 	? 1
 	: 1 + ((sizeof(Event) - head_payload + tail_payload - 1) / tail_payload);
 
+/** @brief Whether a payload of @p Payload is written as an event of @p Type:
+ *         @p Type itself, or the begin of a duration, whose payload is the
+ *         event it opens. */
+template<typename Type, typename Payload>
+constexpr bool writes_as = std::is_same_v<Type, Payload>;
+
+template<typename Event>
+constexpr bool writes_as<begin_of<Event>, Event> = true;
+
 /// The ring's state, to Kymo's own tests: defined by them alone (target/tests/include).
 struct ring_inspector;
 
@@ -137,14 +152,14 @@ struct ring_inspector;
  * The host finds every object of this type in the ELF, reads @p Slots from the
  * template parameter and the layout from the DWARF: keep the fields in this
  * order. A ring at namespace scope is zeroed at reset: no slot looks written.
- * The host reads static rings only: a ring is a global.
+ * The host reads static rings only: a ring is a global. The program writes to
+ * it through its tracer alone (kymo.hpp), which checks the control word.
  */
 template<std::size_t Slots, typename Clock>
 class ring
 {
 	static_assert(Slots >= 2 && (Slots & (Slots - 1)) == 0, "Slots must be a power of two");
 
-public:
 	/**
 	 * @brief Writes @p payload as an event of @p Type: its type id is
 	 *        @p Type's, its timestamp the clock's. @p Payload is @p Type but
@@ -154,6 +169,7 @@ public:
 	template<typename Type, typename Payload = Type>
 	[[gnu::always_inline]] void write(Payload const& payload)
 	{
+		static_assert(detail::writes_as<Type, Payload>, "a payload is written as its own type, or as begin_of it");
 		static_assert(std::is_trivially_copyable_v<Payload>, "an event is copied byte for byte");
 		static_assert(std::is_standard_layout_v<ring>, "the host reads the layout from the DWARF");
 		constexpr std::size_t count = detail::slots_for<Payload>;
@@ -177,7 +193,6 @@ public:
 			lapped.fetch_add(1, std::memory_order_relaxed);
 	}
 
-private:
 	// std::countr_zero is C++20; Kymo is C++17, on GCC or Clang.
 	static constexpr auto log2_slots = static_cast<std::uint32_t>(__builtin_ctz(Slots));
 
@@ -216,6 +231,8 @@ private:
 		next.header.store(header(type, tail_index, false), std::memory_order_release);
 	}
 
+	template<typename Trace>
+	friend struct tracer;   // write, after the control word
 	template<std::size_t S, typename C>
 	friend bool dwt::anchor(ring<S, C> const&); // the address of slot 0's timestamp
 	friend struct detail::ring_inspector;
