@@ -308,7 +308,7 @@ host time to measure the frequency by, so give it `--clock`.
 ## Variables on SWO
 
 > [!IMPORTANT]
-> `kymo::dwt::anchor()` puts a DWT comparator on the ring: the **anchor** that
+> The `kymo::dwt` session's `anchor()` puts a DWT comparator on the ring: the **anchor** that
 > dates SWO against the ring. **Leave it as `anchor()` configured it for as long
 > as the trace runs.** A debugger or a program that takes it over cuts the
 > synchronisation, and no sample on SWO can be dated any more. It is the least
@@ -323,20 +323,30 @@ configures the chip's SWO pin and trace clock, then:
 ```cpp
 #include <kymo/dwt.hpp>
 
-std::int32_t position;   // a global of 1, 2 or 4 bytes, aligned on its size
+std::int32_t position;   // a static variable of its own (not a member) of 1, 2 or 4 bytes, aligned on its size
 
-kymo::dwt::start({8'000'000, 2'000'000});   // trace clock, baud rate
-kymo::dwt::anchor(trace_ring);              // with a ring read through SWD
-kymo::dwt::watch(position);
+// Trace clock and baud rate, checked at compile time: a whole divisor. The session is given once.
+auto const swo = kymo::dwt::start<8'000'000, 2'000'000>();
+if (swo && swo->anchor<&trace_ring>() && swo->watch<&position>())   // in any order
+{
+	swo->exceptions();   // optional: every exception
+	swo->ticks();        // optional: a tick every 16384 cycles
+}
 ```
 
 SWO and SWD are two interfaces, used apart or together. `start()` configures
-the ITM and the TPIU (asynchronous NRZ, formatter off), and needs no ring: a
-program with SWO alone calls `kymo::dwt::ticks()` and the host dates the stream
-by them (`kymo record --swo-only`). With a ring read through SWD, `anchor()`,
-after `start()` and before the variables, puts the anchor on the ring's
-slot 0; it returns false before `start()` or when no comparator is left.
-`watch()` takes one more comparator each, and returns false when none is left.
+the ITM and the TPIU (asynchronous NRZ, formatter off), and gives the session
+through which everything else is configured: nothing compiles without it.
+It gives it once; a later call touches nothing and gives none, so test the
+session before `->`. Its baud rate divides the trace clock exactly, by 1 to
+8192, or it does not compile.
+`start()` needs no ring: a program with SWO alone calls the session's
+`ticks()` and the host dates the stream by them (`kymo record --swo-only`).
+With a ring read through SWD, `anchor()` puts the anchor on the ring's slot 0;
+it returns false when no comparator is left. `watch()` takes one more
+comparator each, and returns false when none is left. They are called in any
+order: `watch()` leaves the least capable comparator to the anchor as long as
+another is free.
 A comparator keeps its function across a system reset: `start()` frees those
 that send trace packets, left by the program before the reset, and leaves a
 debugger's watchpoints and triggers. DWT_CTRL outlives the reset too:
@@ -345,10 +355,10 @@ sampling, the event counters and the synchronisation packets, for the program
 to turn on its own. On ARMv8-M only the first four
 comparators send data values; on ARMv7-M the anchor takes the last one. None
 is in the path of an emit: in -Os, `start()`, `anchor()` and `watch()` take
-332 bytes of flash on a Cortex-M33 and 284 on a Cortex-M4, and 32 bytes of
-stack at most.
+496 bytes of flash on a Cortex-M33 and 452 on a Cortex-M4, and 32 bytes of
+stack at most in each function.
 
-`kymo::dwt::exceptions()`, called after `start()`, also sends every
+The session's `exceptions()` also sends every
 exception's entry, exit and return on SWO, with no code in the handlers: 16
 bytes of flash, no stack. The DWT traces all exceptions or none, so SWO's load
 follows the program's interrupts, about 6 bytes per packet with its timestamp.
@@ -371,7 +381,7 @@ them. The J-Link Pro V4 drops its USB link at 50 MBd, and at times at 25 MBd
 or below. An overflowing ITM drops packets and says so; it never stalls the
 core.
 
-`kymo::dwt::ticks()`, called after `start()`, sends a tick on SWO every 16384
+The session's `ticks()` sends a tick on SWO every 16384
 cycles, the longest period, which keeps the load lowest; `ticks<Cycles>()`
 takes another, 64 or 1024 times 1 to 16.
 The local timestamps between two ticks add up to the period, a reference that
@@ -385,7 +395,7 @@ configuration once `start()` has run, receives SWO beside the ring and keeps
 both in the capture; through probe-rs it writes nothing to the target.
 SEGGER's J-Link library rewrites DWT_CTRL as it connects, the exceptions'
 trace and the tick off, and no command string keeps it from it:
-`kymo record` then puts back `kymo::dwt::ctrl_set`, DWT_CTRL as the program
+`kymo record` then puts back `kymo::dwt::session::ctrl_set`, DWT_CTRL as the program
 left it, unless it already reads so: its only writes, and it warns when they
 do not hold. On the STM32H523 measured (J-Link library V9.94), record with
 `--chip Cortex-M33`: the chip's own J-Link script left DBGMCU_CR at 0 at

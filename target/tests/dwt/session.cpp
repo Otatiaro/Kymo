@@ -1,0 +1,78 @@
+/**
+ * @file    session.cpp
+ * @brief   The DWT is configured through the session start() gives, once, and
+ *          only as its checks allow. Built with KYMO_TEST_VARIANT_STARTED, the
+ *          use the README shows compiles; with any other KYMO_TEST_VARIANT_*,
+ *          one misuse, which must not compile (target/tests/CMakeLists.txt,
+ *          dwt-session-<variant>).
+ */
+#include <kymo/dwt.hpp>
+
+#include <cstdint>
+#include <optional>
+#include <utility>
+
+kymo::ring<16> trace_ring;
+std::int32_t position;
+std::uint64_t wide;
+
+void configure();
+
+void configure()
+{
+#if defined(KYMO_TEST_VARIANT_STARTED)
+	static std::uint16_t level; // a static local is a static variable
+	auto const swo = kymo::dwt::start<8'000'000, 2'000'000>();
+	if (swo && swo->watch<&position>() && swo->anchor<&trace_ring>() && swo->watch<&level>()) // in any order
+	{
+		swo->exceptions();
+		swo->ticks();
+		swo->ticks<1024>();
+	}
+#elif defined(KYMO_TEST_VARIANT_FORGED)
+	kymo::dwt::session{}.ticks();
+#elif defined(KYMO_TEST_VARIANT_FORGED_OPTIONAL)
+	std::optional<kymo::dwt::session> const swo{std::in_place};
+	swo->ticks();
+#elif defined(KYMO_TEST_VARIANT_STATIC_CALL)
+	kymo::dwt::session::exceptions();
+#elif defined(KYMO_TEST_VARIANT_STARTED_WRITTEN)
+	kymo::dwt::session::started.store(false);
+#elif defined(KYMO_TEST_VARIANT_DISCARDED)
+	kymo::dwt::start<8'000'000, 2'000'000>();
+#elif defined(KYMO_TEST_VARIANT_UNCHECKED)
+	auto const swo = kymo::dwt::start<8'000'000, 2'000'000>();
+	swo->watch<&position>();
+#elif defined(KYMO_TEST_VARIANT_LOCAL)
+	std::int32_t local{};
+	auto const swo = kymo::dwt::start<8'000'000, 2'000'000>();
+	(void)swo->watch<&local>();
+#elif defined(KYMO_TEST_VARIANT_LOCAL_RING)
+	kymo::ring<16> ring;
+	auto const swo = kymo::dwt::start<8'000'000, 2'000'000>();
+	(void)swo->anchor<&ring>();
+#elif defined(KYMO_TEST_VARIANT_NOT_A_RING)
+	auto const swo = kymo::dwt::start<8'000'000, 2'000'000>();
+	(void)swo->anchor<&position>();
+#elif defined(KYMO_TEST_VARIANT_WIDE)
+	auto const swo = kymo::dwt::start<8'000'000, 2'000'000>();
+	(void)swo->watch<&wide>();
+#elif defined(KYMO_TEST_VARIANT_TICK_PERIOD)
+	auto const swo = kymo::dwt::start<8'000'000, 2'000'000>();
+	swo->ticks<100>();
+#elif defined(KYMO_TEST_VARIANT_BAUD_ZERO)
+	(void)kymo::dwt::start<8'000'000, 0>();
+#elif defined(KYMO_TEST_VARIANT_SWAPPED)
+	(void)kymo::dwt::start<2'000'000, 8'000'000>();
+#elif defined(KYMO_TEST_VARIANT_INEXACT)
+	(void)kymo::dwt::start<8'000'000, 3'000'000>();
+#elif defined(KYMO_TEST_VARIANT_TOO_SLOW)
+	(void)kymo::dwt::start<250'000'000, 25'000>(); // a whole divisor, 10 000
+#elif defined(KYMO_TEST_VARIANT_BAUD_WRITTEN)
+	kymo::dwt::session::swo_baud.store(0);
+#elif defined(KYMO_TEST_VARIANT_CONTROL_WRITTEN)
+	kymo::detail::control::word.store(0);
+#else
+#error "a KYMO_TEST_VARIANT_* names the variant"
+#endif
+}

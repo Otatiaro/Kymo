@@ -13,9 +13,9 @@
 
 #include "../test_trace.hpp"
 
+#include <control_inspector.hpp>
 #include <ring_inspector.hpp>
 
-#include <atomic>
 #include <cstdint>
 
 namespace
@@ -44,10 +44,10 @@ static_assert(kymo::family_of<tick_event> == kymo::family::kernel);
 static_assert(sizeof(switch_event) == 4, "kymo_family takes no room");
 
 constexpr std::uint32_t all_but_kernel = 0x3FU;
-static_assert(kymo::control_at_reset() == all_but_kernel, "every family but kernel from reset");
+static_assert(kymo::detail::control_at_reset() == all_but_kernel, "every family but kernel from reset");
 
-constexpr std::uint32_t application = kymo::bit(kymo::family::application);
-constexpr std::uint32_t scheduling = kymo::bit(kymo::family::scheduling);
+constexpr std::uint32_t application = kymo::detail::bit(kymo::family::application);
+constexpr std::uint32_t scheduling = kymo::detail::bit(kymo::family::scheduling);
 constexpr std::uint32_t max_calls = 10000;
 constexpr std::uint32_t min_interrupted = 4;
 
@@ -66,7 +66,7 @@ std::uint32_t step;
 void expect_word(std::uint32_t value, char const* what)
 {
 	++step;
-	if (kymo::control.load(std::memory_order_relaxed) != value)
+	if (kymo::detail::control_inspector::word() != value)
 		fail(what);
 }
 
@@ -100,7 +100,7 @@ void run(char const* name, void (*writer)(std::uint32_t), std::uint32_t start,
 	{
 		if (++delay > max_calls)
 			fail("the writer outlasted every delay");
-		kymo::control.store(start, std::memory_order_relaxed);
+		kymo::detail::control_inspector::set(start);
 		interrupted = preempt::call(delay, writer, 0);
 		expect_word(interrupted ? both : written, "a change to the word was lost");
 	}
@@ -142,7 +142,7 @@ void test_main()
 	expect(tick_event{3}, false);
 
 	// The host clears the application family.
-	kymo::control.store(all_but_kernel & ~application, std::memory_order_relaxed);
+	kymo::detail::control_inspector::set(all_but_kernel & ~application);
 	expect(app_event{4}, false);
 	expect(switch_event{5}, true);
 

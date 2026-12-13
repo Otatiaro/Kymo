@@ -63,14 +63,18 @@ struct tracer;
 template<typename Event>
 struct begin_of;
 
-namespace dwt
-{
-template<std::size_t Slots, typename Clock>
-bool anchor(ring<Slots, Clock> const& ring);
-} // namespace dwt
-
 namespace detail
 {
+
+/// The address of slot 0's timestamp word: what the DWT's anchor watches (dwt.hpp).
+template<std::size_t Slots, typename Clock>
+[[nodiscard]] std::uintptr_t anchor_address(ring<Slots, Clock> const& ring) noexcept;
+
+/// Whether @p Type is a kymo::ring.
+template<typename Type>
+constexpr bool is_ring = false;
+template<std::size_t Slots, typename Clock>
+constexpr bool is_ring<ring<Slots, Clock>> = true;
 
 /// Bytes of a slot, as the host reads them.
 constexpr std::size_t slot_size = 16;
@@ -175,7 +179,7 @@ class ring
 		constexpr std::size_t count = detail::slots_for<Payload>;
 		static_assert(count <= Slots, "the event does not fit in the ring");
 
-		std::uint32_t const type = type_id_word<Type>();
+		std::uint32_t const type = detail::type_id_word<Type>();
 		std::uint32_t const timestamp = Clock::now();
 		std::uint32_t const index = write_index.fetch_add(count, std::memory_order_relaxed);
 		detail::slot& first = slots[index & (Slots - 1)];
@@ -234,8 +238,15 @@ class ring
 	template<typename Trace>
 	friend struct tracer;   // write, after the control word
 	template<std::size_t S, typename C>
-	friend bool dwt::anchor(ring<S, C> const&); // the address of slot 0's timestamp
+	friend std::uintptr_t detail::anchor_address(ring<S, C> const&) noexcept; // slot 0's timestamp
 	friend struct detail::ring_inspector;
 };
+
+template<std::size_t Slots, typename Clock>
+std::uintptr_t detail::anchor_address(ring<Slots, Clock> const& ring) noexcept
+{
+	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): the address a comparator matches
+	return reinterpret_cast<std::uintptr_t>(&ring.slots[0].words[0]);
+}
 
 } // namespace kymo

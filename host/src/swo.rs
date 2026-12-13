@@ -553,7 +553,7 @@ pub fn tick(bytes: &[u8], reads: &[Read], watches: &[Watch], ctrl: Option<u32>, 
         .map(|(period, _)| period)
     else {
         ticked.refused = Some(if kept.len() < 2 {
-            "the stream holds fewer than two ticks: the program did not call kymo::dwt::ticks".into()
+            "the stream holds fewer than two ticks: the program did not call ticks() on its kymo::dwt session".into()
         } else {
             "no two neighbouring ticks are a period of the DWT's tick apart".into()
         });
@@ -875,7 +875,7 @@ pub fn watched(catalogue: &Catalogue, ring: &Ring, dwt: &Dwt, bytes: &[u8], elem
             .count();
         let mut refused = format!(
             "no DWT comparator sends the anchor, the writes to {anchor_address:#010x}: \
-             the program did not call kymo::dwt::anchor, or its comparator was taken over"
+             the program did not call anchor() on its kymo::dwt session, or its comparator was taken over"
         );
         if ticks > 0 {
             refused += &format!(

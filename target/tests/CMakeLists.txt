@@ -146,9 +146,10 @@ foreach(cpu ${KYMO_CPUS})
 		# enable() and disable() interrupted at every instruction.
 		kymo_qemu_test(control-${cpu}-${level} ${cpu} ${level} ICOUNT
 			SOURCES control/control.cpp qemu/preempt.cpp)
-		# The DWT data trace: the comparator chosen against real chips' registers
-		# (at compile time), and anchor() and watch() refusing under QEMU, which
-		# models no comparator.
+		# The DWT data trace: the comparator chosen against real chips' registers,
+		# whatever the order of anchor() and watch() (at compile time); start()
+		# giving its session once, and anchor() and watch() refusing under QEMU,
+		# which models no comparator.
 		kymo_qemu_test(dwt-${cpu}-${level} ${cpu} ${level} SOURCES dwt/dwt.cpp)
 	endforeach()
 endforeach()
@@ -332,6 +333,41 @@ set_tests_properties(ring-write-direct PROPERTIES
 	PASS_REGULAR_EXPRESSION "error: [^\n]*write[^\n]* is private within this context")
 set_tests_properties(ring-write-mismatched PROPERTIES
 	PASS_REGULAR_EXPRESSION "error: static assertion failed: a payload is written as its own type, or as begin_of it")
+
+# The DWT is configured through the session start() gives, once, and only as
+# its checks allow: the use the README shows compiles (started); each misuse,
+# with the error it must give, does not.
+set(dwt_session_errors
+	started ""
+	forged "error: [^\n]*session[^\n]* is private within this context"
+	forged-optional "error: no matching function for call to 'std::optional<kymo::dwt::session>::optional\\("
+	static-call "error: cannot call member function[^\n]*without object"
+	started-written "error: [^\n]*started[^\n]* is private within this context"
+	discarded "error: ignoring return value[^\n]*start"
+	unchecked "error: ignoring return value[^\n]*watch"
+	local "error: [^\n]*local[^\n]*(static storage duration|not a constant expression)"
+	local-ring "error: [^\n]*ring[^\n]*(static storage duration|not a constant expression)"
+	not-a-ring "static assertion failed: anchor<&ring>\\(\\) takes a kymo::ring"
+	wide "static assertion failed: a comparator watches 1, 2 or 4 bytes"
+	tick-period "static assertion failed: a tick period is 64 or 1024 cycles times 1 to 16"
+	baud-zero "static assertion failed: the baud rate is not zero"
+	swapped "static assertion failed: the baud rate is at most the trace clock"
+	inexact "static assertion failed: the TPIU divides the trace clock by a whole number"
+	too-slow "static assertion failed: the TPIU divides the trace clock by 8192 at most"
+	baud-written "error: [^\n]*swo_baud[^\n]* is private within this context"
+	control-written "error: [^\n]*word[^\n]* is private within this context")
+while(dwt_session_errors)
+	list(POP_FRONT dwt_session_errors variant expected)
+	string(TOUPPER "${variant}" macro)
+	string(REPLACE "-" "_" macro "${macro}")
+	add_test(NAME dwt-session-${variant}
+		COMMAND ${CMAKE_CXX_COMPILER} -std=c++17 -mcpu=cortex-m4 -mthumb -fsyntax-only
+			-Wall -Wextra -Werror -DKYMO_TEST_VARIANT_${macro}
+			-I ${CMAKE_CURRENT_SOURCE_DIR}/../include ${CMAKE_CURRENT_SOURCE_DIR}/dwt/session.cpp)
+	if(expected)
+		set_tests_properties(dwt-session-${variant} PROPERTIES PASS_REGULAR_EXPRESSION "${expected}")
+	endif()
+endwhile()
 
 # - record-lap: writers held for more than a lap while the host records,
 #   which follows (it reads each held writer before the lap) or falls behind

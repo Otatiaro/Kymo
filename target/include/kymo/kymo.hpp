@@ -54,7 +54,6 @@
 #include <kymo/ring.hpp>      // IWYU pragma: export
 #include <kymo/type_id.hpp>   // IWYU pragma: export
 
-#include <atomic>
 #include <cstdint>
 
 namespace kymo
@@ -210,7 +209,7 @@ private:
 	template<typename Type, typename Payload>
 	[[gnu::always_inline]] static void emit_as(Payload const& payload)
 	{
-		if ((control.load(std::memory_order_relaxed) & bit(family_of<Type>)) == 0)
+		if (!detail::control::enabled(family_of<Type>))
 			return;
 		Trace::channel(on<family_of<Type>>{}).template write<Type>(payload);
 	}

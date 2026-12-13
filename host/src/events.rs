@@ -4,9 +4,9 @@
 //! `kymo::ring<Slots, Clock>`.
 //! Nothing about an event is known to the host in advance.
 //!
-//! A type id is the offset of a symbol `kymo::anchor<Event>::name.kymo_id` in
-//! `.kymo.ids` (target/include/kymo/type_id.hpp). The DWARF has no trace of
-//! the anchor, so the type is found by name: the symbol is demangled, and the
+//! A type id is the offset of a symbol `kymo::detail::type_key<Event>::name.kymo_id`
+//! in `.kymo.ids` (target/include/kymo/type_id.hpp). The DWARF has no trace of
+//! the key, so the type is found by name: the symbol is demangled, and the
 //! structure of the same qualified name is looked up in the debug info.
 
 use crate::code::Code;
@@ -23,8 +23,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 const ID_SUFFIX: &str = ".kymo_id";
-const ANCHOR_PREFIX: &str = "kymo::anchor<";
-const ANCHOR_SUFFIX: &str = ">::name";
+const KEY_PREFIX: &str = "kymo::detail::type_key<";
+const KEY_SUFFIX: &str = ">::name";
 const RING_PREFIX: &str = "kymo::ring<";
 
 /// A type as the DWARF describes it: how it reads in C++, its size when it
@@ -339,12 +339,12 @@ fn type_ids(file: &object::File) -> Result<BTreeMap<u16, String>> {
             .demangle()
             .map_err(|error| format!("{mangled}: {error}"))?;
         // The demangler closes a template within a template with "> >", as
-        // the DWARF does, leaving a space before the anchor's ">".
+        // the DWARF does, leaving a space before the key's ">".
         let name = demangled
-            .strip_prefix(ANCHOR_PREFIX)
-            .and_then(|rest| rest.strip_suffix(ANCHOR_SUFFIX))
+            .strip_prefix(KEY_PREFIX)
+            .and_then(|rest| rest.strip_suffix(KEY_SUFFIX))
             .map(str::trim_end)
-            .ok_or_else(|| format!("{demangled}: not a kymo::anchor"))?;
+            .ok_or_else(|| format!("{demangled}: not a kymo::detail::type_key"))?;
         let id = u16::try_from(symbol.address() - section.address())?;
         if let Some(other) = ids.insert(id, name.to_owned()) {
             return Err(format!("id {id} names both {other} and {name}").into());

@@ -1,9 +1,11 @@
 /**
  * @file    dwt.cpp
- * @brief   The comparators kymo::dwt takes: the least capable free one that
- *          sends data values, checked at compile time against the registers
+ * @brief   The comparators a kymo::dwt session takes: the least capable free
+ *          one that sends data values for the anchor, whatever the order of
+ *          anchor() and watch(), checked at compile time against the registers
  *          of real chips; and, under QEMU, which models no DWT comparator,
- *          anchor() and watch() refusing, start() publishing its baud rate.
+ *          start() giving its session once, anchor() and watch() refusing,
+ *          and what start(), exceptions() and ticks() publish.
  *
  * The data trace itself runs on hardware only: the NUCLEO-H563ZI's board
  * test (target/opsy/tests/board).
@@ -12,43 +14,53 @@
 
 #include <kymo/dwt.hpp>
 #include <kymo/ring.hpp>
+#include <session_inspector.hpp>
 
 #include <array>
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <optional>
 
 namespace
 {
 
+using kymo::dwt::detail::armv8m;
+using kymo::dwt::detail::least_capable_free;
+using kymo::dwt::detail::match_mask;
+using kymo::dwt::detail::watch_comparator;
+
 /** @brief DWT_CTRL with @p comparators comparators, trace packets supported. */
-constexpr std::uint32_t ctrl_with(std::uint32_t comparators)
+constexpr std::uint32_t ctrl_with(std::size_t comparators)
 {
-	return comparators << 28;
+	return static_cast<std::uint32_t>(comparators) << 28;
 }
+
+constexpr std::uint32_t notrcpkt = 1U << 27;
 
 /** @brief The comparator least_capable_free() chooses among @p functions. */
 template<std::size_t N>
-constexpr int choose(std::uint32_t ctrl, std::array<std::uint32_t, N> const& functions)
+constexpr std::optional<std::uint32_t> choose(std::uint32_t ctrl, std::array<std::uint32_t, N> const& functions)
 {
-	return kymo::dwt::detail::least_capable_free(ctrl, [&](unsigned n) { return functions.at(n); });
+	return least_capable_free(ctrl, [&](std::uint32_t n) { return functions.at(n); });
 }
 
 constexpr std::uint32_t in_use = 0x82D; ///< a data value on write, 4 bytes
 
-#if KYMO_DWT_ARMV8M
+// Each table is checked on the architecture it reads as: `!armv8m ||` or
+// `armv8m ||` before each check.
+
 // The STM32H563's four comparators, DWT_FUNCTIONn.ID read on the board:
 // cycle counter + instruction + data address; instruction and data address
 // with limits; instruction + data address; all, data value matching included.
 constexpr std::array<std::uint32_t, 4> h563{0b01011U << 27, 0b11010U << 27, 0b01010U << 27, 0b11110U << 27};
-static_assert(choose(ctrl_with(4), h563) == 2, "the anchor goes on the comparator with the fewest capabilities");
+static_assert(!armv8m || choose(ctrl_with(4), h563) == 2U, "the anchor goes on the comparator with the fewest capabilities");
 
 constexpr auto h563_anchored = [] {
 	auto functions = h563;
 	functions[2] |= in_use;
 	return functions;
 }();
-static_assert(choose(ctrl_with(4), h563_anchored) == 1, "a tie goes to the higher number, comparator 0 kept for the cycle counter");
+static_assert(!armv8m || choose(ctrl_with(4), h563_anchored) == 1U, "a tie goes to the higher number, comparator 0 kept for the cycle counter");
 
 constexpr auto h563_full = [] {
 	auto functions = h563_anchored;
@@ -57,43 +69,108 @@ constexpr auto h563_full = [] {
 	functions[3] |= in_use;
 	return functions;
 }();
-static_assert(choose(ctrl_with(4), h563_full) == -1, "no free comparator");
+static_assert(!armv8m || choose(ctrl_with(4), h563_full) == std::nullopt, "no free comparator");
+
+/// The H563 with comparator 0 taken by the debugger: a watchpoint.
+constexpr auto h563_debugged = [] {
+	auto functions = h563;
+	functions[0] |= 0x01DU;
+	return functions;
+}();
 
 constexpr std::array<std::uint32_t, 6> beyond_four{
 	0b11110U << 27, 0b11110U << 27, 0b11110U << 27, 0b11110U << 27, 0b01000U << 27, 0b01000U << 27,
 };
-static_assert(choose(ctrl_with(6), beyond_four) == 3, "only the first four comparators send data values");
+static_assert(!armv8m || choose(ctrl_with(6), beyond_four) == 3U, "only the first four comparators send data values");
 
 constexpr std::array<std::uint32_t, 2> without_value{0b00000U << 27, 0b11110U << 27};
-static_assert(choose(ctrl_with(2), without_value) == 1, "a comparator without Data Address With Value is left");
-static_assert(choose(ctrl_with(4) | (1U << 27), h563) == -1, "NOTRCPKT: no trace packets");
-#else
+static_assert(!armv8m || choose(ctrl_with(2), without_value) == 1U, "a comparator without Data Address With Value is left");
+static_assert(!armv8m || choose(ctrl_with(4) | notrcpkt, h563) == std::nullopt, "NOTRCPKT: no trace packets");
+
 // ARMv7-M does not tell a comparator's capabilities: the last free one.
-constexpr std::array<std::uint32_t, 4> m4{0, 0, 0, 0};
-static_assert(choose(ctrl_with(4), m4) == 3, "the anchor goes on the last comparator");
+constexpr std::array<std::uint32_t, 4> cortex_m4{0, 0, 0, 0};
+static_assert(armv8m || choose(ctrl_with(4), cortex_m4) == 3U, "the anchor goes on the last comparator");
 
 constexpr std::array<std::uint32_t, 4> m4_anchored{0, 0, 0, in_use & 0xFU};
-static_assert(choose(ctrl_with(4), m4_anchored) == 2, "the next variable on the last free comparator");
-static_assert(choose(ctrl_with(4) | (1U << 27), m4) == -1, "NOTRCPKT: no trace packets");
-#endif
-static_assert(choose(ctrl_with(0), std::array<std::uint32_t, 0>{}) == -1, "no comparator");
+static_assert(armv8m || choose(ctrl_with(4), m4_anchored) == 2U, "the next variable on the last free comparator");
+static_assert(armv8m || choose(ctrl_with(4) | notrcpkt, cortex_m4) == std::nullopt, "NOTRCPKT: no trace packets");
+
+/// The M4 with comparator 1 taken by the debugger: a watchpoint.
+constexpr std::array<std::uint32_t, 4> m4_debugged{0, 0b0101, 0, 0};
+
+static_assert(choose(ctrl_with(0), std::array<std::uint32_t, 0>{}) == std::nullopt, "no comparator");
+
+/// No comparator, in place().
+constexpr std::uint32_t none = 0xFFFFFFFF;
+
+/**
+ * @brief The comparator each of @p calls calls takes, in call order, on a DWT
+ *        whose comparators start as @p functions: the anchor's at rank
+ *        @p anchor_at, the rest watch(); none where a call finds none.
+ */
+template<std::size_t N>
+constexpr std::array<std::uint32_t, N> place(std::array<std::uint32_t, N> functions, std::size_t calls, std::size_t anchor_at)
+{
+	std::array<std::uint32_t, N> taken{};
+	for (std::size_t call = 0; call < calls; ++call)
+	{
+		auto const function_of = [&](std::uint32_t n) { return functions.at(n); };
+		std::optional<std::uint32_t> const n = call == anchor_at ? least_capable_free(ctrl_with(N), function_of)
+		                                                          : watch_comparator(ctrl_with(N), function_of);
+		if (n)
+			functions.at(*n) |= match_mask; // taken
+		taken.at(call) = n ? *n : none;
+	}
+	return taken;
+}
+
+/**
+ * @brief Whether the order of anchor() and watch() has no effect on a DWT
+ *        whose comparators start as @p functions (A14): for every number of
+ *        calls the free comparators hold and every rank of the anchor among
+ *        them, every call finds a comparator, and the anchor's is the least
+ *        capable free one at the start.
+ */
+template<std::size_t N>
+constexpr bool order_has_no_effect(std::array<std::uint32_t, N> const& functions)
+{
+	std::optional<std::uint32_t> const anchor = choose(ctrl_with(N), functions);
+	if (!anchor)
+		return false;
+	std::size_t free = 0;
+	for (auto left = functions; auto const n = choose(ctrl_with(N), left); ++free)
+		left.at(*n) |= match_mask;
+	for (std::size_t calls = 1; calls <= free; ++calls)
+		for (std::size_t anchor_at = 0; anchor_at < calls; ++anchor_at)
+		{
+			std::array<std::uint32_t, N> const taken = place(functions, calls, anchor_at);
+			for (std::size_t call = 0; call < calls; ++call)
+				if (taken.at(call) == none)
+					return false;
+			if (taken.at(anchor_at) != *anchor)
+				return false;
+		}
+	return true;
+}
+
+static_assert(!armv8m || order_has_no_effect(h563), "the H563: the anchor on comparator 2 whatever the order");
+static_assert(!armv8m || order_has_no_effect(h563_debugged), "the H563, one comparator the debugger's: likewise");
+static_assert(armv8m || order_has_no_effect(cortex_m4), "the M4: the anchor on the last comparator whatever the order");
+static_assert(armv8m || order_has_no_effect(m4_debugged), "the M4, one comparator the debugger's: likewise");
 
 // What start() frees after a reset: what sends trace packets, not a debugger's
 // watchpoint or trigger.
 using kymo::dwt::detail::sends_trace;
 static_assert(!sends_trace(0), "a disabled comparator");
-#if KYMO_DWT_ARMV8M
-static_assert(sends_trace(0x82D), "a data value on write");
-static_assert(sends_trace(0x03D), "a data address on write");
-static_assert(!sends_trace(0x01D), "a watchpoint: a debug event");
-static_assert(!sends_trace(0x00D), "a trigger for another comparator");
-static_assert(!sends_trace(0x020), "a trace action with matching disabled");
-#else
-static_assert(sends_trace(0b1101) && sends_trace(0b1111) && sends_trace(0b1100), "data values");
-static_assert(sends_trace(0b0001) && sends_trace(0b0010) && sends_trace(0b0011), "the PC and data values");
-static_assert(!sends_trace(0b0101) && !sends_trace(0b0110) && !sends_trace(0b0111), "watchpoints");
-static_assert(!sends_trace(0b0100) && !sends_trace(0b1000) && !sends_trace(0b1011), "PC watchpoint and CMPMATCH");
-#endif
+static_assert(!armv8m || sends_trace(0x82D), "a data value on write");
+static_assert(!armv8m || sends_trace(0x03D), "a data address on write");
+static_assert(!armv8m || !sends_trace(0x01D), "a watchpoint: a debug event");
+static_assert(!armv8m || !sends_trace(0x00D), "a trigger for another comparator");
+static_assert(!armv8m || !sends_trace(0x020), "a trace action with matching disabled");
+static_assert(armv8m || (sends_trace(0b1101) && sends_trace(0b1111) && sends_trace(0b1100)), "data values");
+static_assert(armv8m || (sends_trace(0b0001) && sends_trace(0b0010) && sends_trace(0b0011)), "the PC and data values");
+static_assert(armv8m || (!sends_trace(0b0101) && !sends_trace(0b0110) && !sends_trace(0b0111)), "watchpoints");
+static_assert(armv8m || (!sends_trace(0b0100) && !sends_trace(0b1000) && !sends_trace(0b1011)), "PC watchpoint and CMPMATCH");
 
 // DWT_CTRL for a tick: CYCEVTENA (bit 22), CYCTAP (bit 9), POSTINIT (8:5) and
 // POSTPRESET (4:1) both the count less one.
@@ -112,6 +189,12 @@ using kymo::dwt::detail::dwt_packet_fields;
 static_assert(dwt_packet_fields == 0x7F1C00, "SYNCTAP, PCSAMPLENA and bits 16 to 22");
 static_assert((dwt_packet_fields & tick_fields(16384)) == kymo::dwt::detail::dwt_cycevtena, "of a tick, CYCEVTENA alone");
 
+// TPIU_ACPR: the trace clock's divisor less one.
+using kymo::dwt::detail::tpiu_prescaler;
+static_assert(tpiu_prescaler<8'000'000, 2'000'000>() == 3, "8 MHz / 2 MBd: a divisor of 4");
+static_assert(tpiu_prescaler<8'000'000, 8'000'000>() == 0, "the trace clock itself: a divisor of 1");
+static_assert(tpiu_prescaler<81'920'000, 10'000>() == 8191, "a divisor of 8192, the most");
+
 kymo::ring<16> dwt_ring;
 std::uint32_t watched;
 
@@ -123,51 +206,59 @@ std::uint32_t watched;
 	qemu::finish(false);
 }
 
+using inspect = kymo::dwt::detail::session_inspector;
+
 } // namespace
 
 /// What each function costs, out of line for cost measures: their sizes in the image.
-[[gnu::noinline]] void dwt_start()
+[[gnu::noinline]] std::optional<kymo::dwt::session> dwt_start()
 {
-	kymo::dwt::start({8'000'000, 2'000'000});
+	return kymo::dwt::start<8'000'000, 2'000'000>();
 }
 
-[[gnu::noinline]] bool dwt_anchor()
+[[gnu::noinline]] bool dwt_anchor(kymo::dwt::session const& swo)
 {
-	return kymo::dwt::anchor(dwt_ring);
+	return swo.anchor<&dwt_ring>();
 }
 
-[[gnu::noinline]] bool dwt_watch()
+[[gnu::noinline]] bool dwt_watch(kymo::dwt::session const& swo)
 {
-	return kymo::dwt::watch(watched);
+	return swo.watch<&watched>();
 }
 
-[[gnu::noinline]] void dwt_exceptions()
+[[gnu::noinline]] void dwt_exceptions(kymo::dwt::session const& swo)
 {
-	kymo::dwt::exceptions();
+	swo.exceptions();
 }
 
-[[gnu::noinline]] void dwt_ticks()
+[[gnu::noinline]] void dwt_ticks(kymo::dwt::session const& swo)
 {
-	kymo::dwt::ticks();
+	swo.ticks();
 }
 
 void test_main()
 {
-	if (dwt_anchor())
-		fail("anchor() before start()");
-	dwt_start();
-	if (kymo::dwt::swo_baud.load(std::memory_order_relaxed) != 2'000'000)
+	if (inspect::swo_baud() != 0 || inspect::ctrl_set() != 0)
+		fail("a baud rate or DWT_CTRL published before start()");
+	auto const swo = dwt_start();
+	if (!swo)
+		fail("start() gave no session");
+	if (inspect::swo_baud() != 2'000'000)
 		fail("start() did not publish its baud rate");
-	if (dwt_anchor())
+	if (kymo::dwt::start<8'000'000, 4'000'000>())
+		fail("a second start() gave a session");
+	if (inspect::swo_baud() != 2'000'000)
+		fail("a second start() changed the baud rate");
+	if (dwt_anchor(*swo))
 		fail("anchor() took a comparator QEMU does not model");
-	if (dwt_watch())
+	if (dwt_watch(*swo))
 		fail("watch() took a comparator QEMU does not model");
 	// What each call sets, published whatever QEMU's DWT_CTRL reads back.
-	dwt_exceptions();
-	if ((kymo::dwt::ctrl_set.load(std::memory_order_relaxed) & 0x10000U) == 0)
+	dwt_exceptions(*swo);
+	if ((inspect::ctrl_set() & 0x10000U) == 0)
 		fail("ctrl_set misses the exceptions' trace");
-	dwt_ticks();
-	if ((kymo::dwt::ctrl_set.load(std::memory_order_relaxed) & 0x4003FEU) != 0x4003FEU)
+	dwt_ticks(*swo);
+	if ((inspect::ctrl_set() & 0x4003FEU) != 0x4003FEU)
 		fail("ctrl_set misses the tick");
 	qemu::finish(true);
 }

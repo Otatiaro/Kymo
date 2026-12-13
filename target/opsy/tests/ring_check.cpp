@@ -42,7 +42,7 @@
 #include <mutex>
 #include <span>
 
-static_assert(kymo::control_at_reset() == ((1U << kymo::families) - 1U) - kymo::bit(kymo::family::kernel), "kernel alone is off by default");
+static_assert(kymo::detail::control_at_reset() == ((1U << kymo::detail::families) - 1U) - kymo::detail::bit(kymo::family::kernel), "kernel alone is off by default");
 
 namespace
 {

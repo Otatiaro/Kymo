@@ -7,16 +7,25 @@
  *
  * The program configures the chip's SWO pin and trace clock, then calls
  * start(), which configures the ITM and the TPIU (asynchronous NRZ at the
- * given baud rate), and what it sends:
+ * given baud rate) and gives the session through which it chooses what they
+ * send:
  *
  *     kymo::ring<1024> os;
- *     std::uint32_t speed;
+ *     std::uint32_t speed;   // a static variable of its own of 1, 2 or 4 bytes
  *
- *     kymo::dwt::start({8'000'000, 2'000'000}); // trace clock, baud rate
- *     kymo::dwt::anchor(os);                    // with a ring read through SWD
- *     kymo::dwt::watch(speed);
- *     kymo::dwt::exceptions();                  // optional: every exception
- *     kymo::dwt::ticks();                       // optional: a tick every 16384 cycles
+ *     // Trace clock and baud rate, checked at compile time: a whole divisor.
+ *     auto const swo = kymo::dwt::start<8'000'000, 2'000'000>();
+ *     if (swo && swo->anchor<&os>() && swo->watch<&speed>())   // in any order
+ *     {
+ *         swo->exceptions();   // optional: every exception
+ *         swo->ticks();        // optional: a tick every 16384 cycles
+ *     }
+ *
+ * Nothing configures the DWT but through the session, and start() gives it
+ * once: a later call touches nothing and gives none. `->` on an empty
+ * session is undefined: test it first. The session is an empty token, copied
+ * freely; dropping it stops nothing, the configuration lives in the
+ * hardware.
  *
  * SWO needs no ring: without one, the ticks date the stream (the host's
  * `kymo record --swo-only`).
@@ -25,15 +34,14 @@
  * ring's slot 0: each event that starts at slot 0, at most once a lap, sends
  * its timestamp on SWO, a point both streams share exactly. The host dates
  * the samples between two anchors by the ITM's local timestamps, and checks
- * that their sum matches the anchors' difference. anchor() comes before
- * watch(), so that the variables keep the more capable comparators. **This
- * comparator must stay as anchor() configured it for as long as the trace
- * runs**: a debugger or a
- * program that takes it over cuts the synchronisation, and no sample can be
- * dated any more. It is the least capable comparator able to send data
+ * that their sum matches the anchors' difference. **This comparator must
+ * stay as anchor() configured it for as long as the trace runs**: a debugger
+ * or a program that takes it over cuts the synchronisation, and no sample can
+ * be dated any more. It is the least capable comparator able to send data
  * values, so that those which match a value or the cycle counter stay free:
  * chosen by DWT_FUNCTIONn.ID on ARMv8-M, the last one on ARMv7-M, which does
- * not tell.
+ * not tell. watch() leaves it to the anchor as long as another is free, so
+ * anchor() and watch() are called in any order.
  *
  * A comparator keeps its function across a system reset, so start() first
  * frees every comparator that sends trace packets: SWO is Kymo's channel, and
@@ -54,45 +62,26 @@
 #include <cstddef>
 #include <cstdint>
 #include <initializer_list>
+#include <optional>
 #include <type_traits>
 
-// The architecture selects registers and code paths in #if: macros, not constants.
-#if defined(__ARM_ARCH_8M_MAIN__) || defined(__ARM_ARCH_8_1M_MAIN__)
-#define KYMO_DWT_ARMV8M 1 // NOLINT(cppcoreguidelines-macro-usage)
-#elif defined(__ARM_ARCH_7M__) || defined(__ARM_ARCH_7EM__)
-#define KYMO_DWT_ARMV8M 0 // NOLINT(cppcoreguidelines-macro-usage)
-#else
+#if !defined(__ARM_ARCH_8M_MAIN__) && !defined(__ARM_ARCH_8_1M_MAIN__) && !defined(__ARM_ARCH_7M__) && \
+	!defined(__ARM_ARCH_7EM__)
 #error "kymo/dwt.hpp needs ARMv7-M or ARMv8-M Mainline: the DWT data trace"
 #endif
 
 namespace kymo::dwt
 {
 
-/**
- * @brief The SWO's configuration: the TPIU's input clock and the line's baud rate.
- *
- * The local timestamps count the core's clock. ITM_TCR's prescaler is left
- * off: it needs SWOENA, which holds the timestamps' counter in reset while
- * the line is idle, and then they no longer add up to the cycles.
- */
-struct swo
-{
-	std::uint32_t trace_clock; ///< Hz, the TPIU's TRACECLKIN
-	std::uint32_t baud;        ///< bit/s; trace_clock / baud is a whole number
-};
-
-/// The baud rate start() set, for the host to read through the debug port; 0 before.
-// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): written by the program, read by the host
-inline std::atomic<std::uint32_t> swo_baud{0};
-
-/// DWT_CTRL as start(), exceptions() and ticks() last left it, for the host
-/// to put back where a probe's connection rewrites it (a J-Link does); 0
-/// before start().
-// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): written by the program, read by the host
-inline std::atomic<std::uint32_t> ctrl_set{0};
-
 namespace detail
 {
+
+/// ARMv8-M's DWT, which tells each comparator's capabilities; else ARMv7-M's.
+#if defined(__ARM_ARCH_8M_MAIN__) || defined(__ARM_ARCH_8_1M_MAIN__)
+constexpr bool armv8m = true;
+#else
+constexpr bool armv8m = false;
+#endif
 
 constexpr std::uintptr_t itm_tcr = 0xE0000E80;
 constexpr std::uintptr_t itm_lar = 0xE0000FB0;
@@ -101,6 +90,10 @@ constexpr std::uint32_t itm_itmena = 1U << 0;
 constexpr std::uint32_t itm_tsena = 1U << 1;
 constexpr std::uint32_t itm_txena = 1U << 3;
 constexpr std::uint32_t itm_busy = 1U << 23;
+/// ITM_TCR as start() leaves it. Its timestamp prescaler is left
+/// off: it needs SWOENA, which holds the timestamps' counter in reset while
+/// the line is idle, and then they no longer add up to the cycles.
+constexpr std::uint32_t itm_on = itm_itmena | itm_tsena | itm_txena;
 
 constexpr std::uintptr_t tpiu_cspsr = 0xE0040004;
 constexpr std::uintptr_t tpiu_acpr = 0xE0040010;
@@ -108,6 +101,8 @@ constexpr std::uintptr_t tpiu_sppr = 0xE00400F0;
 constexpr std::uintptr_t tpiu_ffcr = 0xE0040304;
 constexpr std::uint32_t tpiu_nrz = 2;
 constexpr std::uint32_t tpiu_formatter_off = 0x100; ///< TrigIn kept, EnFCont cleared
+/// TPIU_ACPR.PRESCALER's 13 bits, on the Cortex-M3, M4 and M7: the divisor at most.
+constexpr std::uint32_t tpiu_max_divisor = 0x2000;
 
 constexpr std::uintptr_t dwt_ctrl = 0xE0001000;
 constexpr std::uint32_t dwt_exctrcena = 1U << 16;
@@ -116,8 +111,8 @@ constexpr std::uint32_t dwt_cycevtena = 1U << 22;
 /// CYCEVTENA: the fields of DWT_CTRL that send packets.
 constexpr std::uint32_t dwt_packet_fields = (3U << 10) | (1U << 12) | (0x7FU << 16);
 constexpr std::uint32_t dwt_cyctap = 1U << 9; ///< POSTCNT counts CYCCNT's bit 10, not bit 6
-constexpr unsigned dwt_postinit_shift = 5;
-constexpr unsigned dwt_postpreset_shift = 1;
+constexpr std::uint32_t dwt_postinit_shift = 5;
+constexpr std::uint32_t dwt_postpreset_shift = 1;
 constexpr std::uint32_t dwt_post_mask = 0xF;
 constexpr std::uint32_t cyccnt_bit_6 = 1U << 6;   ///< POSTCNT's count, CYCTAP clear
 constexpr std::uint32_t cyccnt_bit_10 = 1U << 10; ///< POSTCNT's count, CYCTAP set
@@ -125,7 +120,7 @@ constexpr std::uint32_t longest_tick = cyccnt_bit_10 * (dwt_post_mask + 1); ///<
 constexpr std::uint32_t dwt_tick_fields =
 	dwt_cycevtena | dwt_cyctap | (dwt_post_mask << dwt_postinit_shift) | (dwt_post_mask << dwt_postpreset_shift);
 constexpr std::uint32_t dwt_notrcpkt = 1U << 27;
-constexpr unsigned dwt_numcomp_shift = 28;
+constexpr std::uint32_t dwt_numcomp_shift = 28;
 
 constexpr std::uintptr_t dwt_comp0 = 0xE0001020;
 constexpr std::uintptr_t comparator_stride = 16;
@@ -133,25 +128,24 @@ constexpr std::uintptr_t mask_offset = 4;     ///< DWT_MASKn, ARMv7-M only
 constexpr std::uintptr_t function_offset = 8; ///< DWT_FUNCTIONn
 constexpr std::uint32_t match_mask = 0xF;     ///< MATCH (ARMv8-M), FUNCTION (ARMv7-M): 0 is disabled
 
-#if KYMO_DWT_ARMV8M
-constexpr unsigned id_shift = 27;
+// ARMv8-M's DWT_FUNCTIONn.
+constexpr std::uint32_t id_shift = 27;
 constexpr std::uint32_t id_with_value = 0b01000; ///< ID bit: Data Address With Value
-constexpr unsigned with_value_comparators = 4;   ///< only the first four send data values
+constexpr std::uint32_t with_value_comparators = 4; ///< only the first four send data values
 constexpr std::uint32_t match_write_with_value = 0b1101;
-constexpr unsigned action_shift = 4;
+constexpr std::uint32_t action_shift = 4;
 constexpr std::uint32_t action_mask = 0b11;
 constexpr std::uint32_t action_data_value_packet = 0b10;
 constexpr std::uint32_t action_data_value = action_data_value_packet << action_shift;
-constexpr unsigned datavsize_shift = 10;
-#else
+constexpr std::uint32_t datavsize_shift = 10;
+// ARMv7-M's DWT_FUNCTIONn.
 constexpr std::uint32_t function_write_value = 0b1101; ///< data value packet on write, EMITRANGE 0
-#endif
 
 /**
  * @brief DWT_CTRL's CYCEVTENA, CYCTAP, POSTINIT and POSTPRESET for a tick
  *        every @p cycles cycles; 0 when no tap and count give it.
  */
-constexpr std::uint32_t tick_fields(std::uint32_t cycles)
+[[nodiscard]] constexpr std::uint32_t tick_fields(std::uint32_t cycles)
 {
 	for (std::uint32_t const tap : {cyccnt_bit_6, cyccnt_bit_10})
 		if (cycles % tap == 0 && cycles / tap >= 1 && cycles / tap <= dwt_post_mask + 1)
@@ -163,223 +157,315 @@ constexpr std::uint32_t tick_fields(std::uint32_t cycles)
 	return 0;
 }
 
+/**
+ * @brief TPIU_ACPR for a baud rate of @p Baud out of a trace clock of
+ *        @p TraceClock, both in Hz: checked at compile time, a whole divisor
+ *        of 1 to 8192. Each check is kept from running by the ones before, so
+ *        a call fails on one message alone.
+ */
+template<std::uint32_t TraceClock, std::uint32_t Baud>
+[[nodiscard]] constexpr std::uint32_t tpiu_prescaler()
+{
+	static_assert(Baud != 0, "the baud rate is not zero");
+	static_assert(Baud == 0 || Baud <= TraceClock, "the baud rate is at most the trace clock: <TraceClock, Baud>");
+	static_assert(Baud == 0 || Baud > TraceClock || TraceClock % Baud == 0,
+	              "the TPIU divides the trace clock by a whole number: TraceClock is a multiple of Baud");
+	static_assert(Baud == 0 || Baud > TraceClock || TraceClock / Baud <= tpiu_max_divisor,
+	              "the TPIU divides the trace clock by 8192 at most");
+	return Baud == 0 || Baud > TraceClock ? 0 : (TraceClock / Baud) - 1;
+}
+
 /** @brief The register at @p address. */
-inline std::uint32_t volatile& reg(std::uintptr_t address)
+[[nodiscard]] inline std::uint32_t volatile& reg(std::uintptr_t address)
 {
 	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr): a register at a fixed address
 	return *reinterpret_cast<std::uint32_t volatile*>(address);
 }
 
-/** @brief The number of bits set in @p value. */
-constexpr int ones(std::uint32_t value)
-{
-	int count = 0;
-	for (; value != 0; value &= value - 1)
-		++count;
-	return count;
-}
-
-/** @brief log2 of @p size, a power of two. */
-constexpr std::uint32_t log2(std::size_t size)
-{
-	std::uint32_t log = 0;
-	for (; size > 1; size >>= 1)
-		++log;
-	return log;
-}
-
-inline std::uintptr_t comparator(unsigned n)
+/** @brief The base of comparator @p n's registers, DWT_COMPn. */
+[[nodiscard]] inline std::uintptr_t comparator(std::uint32_t n)
 {
 	return dwt_comp0 + (comparator_stride * n);
 }
+
+/// DWT_FUNCTIONn: a lambda, so that least_capable_free() reads it inline,
+/// with no call and no register saved around it.
+constexpr auto function_register = [](std::uint32_t n) { return reg(comparator(n) + function_offset); };
 
 /**
  * @brief Whether DWT_FUNCTIONn @p function sends trace packets: data values,
  *        data addresses or the PC, Kymo's channel, against a watchpoint or a
  *        trigger, which a debugger sets.
  */
-constexpr bool sends_trace(std::uint32_t function)
+[[nodiscard]] constexpr bool sends_trace(std::uint32_t function)
 {
 	std::uint32_t const match = function & match_mask;
-#if KYMO_DWT_ARMV8M
-	std::uint32_t const action = (function >> action_shift) & action_mask;
-	return match != 0 && action >= action_data_value_packet; // 0b10 data value, 0b11 data address
-#else
-	// 0b0001 to 0b0011: the PC, a data value or both; 0b1100 to 0b1111: data
-	// addresses and values. 0b0100 to 0b1011 are watchpoints and triggers.
-	return (match >= 0b0001 && match <= 0b0011) || match >= 0b1100;
-#endif
+	if constexpr (armv8m)
+	{
+		std::uint32_t const action = (function >> action_shift) & action_mask;
+		return match != 0 && action >= action_data_value_packet; // 0b10 data value, 0b11 data address
+	}
+	else
+	{
+		// 0b0001 to 0b0011: the PC, a data value or both; 0b1100 to 0b1111: data
+		// addresses and values. 0b0100 to 0b1011 are watchpoints and triggers.
+		// NOLINTNEXTLINE(cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers): ARMv7-M's FUNCTION, named above
+		return (match >= 0b0001 && match <= 0b0011) || match >= 0b1100;
+	}
 }
 
 /**
- * @brief The least capable free comparator that sends data values, or -1:
- *        fewest capabilities, then the highest number. @p ctrl is DWT_CTRL,
- *        @p function_of(n) DWT_FUNCTIONn.
+ * @brief The least capable free comparator that sends data values: fewest
+ *        capabilities, then the highest number; none when none is free.
+ *        @p ctrl is DWT_CTRL, @p function_of(n) DWT_FUNCTIONn; bit n of
+ *        @p taken counts comparator n as taken, whatever its function.
  */
 template<typename FunctionOf>
-constexpr int least_capable_free(std::uint32_t ctrl, FunctionOf function_of)
+[[nodiscard]] constexpr std::optional<std::uint32_t> least_capable_free(std::uint32_t ctrl, FunctionOf function_of,
+                                                                      std::uint32_t taken = 0)
 {
 	if ((ctrl & dwt_notrcpkt) != 0)
-		return -1;
-	unsigned count = ctrl >> dwt_numcomp_shift;
-#if KYMO_DWT_ARMV8M
-	count = count < with_value_comparators ? count : with_value_comparators;
-#endif
-	int chosen = -1;
-	int fewest = 0;
-	for (unsigned n = 0; n < count; ++n)
+		return std::nullopt;
+	std::uint32_t count = ctrl >> dwt_numcomp_shift;
+	if constexpr (armv8m)
+		count = count < with_value_comparators ? count : with_value_comparators;
+	// A flag and a number, not an optional assigned in the loop: that assignment is constexpr from C++20 only.
+	bool found = false;
+	std::uint32_t chosen = 0;
+	std::uint32_t fewest = 0;
+	for (std::uint32_t n = 0; n < count; ++n)
 	{
+		if ((taken & (1U << n)) != 0)
+			continue;
 		std::uint32_t const function = function_of(n);
 		if ((function & match_mask) != 0)
 			continue;
-#if KYMO_DWT_ARMV8M
-		std::uint32_t const id = function >> id_shift;
-		if ((id & id_with_value) == 0)
-			continue;
-		int const capabilities = ones(id);
-#else
-		int const capabilities = 0;
-#endif
-		if (chosen < 0 || capabilities <= fewest)
+		std::uint32_t capabilities = 0;
+		if constexpr (armv8m)
 		{
-			chosen = static_cast<int>(n);
+			std::uint32_t const id = function >> id_shift;
+			if ((id & id_with_value) == 0)
+				continue;
+			// The bits set, counted here: std::popcount is C++20, and
+			// __builtin_popcount calls libgcc's __popcountsi2 on a Cortex-M,
+			// which has no instruction for it, in an image linked without libgcc.
+			for (std::uint32_t bits = id; bits != 0; bits &= bits - 1)
+				++capabilities;
+		}
+		if (!found || capabilities <= fewest)
+		{
+			found = true;
+			chosen = n;
 			fewest = capabilities;
 		}
 	}
-	return chosen;
+	return found ? std::optional<std::uint32_t>{chosen} : std::nullopt;
 }
 
 /**
- * @brief Sends each write to the @p size bytes at @p address on SWO, through
- *        the least capable free comparator; false when none is left.
+ * @brief The comparator for a variable: the least capable free one but the
+ *        anchor's, which least_capable_free() gives, as long as another is
+ *        free; the anchor's when it is the last. So the order of anchor() and
+ *        watch() has no effect while they all find one.
  */
-inline bool watch(std::uintptr_t address, std::size_t size)
+template<typename FunctionOf>
+[[nodiscard]] constexpr std::optional<std::uint32_t> watch_comparator(std::uint32_t ctrl, FunctionOf function_of)
 {
-	int const n = least_capable_free(reg(dwt_ctrl), [](unsigned index) { return reg(comparator(index) + function_offset); });
-	if (n < 0)
+	std::optional<std::uint32_t> const anchor = least_capable_free(ctrl, function_of);
+	if (!anchor)
+		return std::nullopt;
+	std::optional<std::uint32_t> const other = least_capable_free(ctrl, function_of, 1U << *anchor); // the anchor's, as taken
+	return other ? other : anchor;
+}
+
+/**
+ * @brief Sends each write to the @p size bytes at @p address on SWO through
+ *        comparator @p n; false, nothing set, when there is none.
+ */
+[[nodiscard]] inline bool set_comparator(std::optional<std::uint32_t> n, std::uintptr_t address, std::size_t size)
+{
+	if (!n)
 		return false;
-	std::uintptr_t const base = comparator(static_cast<unsigned>(n));
+	std::uintptr_t const base = comparator(*n);
+	// std::countr_zero is C++20; Kymo is C++17, on GCC or Clang. size is 1, 2 or 4.
+	auto const log2_size = static_cast<std::uint32_t>(__builtin_ctz(size));
 	reg(base) = static_cast<std::uint32_t>(address);
-#if KYMO_DWT_ARMV8M
-	std::uint32_t const datavsize = log2(size) << datavsize_shift;
-	reg(base + function_offset) = datavsize | action_data_value | match_write_with_value;
-#else
-	reg(base + mask_offset) = log2(size);
-	reg(base + function_offset) = function_write_value;
-#endif
+	if constexpr (armv8m)
+	{
+		reg(base + function_offset) = (log2_size << datavsize_shift) | action_data_value | match_write_with_value;
+	}
+	else
+	{
+		reg(base + mask_offset) = log2_size;
+		reg(base + function_offset) = function_write_value;
+	}
 	return true;
 }
 
-} // namespace detail
-
-/**
- * @brief Sends the ITM, the DWT's data values with local timestamps, out of
- *        the TPIU as SWO, and frees the comparators that send trace packets
- *        and turns off DWT_CTRL's: a system reset keeps what the program
- *        before set, its tick and its exceptions' trace among them.
- *
- * The program configures the SWO pin and the trace clock before.
- */
-inline void start(swo config)
+/** @brief The ITM off and drained, then TPIU_ACPR set to @p prescaler. */
+inline void set_prescaler(std::uint32_t prescaler)
 {
-	using namespace detail;
-	enable_cycle_counter();   // the DWT on and unlocked, its cycle counter running
-	reg(itm_lar) = itm_unlock;
 	reg(itm_tcr) = 0;
 	while ((reg(itm_tcr) & itm_busy) != 0)
 	{
 	}
+	reg(tpiu_acpr) = prescaler;
+}
+
+/// The session's state, to Kymo's own tests: defined by them alone (target/tests/include).
+struct session_inspector;
+
+} // namespace detail
+
+class session;
+
+/**
+ * @brief Starts SWO: the ITM, the TPIU (asynchronous NRZ, formatter off), and
+ *        frees the comparators and turns off the fields of DWT_CTRL that send
+ *        trace packets: a system reset keeps what the program before set, its
+ *        tick and its exceptions' trace among them.
+ *
+ * @p TraceClock is the TPIU's TRACECLKIN in Hz, @p Baud the line's rate in
+ * bit/s: a whole divisor of 1 to 8192, checked at compile time. The program
+ * configures the SWO pin and the trace clock before. Gives the session once:
+ * a later call touches nothing and gives none.
+ */
+template<std::uint32_t TraceClock, std::uint32_t Baud>
+[[nodiscard]] std::optional<session> start();
+
+/**
+ * @brief What start() set up: the comparators, the exceptions' trace and the
+ *        tick are configured through it alone. An empty token: copied freely,
+ *        constructed by start() alone; dropping it stops nothing.
+ */
+class session
+{
+public:
+	/**
+	 * @brief Puts the anchor on the timestamp word of *@p Ring's slot 0, @p Ring
+	 *        a static kymo::ring. False, nothing set, when no comparator can
+	 *        send data values.
+	 */
+	template<auto* Ring>
+	[[nodiscard]] bool anchor() const
+	{
+		static_assert(kymo::detail::is_ring<std::remove_cv_t<std::remove_pointer_t<decltype(Ring)>>>,
+		              "anchor<&ring>() takes a kymo::ring");
+		using namespace detail;
+		return set_comparator(least_capable_free(reg(dwt_ctrl), function_register), kymo::detail::anchor_address(*Ring),
+		                      sizeof(std::uint32_t));
+	}
+
+	/**
+	 * @brief Sends each write to *@p Variable on SWO, its value and a local
+	 *        timestamp; false, nothing set, when no comparator is left.
+	 *        @p Variable is a static variable of its own, not a member nor an
+	 *        element, of 1, 2 or 4 bytes, aligned on its size.
+	 */
+	template<auto* Variable>
+	[[nodiscard]] bool watch() const
+	{
+		using type = std::remove_pointer_t<decltype(Variable)>;
+		static_assert(std::is_trivially_copyable_v<type>, "the host reads the value's bytes");
+		static_assert(sizeof(type) == 1 || sizeof(type) == 2 || sizeof(type) == 4, "a comparator watches 1, 2 or 4 bytes");
+		static_assert(alignof(type) >= sizeof(type), "a comparator watches an address aligned on its size");
+		using namespace detail;
+		// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): the address a comparator matches
+		return set_comparator(watch_comparator(reg(dwt_ctrl), function_register), reinterpret_cast<std::uintptr_t>(Variable),
+		                      sizeof(type));
+	}
+
+	/**
+	 * @brief Sends every exception's entry, exit and return on SWO, each with
+	 *        a local timestamp.
+	 *
+	 * The DWT traces all exceptions or none: SWO's load follows the program's
+	 * interrupts. A packet is about 6 bytes with its timestamp; at an 8 MHz core
+	 * and 1 kHz of interrupts, 8 MBd keeps up and 2 MBd delays more timestamps;
+	 * at 250 MHz, 12.5 MBd overflows (README, "Variables on SWO").
+	 */
+	// NOLINTNEXTLINE(readability-convert-member-functions-to-static): called through the session alone
+	void exceptions() const
+	{
+		using namespace detail;
+		// Published before it is written: a host putting it back meanwhile
+		// writes what the program is about to.
+		std::uint32_t const ctrl = reg(dwt_ctrl) | dwt_exctrcena;
+		ctrl_set.store(ctrl, std::memory_order_relaxed);
+		reg(dwt_ctrl) = ctrl;
+	}
+
+	/**
+	 * @brief Sends a tick on SWO every @p Cycles cycles, each with a local
+	 *        timestamp: a reference that needs no ring.
+	 *
+	 * The local timestamps between two ticks add up to @p Cycles, which lets the
+	 * host date and check SWO with neither the anchor nor the debug port.
+	 * @p Cycles is 64 or 1024 times 1 to 16. The default, 16384, the longest,
+	 * keeps the load lowest: a tick takes about 4 bytes with its timestamp, so
+	 * the load follows the core clock, 2 KB/s at 8 MHz and 60 KB/s at 250 MHz.
+	 * A shorter period cuts less of the stream around a loss.
+	 */
+	template<std::uint32_t Cycles = detail::longest_tick>
+	void ticks() const
+	{
+		using namespace detail;
+		constexpr std::uint32_t fields = tick_fields(Cycles);
+		static_assert(fields != 0, "a tick period is 64 or 1024 cycles times 1 to 16");
+		// The counter's fields are written with the tick off: POSTINIT takes only then.
+		std::uint32_t const ctrl = reg(dwt_ctrl) & ~dwt_tick_fields;
+		ctrl_set.store(ctrl | fields, std::memory_order_relaxed); // published first, as in exceptions()
+		reg(dwt_ctrl) = ctrl;
+		reg(dwt_ctrl) = ctrl | (fields & ~dwt_cycevtena);
+		reg(dwt_ctrl) = ctrl | fields;
+	}
+
+private:
+	explicit session() = default; // explicit: not an aggregate in C++17, session{} does not compile
+
+	template<std::uint32_t TraceClock, std::uint32_t Baud>
+	friend std::optional<session> start();
+	friend struct detail::session_inspector; // Kymo's own tests (target/tests/include)
+
+	/// start() has given its session.
+	// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): the one session's guard
+	static inline std::atomic<bool> started{false};
+	/// Contract with the host (host/src/record.rs): the baud rate start() set,
+	/// 0 before.
+	// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): written by the program, read by the host
+	static inline std::atomic<std::uint32_t> swo_baud{0};
+	/// Contract with the host: DWT_CTRL as start(), exceptions() and ticks()
+	/// last left it, for the host to put back where a probe's connection
+	/// rewrites it (a J-Link does); 0 before start().
+	// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): written by the program, read by the host
+	static inline std::atomic<std::uint32_t> ctrl_set{0};
+};
+
+template<std::uint32_t TraceClock, std::uint32_t Baud>
+std::optional<session> start()
+{
+	using namespace detail;
+	constexpr std::uint32_t prescaler = tpiu_prescaler<TraceClock, Baud>();
+	if (session::started.exchange(true, std::memory_order_relaxed))
+		return std::nullopt; // the session was given: nothing touched
+	enable_cycle_counter();   // the DWT on and unlocked, its cycle counter running
+	reg(itm_lar) = itm_unlock;
+	set_prescaler(prescaler);
 	reg(tpiu_cspsr) = 1; // a one-bit port
-	reg(tpiu_acpr) = (config.trace_clock / config.baud) - 1;
 	reg(tpiu_sppr) = tpiu_nrz;
 	reg(tpiu_ffcr) = tpiu_formatter_off;
 	// A comparator keeps its function across a system reset: the trace of the
 	// program that ran before, freed.
-	for (unsigned n = 0; n < (reg(dwt_ctrl) >> dwt_numcomp_shift); ++n)
-		if (sends_trace(reg(comparator(n) + function_offset)))
+	for (std::uint32_t n = 0; n < (reg(dwt_ctrl) >> dwt_numcomp_shift); ++n)
+		if (sends_trace(function_register(n)))
 			reg(comparator(n) + function_offset) = 0;
 	// So does DWT_CTRL: its tick, the exceptions' trace, PC sampling, the
 	// event counters' and the synchronisation packets, off.
 	reg(dwt_ctrl) &= ~dwt_packet_fields;
-	ctrl_set.store(reg(dwt_ctrl), std::memory_order_relaxed);
-	reg(itm_tcr) = itm_itmena | itm_tsena | itm_txena;
-	swo_baud.store(config.baud, std::memory_order_relaxed);
-}
-
-/**
- * @brief Puts the anchor on the timestamp word of @p ring's slot 0, after
- *        start(). False, nothing set, before start() or when no comparator
- *        can send data values.
- *
- * start() is known by swo_baud: ITM_TCR, like the comparators, outlives a
- * system reset, and may hold what the program before it set.
- */
-template<std::size_t Slots, typename Clock>
-bool anchor(ring<Slots, Clock> const& ring)
-{
-	if (swo_baud.load(std::memory_order_relaxed) == 0)
-		return false;
-	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): the address a comparator matches
-	return detail::watch(reinterpret_cast<std::uintptr_t>(&ring.slots[0].words[0]), sizeof(std::uint32_t));
-}
-
-/**
- * @brief Sends every exception's entry, exit and return on SWO, each with a
- *        local timestamp, after start().
- *
- * The DWT traces all exceptions or none: SWO's load follows the program's
- * interrupts. A packet is about 6 bytes with its timestamp; at an 8 MHz core
- * and 1 kHz of interrupts, 8 MBd keeps up and 2 MBd delays more timestamps;
- * at 250 MHz, 12.5 MBd overflows (README, "Variables on SWO").
- */
-inline void exceptions()
-{
-	// Published before it is written: a host putting it back meanwhile
-	// writes what the program is about to.
-	std::uint32_t const ctrl = detail::reg(detail::dwt_ctrl) | detail::dwt_exctrcena;
-	ctrl_set.store(ctrl, std::memory_order_relaxed);
-	detail::reg(detail::dwt_ctrl) = ctrl;
-}
-
-/**
- * @brief Sends a tick on SWO every @p Cycles cycles, each with a local
- *        timestamp, after start(): a reference that needs no ring.
- *
- * The local timestamps between two ticks add up to @p Cycles, which lets the
- * host date and check SWO with neither the anchor nor the debug port.
- * @p Cycles is 64 or 1024 times 1 to 16. The default, 16384, the longest, keeps
- * the load lowest: a tick takes about 4 bytes with its timestamp, so the load
- * follows the core clock, 2 KB/s at 8 MHz and 60 KB/s at 250 MHz. A shorter
- * period cuts less of the stream around a loss.
- */
-template<std::uint32_t Cycles = detail::longest_tick>
-void ticks()
-{
-	using namespace detail;
-	constexpr std::uint32_t fields = tick_fields(Cycles);
-	static_assert(fields != 0, "a tick period is 64 or 1024 cycles times 1 to 16");
-	// The counter's fields are written with the tick off: POSTINIT takes only then.
-	std::uint32_t const ctrl = reg(dwt_ctrl) & ~dwt_tick_fields;
-	ctrl_set.store(ctrl | fields, std::memory_order_relaxed); // published first, as in exceptions()
-	reg(dwt_ctrl) = ctrl;
-	reg(dwt_ctrl) = ctrl | (fields & ~dwt_cycevtena);
-	reg(dwt_ctrl) = ctrl | fields;
-}
-
-/**
- * @brief Sends each write to @p variable on SWO, its value and a local
- *        timestamp; false when no comparator is left. A global of 1, 2 or 4
- *        bytes, aligned on its size.
- */
-template<typename Variable>
-bool watch(Variable const& variable)
-{
-	static_assert(std::is_trivially_copyable_v<Variable>, "the host reads the value's bytes");
-	static_assert(sizeof(Variable) == 1 || sizeof(Variable) == 2 || sizeof(Variable) == 4,
-	              "a comparator watches 1, 2 or 4 bytes");
-	static_assert(alignof(Variable) >= sizeof(Variable), "a comparator watches an address aligned on its size");
-	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): the address a comparator matches
-	return detail::watch(reinterpret_cast<std::uintptr_t>(&variable), sizeof(Variable));
+	session::ctrl_set.store(reg(dwt_ctrl), std::memory_order_relaxed);
+	reg(itm_tcr) = itm_on;
+	session::swo_baud.store(Baud, std::memory_order_relaxed); // published last
+	return session{};
 }
 
 } // namespace kymo::dwt

@@ -79,7 +79,6 @@ constexpr std::uint32_t swo_baud = KYMO_BOARD_SWO_BAUD;
 #else
 constexpr std::uint32_t swo_baud = 8'000'000;
 #endif
-static_assert(core_clock % swo_baud == 0, "the TPIU divides the core clock by a whole number");
 #ifdef KYMO_BOARD_NO_SWO
 constexpr bool swo_on = false;
 #else
@@ -371,16 +370,17 @@ void start_swo()
 	if constexpr (!swo_on)
 		return;
 	reg(dbgmcu_cr) |= (1u << 5) | (1u << 4); // TRACE_EN, TRACE_IOEN; TRACE_MODE 0: asynchronous
-	bool const early = kymo::dwt::anchor(trace_ring); // refused: SWO not started
-	kymo::dwt::start({.trace_clock = core_clock, .baud = swo_baud});
-	if (!early && kymo::dwt::anchor(trace_ring) && kymo::dwt::watch(g_position))
+	auto const swo = kymo::dwt::start<core_clock, swo_baud>();
+	// watch() before anchor() on purpose: the order has no effect, and board.py
+	// checks the anchor's comparator.
+	if (swo && swo->watch<&g_position>() && swo->anchor<&trace_ring>())
 	{
-		kymo::dwt::exceptions();
+		swo->exceptions();
 #ifdef KYMO_BOARD_INTERRUPTS_ON_SWO
 		kymo::disable(kymo::family::interrupts);
 #endif
 		if constexpr (ticks_on)
-			kymo::dwt::ticks();
+			swo->ticks();
 		g_dwt_started = 1;
 	}
 }

@@ -25,7 +25,7 @@ const SWO_CMD_GET_SPEED_INFO: u32 = 3;
 const SWO_CMD_GET_NUM_BYTES: u32 = 10;
 const SWO_CMD_SET_BUFFERSIZE_HOST: u32 = 20;
 const SWO_CMD_SET_BUFFERSIZE_EMU: u32 = 21;
-/// SWO as UART: NRZ, the encoding kymo::dwt::start() sets.
+/// SWO as UART: NRZ, the encoding kymo::dwt::start<TraceClock, Baud>() sets.
 const SWO_INTERFACE_UART: u32 = 0;
 /// The library's buffer of SWO bytes between two reads: 16 MiB holds more
 /// than a second of a 100 MBd line.
