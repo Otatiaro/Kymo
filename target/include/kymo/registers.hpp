@@ -35,9 +35,9 @@ constexpr std::uintptr_t dwt_ctrl = 0xE0001000;
 constexpr std::uint32_t dwt_cyccntena = 1U << 0; ///< the cycle counter running
 constexpr std::uintptr_t dwt_cyccnt = 0xE0001004;  ///< the cycle counter
 constexpr std::uintptr_t dwt_comp0 = 0xE0001020;   ///< comparator 0's DWT_COMPn
-constexpr std::uintptr_t dwt_comparator_stride = 16;
-constexpr std::uintptr_t dwt_mask_offset = 4;      ///< DWT_MASKn from DWT_COMPn, ARMv7-M only
-constexpr std::uintptr_t dwt_function_offset = 8;  ///< DWT_FUNCTIONn from DWT_COMPn
+constexpr std::uint32_t dwt_comparator_stride = 16;
+constexpr std::uint32_t dwt_mask_offset = 4;      ///< DWT_MASKn from DWT_COMPn, ARMv7-M only
+constexpr std::uint32_t dwt_function_offset = 8;  ///< DWT_FUNCTIONn from DWT_COMPn
 constexpr std::uintptr_t dwt_lar = 0xE0001FB0;     ///< the DWT's lock, which some Cortex-M7 have
 
 // Instrumentation Trace Macrocell
