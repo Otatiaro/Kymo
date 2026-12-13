@@ -693,6 +693,41 @@ fn watched_variables_are_named_and_read_from_the_elf() {
 }
 
 #[test]
+fn a_watched_member_is_named_by_its_object_and_read_as_its_type() {
+    let mut catalogue = catalogue();
+    catalogue.symbols = Symbols::of_members(
+        &[(0x2000_0300, 8, "app::axis")],
+        &[
+            (0x2000_0302, 0x2000_0300, "current", Reading::Signed(2)),
+            (0x2000_0304, 0x2000_0300, "steps", Reading::Unsigned(4)),
+        ],
+    );
+    let watch = |address, size| Watch {
+        comparator: 0,
+        address,
+        size,
+    };
+    let curve = |subject: &str| Curve {
+        subject: subject.to_owned(),
+        field: None,
+    };
+    let readings = readings(
+        &catalogue,
+        &[watch(0x2000_0302, 2), watch(0x2000_0304, 4), watch(0x2000_0306, 2)],
+    );
+    assert_eq!(
+        readings,
+        [
+            (curve("app::axis.current"), Reading::Signed(2)),
+            (curve("app::axis.steps"), Reading::Unsigned(4)),
+            // Inside the object, at no numeric member: by the offset, unsigned.
+            (curve("app::axis+0x6"), Reading::Unsigned(2)),
+        ]
+    );
+    assert_eq!(readings[0].1.read(&[0xfe, 0xff]), Some(Number::Integer(-2)));
+}
+
+#[test]
 fn without_the_anchor_nothing_is_dated() {
     let catalogue = catalogue();
     let anchor = (RING + SLOTS_OFFSET + 4) as u32;

@@ -26,12 +26,21 @@ struct Symbol {
     bases: Vec<(u64, String)>,
 }
 
+/// A numeric variable, or a numeric data member of a static object.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Numeric {
+    pub reading: Reading,
+    /// For a member: its object's address and its own name.
+    pub member: Option<(u64, String)>,
+}
+
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Symbols {
     functions: Vec<Symbol>,
     objects: Vec<Symbol>,
-    /// How each static variable of a numeric type reads, by address.
-    numbers: BTreeMap<u64, Reading>,
+    /// Each static variable of a numeric type, and each numeric data member
+    /// of a static object, by address.
+    numbers: BTreeMap<u64, Numeric>,
     /// The vector table the image starts from, by exception number: the
     /// handler of each exception, with its Thumb bit, and the initial stack
     /// pointer at 0.
@@ -41,11 +50,11 @@ pub struct Symbols {
 impl Symbols {
     /// The functions and objects of `file`, demangled; `bases` gives the base
     /// class subobjects of the objects, by address, as the DWARF describes
-    /// them, and `numbers` how its numeric variables read.
+    /// them, and `numbers` its numeric variables and members.
     pub fn read(
         file: &object::File,
         bases: &BTreeMap<u64, Vec<(u64, String)>>,
-        numbers: BTreeMap<u64, Reading>,
+        numbers: BTreeMap<u64, Numeric>,
     ) -> Self {
         let thumb = matches!(file.architecture(), object::Architecture::Arm);
         let mut symbols = Self {
@@ -113,7 +122,33 @@ impl Symbols {
                 .collect(),
             numbers: objects
                 .iter()
-                .map(|&(address, _, _, reading)| (address, reading))
+                .map(|&(address, _, _, reading)| (address, Numeric { reading, member: None }))
+                .collect(),
+            ..Self::default()
+        }
+    }
+
+    /// Symbols of `objects` alone, each its address, its size and its name,
+    /// and of their numeric `members`, each its address, its object's
+    /// address, its name and how it reads.
+    #[cfg(test)]
+    pub(crate) fn of_members(objects: &[(u64, u64, &str)], members: &[(u64, u64, &str, Reading)]) -> Self {
+        Self {
+            objects: objects
+                .iter()
+                .map(|&(address, size, name)| Symbol {
+                    address,
+                    size,
+                    name: name.to_owned(),
+                    bases: Vec::new(),
+                })
+                .collect(),
+            numbers: members
+                .iter()
+                .map(|&(address, object, name, reading)| {
+                    let member = Some((object, name.to_owned()));
+                    (address, Numeric { reading, member })
+                })
                 .collect(),
             ..Self::default()
         }
@@ -136,9 +171,17 @@ impl Symbols {
             .map(|symbol| symbol.address)
     }
 
-    /// How the numeric variable at `address` reads; none for another object.
+    /// How the numeric variable or member at `address` reads; none for
+    /// another object.
     pub fn number(&self, address: u64) -> Option<Reading> {
-        self.numbers.get(&address).copied()
+        self.numbers.get(&address).map(|number| number.reading)
+    }
+
+    /// The static object whose numeric data member is at `address`, by its
+    /// name, and the member's name; none for anything else.
+    pub fn member(&self, address: u64) -> Option<(String, &str)> {
+        let (object, member) = self.numbers.get(&address)?.member.as_ref()?;
+        Some((self.name(&Pointee::Other, *object)?, member.as_str()))
     }
 
     /// The address of the function that holds `address`, a Thumb address or
@@ -395,6 +438,21 @@ mod tests {
         assert_eq!(symbols.vector(4), None);
         assert_eq!(symbols.vector(0), None);
         assert_eq!(symbols.vector(5), None);
+    }
+
+    #[test]
+    fn a_member_is_named_with_its_object() {
+        let mut symbols = Symbols::of_members(
+            &[(0x2000, 8, "axis"), (0x2008, 4, "spindle")],
+            &[(0x2004, 0x2000, "steps", Reading::Signed(4))],
+        );
+        assert_eq!(symbols.member(0x2004), Some(("axis".to_owned(), "steps")));
+        assert_eq!(symbols.number(0x2004), Some(Reading::Signed(4)));
+        assert_eq!(symbols.member(0x2000), None);
+        assert_eq!(symbols.member(0x2008), None);
+        // An object whose name others share is told apart, its member too.
+        symbols.objects[0].name = "axis@0x00002000".to_owned();
+        assert_eq!(symbols.member(0x2004), Some(("axis@0x00002000".to_owned(), "steps")));
     }
 
     #[test]

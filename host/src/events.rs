@@ -12,7 +12,7 @@
 use crate::code::Code;
 use crate::interrupts::Interrupts;
 use crate::lines::Lines;
-use crate::symbols::Symbols;
+use crate::symbols::{Numeric, Symbols};
 use crate::target::Result;
 use crate::text::{self, Text};
 use crate::values::Reading;
@@ -365,8 +365,9 @@ struct DebugInfo {
     rings: Vec<Ring>,
     /// The base class subobjects of each static object, by address.
     bases: BTreeMap<u64, Vec<(u64, String)>>,
-    /// How each static variable of a numeric type reads, by address.
-    numbers: BTreeMap<u64, Reading>,
+    /// Each static variable of a numeric type, and each numeric data member
+    /// of a static object, by address.
+    numbers: BTreeMap<u64, Numeric>,
     /// The enumerators of each different `IRQn_Type`.
     irq_enumerations: Vec<Vec<(i64, String)>>,
     lines: Lines,
@@ -501,7 +502,7 @@ fn debug_info(file: &object::File, wanted: Vec<&str>) -> Result<DebugInfo> {
         let (unit, offset) = locate(&units, ty)?;
         if unit.entry(offset)?.tag() == gimli::DW_TAG_base_type {
             if let Some(reading) = Reading::of(&describe(&dwarf, unit, &names, offset, true)?) {
-                numbers.entry(address).or_insert(reading);
+                numbers.entry(address).or_insert(Numeric { reading, member: None });
             }
             continue;
         }
@@ -518,6 +519,12 @@ fn debug_info(file: &object::File, wanted: Vec<&str>) -> Result<DebugInfo> {
         base_classes(&units, &names, &definitions, name, 0, &mut found)?;
         if !found.is_empty() {
             bases.insert(address, found);
+        }
+        let mut fields = Vec::new();
+        numeric_members(&dwarf, &units, &names, &definitions, name, 0, &mut fields)?;
+        for (offset, member, reading) in fields {
+            let member = Some((address, member));
+            numbers.entry(address + offset).or_insert(Numeric { reading, member });
         }
     }
     rings.sort_by(|a, b| a.name.cmp(&b.name));
@@ -678,6 +685,70 @@ fn base_classes(
         };
         found.push((offset, base.clone()));
         base_classes(units, names, definitions, base, offset, found)?;
+    }
+    Ok(())
+}
+
+/// The numeric data members of the class `name`, by offset from `at`, name
+/// and reading, a base class's included, as one definition of the class gives
+/// them: what a comparator set on a member of a static object watches.
+fn numeric_members(
+    dwarf: &gimli::Dwarf<Slice>,
+    units: &[Unit],
+    names: &Names,
+    definitions: &BTreeMap<String, Vec<DebugInfoOffset>>,
+    name: &str,
+    at: u64,
+    found: &mut Vec<(u64, String, Reading)>,
+) -> Result<()> {
+    let Some(&definition) = definitions.get(name).and_then(|list| list.first()) else {
+        return Ok(());
+    };
+    let (unit, local) = locate(units, definition)?;
+    if !matches!(
+        unit.entry(local)?.tag(),
+        gimli::DW_TAG_structure_type | gimli::DW_TAG_class_type
+    ) {
+        return Ok(());
+    }
+    let mut tree = unit.entries_tree(Some(local))?;
+    let mut children = tree.root()?.children();
+    let mut bases = Vec::new();
+    while let Some(child) = children.next()? {
+        let entry = child.entry();
+        // A virtual base, or a member at no fixed offset, is left aside.
+        let offset = entry
+            .attr_value(gimli::DW_AT_data_member_location)
+            .map_or(Some(0), |value| value.udata_value());
+        let (Some(offset), Some(ty)) = (offset, entry.attr_value(gimli::DW_AT_type)) else {
+            continue;
+        };
+        let Some(ty) = reference(unit, ty)? else {
+            continue;
+        };
+        match entry.tag() {
+            gimli::DW_TAG_inheritance => bases.push((at + offset, ty)),
+            gimli::DW_TAG_member
+                if entry.attr(gimli::DW_AT_declaration).is_none() && entry.attr(gimli::DW_AT_bit_size).is_none() =>
+            {
+                let Some(member) = entry.attr_value(gimli::DW_AT_name) else {
+                    continue;
+                };
+                let member = dwarf.attr_string(unit, member)?.to_string_lossy().into_owned();
+                let (type_unit, type_offset) = locate(units, strip(units, ty)?)?;
+                if type_unit.entry(type_offset)?.tag() == gimli::DW_TAG_base_type
+                    && let Some(reading) = Reading::of(&describe(dwarf, type_unit, names, type_offset, true)?)
+                {
+                    found.push((at + offset, member, reading));
+                }
+            }
+            _ => {}
+        }
+    }
+    for (offset, base) in bases {
+        if let Some(base) = names.get(&strip(units, base)?) {
+            numeric_members(dwarf, units, names, definitions, base, offset, found)?;
+        }
     }
     Ok(())
 }

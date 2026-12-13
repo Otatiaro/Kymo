@@ -1056,16 +1056,20 @@ pub fn alone(catalogue: &Catalogue, dwt: &Dwt, bytes: &[u8], reads: &[Read], clo
 }
 
 /// The curve of each of `variables`, and how its samples read: as the ELF
-/// says at its address, else unsigned and named by the address.
+/// says at its address, a member of a static object named `object.member`,
+/// else unsigned and named by the address.
 fn readings(catalogue: &Catalogue, variables: &[Watch]) -> Vec<(Curve, Reading)> {
     variables
         .iter()
         .map(|watch| {
             let address = u64::from(watch.address);
-            let subject = catalogue
-                .symbols
-                .name(&Pointee::Other, address)
-                .unwrap_or_else(|| format!("{address:#010x}"));
+            let subject = match catalogue.symbols.member(address) {
+                Some((object, member)) => format!("{object}.{member}"),
+                None => catalogue
+                    .symbols
+                    .name(&Pointee::Other, address)
+                    .unwrap_or_else(|| format!("{address:#010x}")),
+            };
             let reading = catalogue
                 .symbols
                 .number(address)

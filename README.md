@@ -483,7 +483,7 @@ do not hold. On the STM32H523 measured (J-Link library V9.94), record with
 times, the trace clock off, and an access to the TPIU without that clock
 stalled the chip's debug bus until a power cycle. The J-Link's rate must be
 one it receives, within 3 %: `record` checks it against the probe's. Each watched variable is a curve named after
-its symbol and read as its type says: a `value` group of `kymo stats`, which
+its symbol, a member `object.member`, and read as its type says: a `value` group of `kymo stats`, which
 a rule of `kymo check` bounds with no `detail`. A sample is dated from the anchor before it; a
 stretch between two anchors whose SWO cycles disagree with the ring's, that
 holds an overflow, or that misses an anchor is a gap: its samples are dropped,
