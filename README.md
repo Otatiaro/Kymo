@@ -429,8 +429,8 @@ it returns false when no comparator is left. `watch()` takes one more
 comparator each, and returns false when none is left: `watch<&variable>()` a
 static variable, `watch<&object, &Type::member>()` a data member of a static
 object, of 1, 2 or 4 bytes; a local, a wider member, a member of a packed
-type or of another type does not compile, and neither does an element of an
-array. They are called in any
+type or of another type does not compile, and in C++17 neither does an
+element of an array (C++20 accepts it). They are called in any
 order, with the same comparators: `watch()` leaves the least capable one to
 the anchor as long as another is free, and takes the next least capable, as
 with `anchor()` called first.
