@@ -288,6 +288,23 @@ foreach(convention svdgenerator cmsis both)
 	endforeach()
 endforeach()
 
+# - members: the data members of a static object, watched by the DWT, named
+#   `object.member` and read as their types from the DWARF by kymo stats, on
+#   captures of SWO alone written with the image's ELF. The image does not run.
+foreach(cpu ${KYMO_CPUS})
+	foreach(level Og Os Os-lto)
+		set(name members-${cpu}-${level})
+		kymo_qemu_image(${name} ${cpu} ${level} SOURCES members/members.cpp)
+		if(KYMO_HOST AND Python3_EXECUTABLE)
+			add_test(NAME ${name} COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/members/members.py
+				--host ${KYMO_HOST} --nm ${KYMO_NM} --image $<TARGET_FILE:${name}>)
+		else()
+			add_test(NAME ${name} COMMAND ${CMAKE_COMMAND} -E echo "missing: KYMO_HOST or Python")
+			set_tests_properties(${name} PROPERTIES WILL_FAIL ON)
+		endif()
+	endforeach()
+endforeach()
+
 # - record-killed: the host killed while it records, amid the traffic or
 #   once the target is stopped, its capture read back up to where it was cut.
 foreach(cpu ${KYMO_CPUS})
