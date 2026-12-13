@@ -2,9 +2,9 @@
  * @file    misuse.cpp
  * @brief   A channel receives a kymo::record from the tracer alone, checked
  *          the same for every channel, ring or not. With no macro, the use
- *          the README shows compiles; each KYMO_TEST_<variant> is a misuse
- *          that must not compile (CMakeLists.txt gives the error each one
- *          must give).
+ *          the README shows compiles; each KYMO_TEST_VARIANT_<VARIANT> is a
+ *          misuse that must not compile (CMakeLists.txt gives the error each
+ *          one must give).
  */
 #include <kymo/kymo.hpp>
 
