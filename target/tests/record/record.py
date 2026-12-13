@@ -102,12 +102,19 @@ def resume(port: int, command: str = "cont") -> None:
 
 
 def symbol(image: str, name: str) -> int:
-    """The address of a function of an ELF32 little-endian image, from its symbol table."""
+    """The address of a function of an ELF32 little-endian image, from its symbol table.
+
+    A mangled nested name with no parameters, ending in E (_ZN4qemu4exitE,
+    qemu::exit's), stands for the function whatever its parameters' types:
+    one function of that name, else a LookupError.
+    """
+    any_parameters = name.startswith("_ZN") and name.endswith("E")
     with open(image, "rb") as file:
         elf = file.read()
     shoff, = struct.unpack_from("<I", elf, 0x20)
     shentsize, shnum = struct.unpack_from("<HH", elf, 0x2E)
     sections = [struct.unpack_from("<IIIIIIIIII", elf, shoff + i * shentsize) for i in range(shnum)]
+    found = set()
     for _, kind, _, _, offset, size, link, _, _, entsize in sections:
         if kind != 2:  # SHT_SYMTAB
             continue
@@ -115,9 +122,12 @@ def symbol(image: str, name: str) -> int:
         for at in range(offset, offset + size, entsize):
             name_at, value = struct.unpack_from("<II", elf, at)
             end = elf.index(b"\0", strings + name_at)
-            if elf[strings + name_at:end].decode() == name:
-                return value & ~1
-    raise LookupError(f"{image} has no symbol {name}")
+            candidate = elf[strings + name_at:end].decode()
+            if candidate == name or (any_parameters and candidate.startswith(name)):
+                found.add(value & ~1)
+    if len(found) != 1:
+        raise LookupError(f"{image} has {len(found)} functions {name}, not one")
+    return found.pop()
 
 
 class Gdb:
@@ -150,9 +160,9 @@ class Gdb:
         return int.from_bytes(bytes.fromhex(self.send(f"p{number:x}")), "little")
 
 
-# Where a test image ends the emulation: qemu::exit(int), out of line at
-# every optimisation level.
-EXIT = "_ZN4qemu4exitEi"
+# Where a test image ends the emulation: qemu::exit(, Kymo's or OpSy's,
+# whatever its parameter's type, out of line at every optimisation level.
+EXIT = "_ZN4qemu4exitE"
 
 
 class Recording:

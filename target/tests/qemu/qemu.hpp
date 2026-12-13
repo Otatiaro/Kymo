@@ -43,7 +43,7 @@ inline void write_unsigned(std::uint32_t value)
  * Out of line at every optimisation level: record.py halts the image on a
  * breakpoint at this function, before QEMU leaves.
  */
-[[noreturn, gnu::noinline]] inline void exit(int code) // external: OpSy's qemu::exit(int), the one name record.py halts on
+[[noreturn, gnu::noinline]] inline void exit(std::int32_t code)
 {
 	std::array<std::uint32_t, 2> const parameters{0x20026U, static_cast<std::uint32_t>(code)};   // ADP_Stopped_ApplicationExit
 	semihosting_call(0x20, parameters.data());
