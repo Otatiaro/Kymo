@@ -50,7 +50,10 @@ constexpr std::uintptr_t tpiu_acpr = 0xE0040010;
 constexpr std::uintptr_t tpiu_sppr = 0xE00400F0;
 constexpr std::uintptr_t tpiu_ffcr = 0xE0040304;
 
-/** @brief The register at @p address. */
+/**
+ * @brief The register at @p address. It exposes nothing an application's own
+ *        reinterpret_cast does not, and touches no state of Kymo's.
+ */
 [[nodiscard, gnu::always_inline]] inline std::uint32_t volatile& word_at(std::uintptr_t address) noexcept
 {
 	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr): a register at a fixed address
