@@ -11,6 +11,16 @@ recording into a timeline, statistics and rule checks on the host.
 > recording through a probe, decoding, statistics, rule checks and the timeline
 > work; formats still change without notice.
 
+> **Three rules every change answers to:**
+>
+> 1. **Keep it simple.**
+> 2. **Don't repeat yourself.**
+> 3. **Easy to use right, hard to use wrong.** The public interface holds what a
+>    user needs, never more: state is private, calls made in the wrong order or
+>    with wrong values do not compile wherever the type system can say so, and
+>    integers are fixed-width types (`std::uint32_t`, `std::int16_t`…), never
+>    `unsigned`, `int` or `long`.
+
 ## Principles
 
 - **Data flows from the target to the host only.** The host reads the trace
