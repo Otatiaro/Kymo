@@ -78,6 +78,11 @@ struct job
 	std::uint32_t size;
 };
 
+/// An empty application event: a packet with no payload.
+struct idle
+{
+};
+
 /// A scheduling event: to the ring.
 struct switched
 {
@@ -103,14 +108,14 @@ std::uint32_t next_time = 0;
 
 /**
  * @brief Checks the next packet: an event of @p Type whose payload is
- *        @p payload, at the next timestamp. The single byte of an empty
- *        event carries no value and is not compared.
+ *        @p payload's first @p Bytes, at the next timestamp. An empty event,
+ *        and the begin of one, has no payload: its packet is the header alone.
  */
-template<typename Type, typename Payload>
+template<typename Type, typename Payload, std::size_t Bytes = std::is_empty_v<Payload> ? 0 : sizeof(Payload)>
 void expect(Payload const& payload, char const* what)
 {
 	static_assert(sizeof(Payload) == sizeof(Type));
-	constexpr std::size_t size = packet_header + sizeof(Type);
+	constexpr std::size_t size = packet_header + Bytes;
 	if (sent_size - cursor < size)
 		fail(what);
 	std::array<std::byte, size> expected{};
@@ -118,9 +123,8 @@ void expect(Payload const& payload, char const* what)
 	next_time += 10;
 	std::memcpy(expected.data(), &id, sizeof id);
 	std::memcpy(&expected[2], &next_time, sizeof next_time);
-	std::memcpy(&expected[packet_header], &payload, sizeof(Payload));
-	constexpr std::size_t compared = std::is_empty_v<Type> ? packet_header : size;
-	if (std::memcmp(&sent[cursor], expected.data(), compared) != 0)
+	std::memcpy(&expected[packet_header], &payload, Bytes);
+	if (std::memcmp(&sent[cursor], expected.data(), size) != 0)
 		fail(what);
 	cursor += size;
 }
@@ -141,6 +145,9 @@ void test_main()
 	{
 		auto const open = trace::scope(first);
 	}
+	trace::begin(idle{});
+	trace::end<idle>();
+	trace::begin(idle{}, key);
 	trace::emit(switched{7});
 	kymo::disable(kymo::family::application);
 	trace::emit(second);
@@ -152,6 +159,10 @@ void test_main()
 	expect<kymo::end_of<job>>(kymo::end_of<job>{}, "end");
 	expect<kymo::begin_of<job>>(first, "scope's begin");
 	expect<kymo::end_of<job>>(kymo::end_of<job>{}, "scope's end");
+	expect<kymo::begin_of<idle>>(idle{}, "begin of an empty event");
+	expect<kymo::end_of<idle>>(kymo::end_of<idle>{}, "end of an empty event");
+	expect<kymo::keyed_begin_of<idle>, kymo::keyed_begin_of<idle>, sizeof key>(kymo::keyed_begin_of<idle>(key, idle{}),
+	                                                                           "begin of an empty event with a key: the key alone");
 	if (sent_size != cursor)
 		fail("a packet after the application family was disabled, or of another family");
 	if (inspect::write_index(os_ring) != 1)

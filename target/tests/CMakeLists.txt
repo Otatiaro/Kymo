@@ -161,6 +161,9 @@ foreach(cpu ${KYMO_CPUS})
 		# and the writer counts itself lapped.
 		kymo_qemu_test(emit-lap-${cpu}-${level} ${cpu} ${level} ICOUNT
 			SOURCES emit/lap.cpp qemu/preempt.cpp)
+		# An empty event, in each form, copies no byte of the stack into its
+		# slot: the key of a keyed one alone.
+		kymo_qemu_test(emit-empty-${cpu}-${level} ${cpu} ${level} SOURCES emit/empty.cpp)
 		# The control word: value from reset, filter by family, freeze, and
 		# enable() and disable() interrupted at every instruction.
 		kymo_qemu_test(control-${cpu}-${level} ${cpu} ${level} ICOUNT

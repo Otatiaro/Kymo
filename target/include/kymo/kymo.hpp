@@ -156,6 +156,25 @@ struct keyed_end_of
 	std::uint32_t kymo_key;
 };
 
+namespace detail
+{
+
+/** @brief Bytes a channel is given of a payload of @p Type: none of an empty
+ *         event, whose one byte holds no value, nor of the begin of one; the
+ *         key alone of a keyed begin of one, the rest being that byte and
+ *         padding. */
+template<typename Type>
+constexpr std::size_t payload_size = std::is_empty_v<Type> ? 0 : sizeof(Type);
+
+template<typename Event>
+constexpr std::size_t payload_size<begin_of<Event>> = payload_size<Event>;
+
+template<typename Event>
+constexpr std::size_t payload_size<keyed_begin_of<Event>> =
+	std::is_empty_v<Event> ? sizeof(std::uint32_t) : sizeof(keyed_begin_of<Event>);
+
+} // namespace detail
+
 /** @brief The tag a tracer's `channel` overloads take, one per family. */
 template<family Which>
 struct on
@@ -179,8 +198,9 @@ template<typename Type>
 class record
 {
 public:
-	/// Bytes of the payload: sizeof(Type); begin_of<Event> is laid out as Event.
-	static constexpr std::size_t size = sizeof(Type);
+	/// Bytes of the payload: sizeof(Type), but no byte of an empty event
+	/// (detail::payload_size); begin_of<Event> is laid out as Event.
+	static constexpr std::size_t size = detail::payload_size<Type>;
 
 	/// The type id of @p Type, as the host reads it.
 	[[nodiscard, gnu::always_inline]] std::uint16_t id() const noexcept { return detail::type_id<Type>(); }
@@ -303,7 +323,7 @@ namespace detail
  * @brief Emits @p event through @p Trace, refused at build time when it has
  *        padding, which a channel would copy from whatever the stack held:
  *        the one way an adapter emits, so that each event it emits is checked.
- *        An empty event is let through: a ring copies none of its one byte.
+ *        An empty event is let through: no channel is sent its one byte.
  */
 template<typename Trace, typename Event>
 [[gnu::always_inline]] inline void emit_unpadded(Event const& event)

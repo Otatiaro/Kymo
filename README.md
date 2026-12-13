@@ -326,7 +326,8 @@ void write(kymo::record<Type> const& record);
 ```
 
 The record gives the event's type id, `record.id()`, its size,
-`kymo::record<Type>::size`, a compile-time constant, and its bytes,
+`kymo::record<Type>::size`, a compile-time constant (0 for an empty event, the
+key alone for a keyed begin of one), and its bytes,
 `record.bytes()`. Nothing but the tracer makes a record, so an event that
 reaches a channel has passed the tracer's checks, whatever the channel. The
 bytes are valid until `write()` returns: a channel that sends later copies
