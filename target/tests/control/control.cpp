@@ -13,6 +13,8 @@
 
 #include "../test_trace.hpp"
 
+#include <ring_inspector.hpp>
+
 #include <atomic>
 #include <cstdint>
 
@@ -73,9 +75,9 @@ template<typename Event>
 void expect(Event const& event, bool recorded)
 {
 	++step;
-	std::uint32_t const before = trace_ring.write_index.load(std::memory_order_relaxed);
+	std::uint32_t const before = inspect::write_index(trace_ring);
 	trace::emit(event);
-	std::uint32_t const written = trace_ring.write_index.load(std::memory_order_relaxed) - before;
+	std::uint32_t const written = inspect::write_index(trace_ring) - before;
 	if (written != (recorded ? 1U : 0U))
 		fail(recorded ? "the event was not recorded" : "the event was recorded");
 }

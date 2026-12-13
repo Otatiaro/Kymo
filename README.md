@@ -95,6 +95,11 @@ kymo::enable_cycle_counter();   // once, at start
 trace::emit(sample{3, -42});
 ```
 
+A ring's state is its own: the program only writes to it, through `emit`.
+Its second parameter is its clock, whose static `now()` timestamps each event:
+`kymo::cycle_clock`, the DWT cycle counter, by default
+(`kymo::ring<256, my_clock>` for another).
+
 An event type may declare a text, which the host writes in place of its
 fields. It names each field, with `std::format`'s specifications; it is read
 from the DWARF and costs the target nothing:

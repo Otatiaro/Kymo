@@ -21,8 +21,9 @@
 #include "../qemu/qemu.hpp"
 
 #include <kymo/kymo.hpp>
+#include <ring_inspector.hpp>
+#include <test_clock.hpp>
 
-#include <atomic>
 #include <cstdint>
 
 struct moved
@@ -63,34 +64,21 @@ struct endless
 namespace
 {
 
-/// The ring the host drains, large enough to hold every event.
-kymo::ring<256> durations_ring;
+/// The ring the host drains, large enough to hold every event, on the test's clock.
+kymo::ring<256, test_clock> durations_ring;
 
-/// The test's clock, and the gap to the next event.
-std::uint32_t now;
+/// The gap to the next event.
 std::uint32_t gap;
-
-/** @brief Writes to durations_ring, each event at the test's clock. */
-struct clocked
-{
-	template<typename Event>
-	static void write(std::uint32_t type, std::uint32_t /*timestamp*/, Event const& event)
-	{
-		durations_ring.write(type, now, event);
-	}
-};
-
-clocked clocked_channel;
 
 } // namespace
 
-/** @brief Routes every family to the test's clocked channel. */
+/** @brief Routes every family to durations_ring. */
 struct trace : kymo::tracer<trace>
 {
 	template<kymo::family F>
 	static auto& channel(kymo::on<F> /*family*/)
 	{
-		return clocked_channel;
+		return durations_ring;
 	}
 };
 
@@ -108,8 +96,8 @@ struct mark
 mark next()
 {
 	gap += 10;
-	now += gap;
-	return {durations_ring.write_index.load(std::memory_order_relaxed), now};
+	test_clock::time += gap;
+	return {inspect::write_index(durations_ring), test_clock::time};
 }
 
 /// Reports the line of the event of type @p Event written at @p where.
@@ -118,10 +106,10 @@ void announce(mark where, char const* type, char const* text)
 {
 	qemu::write("event ");
 	qemu::write_unsigned(where.index);
-	if constexpr (kymo::slots_for<Event> > 1)
+	if constexpr (kymo::detail::slots_for<Event> > 1)
 	{
 		qemu::write("-");
-		qemu::write_unsigned(where.index + kymo::slots_for<Event> - 1);
+		qemu::write_unsigned(where.index + kymo::detail::slots_for<Event> - 1);
 	}
 	qemu::write(" ");
 	qemu::write_unsigned(where.at);

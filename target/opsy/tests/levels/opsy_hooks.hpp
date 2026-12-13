@@ -6,6 +6,7 @@
 #pragma once
 
 #include <opsy_trace.hpp>
+#include <ring_inspector.hpp>
 
 #include <kymo/opsy/hooks.hpp>
 
@@ -23,7 +24,7 @@ public:
 
 	static void fault(auto const& status, auto const& frame, std::uint32_t exc_return)
 	{
-		fault_index = trace_ring.write_index.load(std::memory_order_relaxed);
+		fault_index = inspect::write_index(trace_ring);
 		kymo::opsy::hooks<::trace>::fault(status, frame, exc_return);
 	}
 };

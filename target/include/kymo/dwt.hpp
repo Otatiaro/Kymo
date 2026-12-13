@@ -314,8 +314,8 @@ inline void start(swo config)
  * start() is known by swo_baud: ITM_TCR, like the comparators, outlives a
  * system reset, and may hold what the program before it set.
  */
-template<std::size_t Slots>
-bool anchor(ring<Slots> const& ring)
+template<std::size_t Slots, typename Clock>
+bool anchor(ring<Slots, Clock> const& ring)
 {
 	if (swo_baud.load(std::memory_order_relaxed) == 0)
 		return false;

@@ -25,11 +25,11 @@
 #include <kymo/freertos/trace.h>
 
 #include <fault_ring.hpp>
+#include <ring_inspector.hpp>
 #include <kymo/fault.hpp>
 #include <kymo_freertos_trace.hpp>
 
 #include <array>
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
 
@@ -246,7 +246,7 @@ void faulting_task(void* /*unused*/)
 
 extern "C"
 {
-void application_assert(char const* file, int line)
+void application_assert(char const* file, int line) // int: configASSERT passes __LINE__
 {
 	qemu::write("assertion failed: ");
 	qemu::write(file);
@@ -262,7 +262,7 @@ void application_assert(char const* file, int line)
  */
 [[gnu::used]] void application_fault(std::uint32_t* frame, std::uint32_t exc_return)
 {
-	last.index = trace_ring.write_index.load(std::memory_order_relaxed);
+	last.index = inspect::write_index(trace_ring);
 	kymo_freertos_fault(frame, exc_return);
 
 	last.frame_address = address_of(frame);

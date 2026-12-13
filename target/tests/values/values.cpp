@@ -14,9 +14,9 @@
 #include "../qemu/qemu.hpp"
 
 #include <kymo/kymo.hpp>
+#include <ring_inspector.hpp>
 
 #include <array>
-#include <atomic>
 #include <cstdint>
 #include <cstring>
 #include <limits>
@@ -59,34 +59,30 @@ struct batch
 namespace
 {
 
-/// The ring the host drains, large enough to hold every event.
-kymo::ring<2048> values_ring;
-
-/// The test's clock: each event 10 cycles after the previous one.
-std::uint32_t now;
-
-/** @brief Writes to values_ring, each event at the test's clock. */
-struct clocked
+/** @brief The test's clock: each event 10 cycles after the previous one. */
+struct stepping_clock
 {
-	template<typename Event>
-	static void write(std::uint32_t type, std::uint32_t /*timestamp*/, Event const& event)
+	static inline std::uint32_t time = 0; // NOLINT(cppcoreguidelines-avoid-non-const-global-variables): the clock's count
+
+	[[nodiscard]] static std::uint32_t now()
 	{
-		now += 10;
-		values_ring.write(type, now, event);
+		time += 10;
+		return time;
 	}
 };
 
-clocked clocked_channel;
+/// The ring the host drains, large enough to hold every event.
+kymo::ring<2048, stepping_clock> values_ring;
 
 } // namespace
 
-/** @brief Routes every family to the test's clocked channel. */
+/** @brief Routes every family to values_ring. */
 struct trace : kymo::tracer<trace>
 {
 	template<kymo::family F>
 	static auto& channel(kymo::on<F> /*family*/)
 	{
-		return clocked_channel;
+		return values_ring;
 	}
 };
 
@@ -135,7 +131,7 @@ void write_hex(std::uint64_t bits)
 	std::array<char, 19> text{'0', 'x'};   // the last one stays the terminator
 	for (std::size_t digit = 0; digit < 16; ++digit)
 	{
-		auto const nibble = static_cast<unsigned>(bits >> (4 * (15 - digit))) & 0xFU;
+		auto const nibble = static_cast<std::uint32_t>(bits >> (4 * (15 - digit))) & 0xFU;
 		text[2 + digit] = static_cast<char>(nibble < 10 ? '0' + nibble : 'a' + nibble - 10);
 	}
 	qemu::write(text.data());
@@ -145,7 +141,7 @@ void write_hex(std::uint64_t bits)
 void emitted()
 {
 	qemu::write("emit ");
-	qemu::write_unsigned(values_ring.write_index.load(std::memory_order_relaxed));
+	qemu::write_unsigned(inspect::write_index(values_ring));
 	qemu::write("\n");
 }
 

@@ -15,9 +15,9 @@
 #include "../qemu/qemu.hpp"
 
 #include <kymo/kymo.hpp>
+#include <ring_inspector.hpp>
 
 #include <array>
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
 
@@ -71,7 +71,7 @@ struct switched
 namespace
 {
 
-static_assert(kymo::slots_for<mark> == 1 && kymo::slots_for<sample> == 2 && kymo::slots_for<switched> == 1);
+static_assert(kymo::detail::slots_for<mark> == 1 && kymo::detail::slots_for<sample> == 2 && kymo::detail::slots_for<switched> == 1);
 
 /// Events of the sequence: app::ring takes 30 slots of its 32, os::ring 10 of its 16.
 constexpr std::uint32_t events = 20;
@@ -80,14 +80,14 @@ constexpr std::uint32_t events = 20;
 template<typename Ring, typename Event>
 void emitted(char const* ring_name, Ring& ring, Event const& event, char const* fields)
 {
-	std::uint32_t const index = ring.write_index.load(std::memory_order_relaxed);
+	std::uint32_t const index = inspect::write_index(ring);
 	trace::emit(event);
 	qemu::write("emitted ");
 	qemu::write(ring_name);
 	qemu::write(" ");
 	qemu::write_unsigned(index);
 	qemu::write(" ");
-	qemu::write_unsigned(kymo::slots_for<Event>);
+	qemu::write_unsigned(kymo::detail::slots_for<Event>);
 	qemu::write(" ");
 	qemu::write(fields);
 	qemu::write_unsigned(event.n);
@@ -98,14 +98,14 @@ void report(char const* name, Ring const& ring)
 {
 	constexpr std::array<char, 16> hex{'0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'};
 	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): the ring's bytes
-	auto const* const bytes = reinterpret_cast<unsigned char const volatile*>(&ring);
+	auto const* const bytes = reinterpret_cast<std::byte const volatile*>(&ring);
 	std::array<char, 3> text{};   // the last one stays the terminator
 	qemu::write("ring ");
 	qemu::write(name);
 	qemu::write(" ");
 	for (std::size_t n = 0; n < sizeof(Ring); ++n)
 	{
-		unsigned char const byte = bytes[n];   // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic): within the ring
+		auto const byte = static_cast<std::uint8_t>(bytes[n]);   // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic): within the ring
 		text[0] = hex[byte / 16U];
 		text[1] = hex[byte % 16U];
 		qemu::write(text.data());
@@ -139,7 +139,7 @@ void test_main()
 		}
 	}
 	qemu::write("slots ");
-	qemu::write_unsigned(offsetof(decltype(os::ring), slots));
+	qemu::write_unsigned(inspect::slots_offset<decltype(os::ring)>());
 	qemu::write("\n");
 	report("os::ring", os::ring);
 	report("app::ring", app::ring);

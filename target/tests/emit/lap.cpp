@@ -18,12 +18,14 @@
  *    came before the writer read the write index again, by zero after.
  *
  * The interrupt sweeps every instruction of the writer (preempt.hpp). The
- * write index starts short of 2^32, so the lap test wraps too.
+ * write index starts below 2^32, so the lap test wraps too.
  */
 #include "../qemu/preempt.hpp"
 #include "../qemu/qemu.hpp"
 
 #include "../test_trace.hpp"
+
+#include <ring_inspector.hpp>
 
 #include <array>
 #include <atomic>
@@ -46,8 +48,8 @@ struct large_event
 	std::array<std::uint32_t, 7> words;
 };
 
-static_assert(kymo::slots_for<lap_event> == 1);
-static_assert(kymo::slots_for<large_event> == 3);
+static_assert(kymo::detail::slots_for<lap_event> == 1);
+static_assert(kymo::detail::slots_for<large_event> == 3);
 
 constexpr std::uint32_t slots = ring_slots;
 constexpr std::uint32_t max_delay = 100000;
@@ -66,8 +68,14 @@ enum class landed : std::uint8_t
 std::uint32_t writer_index;   // the index the writer reserves
 landed volatile where;
 std::uint32_t lap_seq;
-using slot_bytes = std::array<unsigned char, sizeof(trace_ring.slots)>;
+using slot_bytes = std::array<std::byte, sizeof(inspect::slots(trace_ring))>;
 slot_bytes copy;
+
+/** @brief The bytes of the ring's slots, in @p out. */
+void copy_slots(slot_bytes& out)
+{
+	std::memcpy(out.data(), static_cast<void const*>(inspect::slots(trace_ring).data()), out.size());
+}
 
 [[noreturn]] void fail(char const* what, std::uint32_t delay)
 {
@@ -83,7 +91,7 @@ slot_bytes copy;
 bool same_as_copy()
 {
 	slot_bytes live{};
-	std::memcpy(live.data(), static_cast<void const*>(trace_ring.slots.data()), live.size());
+	copy_slots(live);
 	return live == copy;
 }
 
@@ -100,11 +108,11 @@ extern "C" [[gnu::noinline]] void write_large(std::uint32_t seq)
 
 void test_interrupt()
 {
-	std::uint32_t const index = trace_ring.write_index.load(std::memory_order_relaxed);
-	std::uint32_t const head = trace_ring.slots[writer_index % slots].header.load(std::memory_order_relaxed);
+	std::uint32_t const index = inspect::write_index(trace_ring);
+	std::uint32_t const head = inspect::slots(trace_ring)[writer_index % slots].header.load(std::memory_order_relaxed);
 	if (index == writer_index)
 		where = landed::before;
-	else if (head == ring_type::header(kymo::type_id<large_event>(), writer_index, true))
+	else if (head == inspect::header<ring_type>(kymo::type_id<large_event>(), writer_index, true))
 		where = landed::published;
 	else
 		where = landed::unpublished;
@@ -113,13 +121,13 @@ void test_interrupt()
 		trace::emit(lap_event{lap_seq, ~lap_seq});
 		++lap_seq;
 	}
-	std::memcpy(copy.data(), static_cast<void const*>(trace_ring.slots.data()), copy.size());
+	copy_slots(copy);
 }
 
 void test_main()
 {
 	preempt::calibrate();
-	trace_ring.write_index.store(0U - (3 * slots), std::memory_order_relaxed);
+	inspect::start_at(trace_ring, 0U - (3 * slots));
 
 	std::array<std::uint32_t, 4> seen{};
 	std::uint32_t published_counted = 0;
@@ -127,13 +135,13 @@ void test_main()
 	{
 		if (delay > max_delay)
 			fail("the writer outlasted every delay", delay);
-		writer_index = trace_ring.write_index.load(std::memory_order_relaxed);
-		std::uint32_t const lapped = trace_ring.lapped.load(std::memory_order_relaxed);
+		writer_index = inspect::write_index(trace_ring);
+		std::uint32_t const lapped = inspect::lapped(trace_ring);
 		where = landed::none;
 		preempt::call(delay, write_large, delay);
 		if (where == landed::none)
 			break;
-		std::uint32_t const counted = trace_ring.lapped.load(std::memory_order_relaxed) - lapped;
+		std::uint32_t const counted = inspect::lapped(trace_ring) - lapped;
 		bool const stale = !same_as_copy();
 		switch (where)
 		{

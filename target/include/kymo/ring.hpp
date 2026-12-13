@@ -39,6 +39,9 @@
  */
 #pragma once
 
+#include <kymo/clock.hpp>
+#include <kymo/type_id.hpp>
+
 #include <algorithm>
 #include <array>
 #include <atomic>
@@ -49,6 +52,18 @@
 #include <utility>
 
 namespace kymo
+{
+
+template<std::size_t Slots, typename Clock = cycle_clock>
+class ring;
+
+namespace dwt
+{
+template<std::size_t Slots, typename Clock>
+bool anchor(ring<Slots, Clock> const& ring);
+} // namespace dwt
+
+namespace detail
 {
 
 /// Bytes of a slot, as the host reads them.
@@ -69,26 +84,14 @@ struct slot
 };
 static_assert(sizeof(slot) == slot_size, "the host reads 16-byte slots");
 
-constexpr unsigned type_bits = 16;
+constexpr std::uint32_t type_bits = 16;
 constexpr std::uint32_t head_bit = 1U << type_bits;
-constexpr unsigned lap_shift = type_bits + 1;
+constexpr std::uint32_t lap_shift = type_bits + 1;
 constexpr std::uint32_t lap_mask = (1U << (32 - lap_shift)) - 1;
 
 /// Payload bytes in an event's first slot, and in each slot after it.
 constexpr std::size_t head_payload = sizeof(slot::words) - sizeof(std::uint32_t);
 constexpr std::size_t tail_payload = sizeof(slot::words);
-
-/** @brief The base-2 logarithm of @p n, a power of two. */
-constexpr unsigned log2_of(std::size_t n)
-{
-	unsigned bits = 0;
-	while (n > 1)
-	{
-		n >>= 1U;
-		++bits;
-	}
-	return bits;
-}
 
 /**
  * @brief Copies @p Size bytes from @p bytes to @p words, one copy per word.
@@ -99,7 +102,7 @@ constexpr unsigned log2_of(std::size_t n)
  * slots after it take a single copy each, which GCC does in fewer instructions.
  */
 template<std::size_t Size, std::size_t... Words>
-[[gnu::always_inline]] inline void copy_words(std::uint32_t* words, unsigned char const* bytes,
+[[gnu::always_inline]] inline void copy_words(std::uint32_t* words, std::byte const* bytes,
                                               std::index_sequence<Words...> /*words*/)
 {
 	constexpr std::size_t word = sizeof(std::uint32_t);
@@ -109,7 +112,7 @@ template<std::size_t Size, std::size_t... Words>
 
 /** @brief Copies @p Size bytes from @p bytes to @p words, one copy per word. */
 template<std::size_t Size>
-[[gnu::always_inline]] inline void copy_words(std::uint32_t* words, unsigned char const* bytes)
+[[gnu::always_inline]] inline void copy_words(std::uint32_t* words, std::byte const* bytes)
 {
 	copy_words<Size>(words, bytes, std::make_index_sequence<(Size + sizeof(std::uint32_t) - 1) / sizeof(std::uint32_t)>{});
 }
@@ -120,48 +123,52 @@ constexpr std::size_t slots_for = sizeof(Event) <= head_payload
 	? 1
 	: 1 + ((sizeof(Event) - head_payload + tail_payload - 1) / tail_payload);
 
+/// The ring's state, to Kymo's own tests: defined by them alone (target/tests/include).
+struct ring_inspector;
+
+} // namespace detail
+
 /**
  * @brief A ring, one of the channels events are written to. @p Slots is a
  *        power of two so the index wraps cleanly at 2^32 and a slot is found
- *        with a mask.
+ *        with a mask; @p Clock gives each event its timestamp, its static
+ *        `now()`, the DWT cycle counter by default.
  *
  * The host finds every object of this type in the ELF, reads @p Slots from the
  * template parameter and the layout from the DWARF: keep the fields in this
  * order. A ring at namespace scope is zeroed at reset: no slot looks written.
+ * The host reads static rings only: a ring is a global.
  */
-template<std::size_t Slots>
-struct ring
+template<std::size_t Slots, typename Clock>
+class ring
 {
 	static_assert(Slots >= 2 && (Slots & (Slots - 1)) == 0, "Slots must be a power of two");
-	static constexpr unsigned log2_slots = log2_of(Slots);
 
-	std::atomic<std::uint32_t> write_index{0};   ///< next index to reserve
-	std::atomic<std::uint32_t> lapped{0};        ///< writers lapped by the ring, modulo 2^32
-	std::array<slot, Slots> slots;
-
-	/** @brief The header of the slot at @p index. */
-	static constexpr std::uint32_t header(std::uint32_t type, std::uint32_t index, bool head)
+public:
+	/**
+	 * @brief Writes @p payload as an event of @p Type: its type id is
+	 *        @p Type's, its timestamp the clock's. @p Payload is @p Type but
+	 *        for a duration's begin, whose payload is the event it opens.
+	 *        Safe from any priority, any context.
+	 */
+	template<typename Type, typename Payload = Type>
+	[[gnu::always_inline]] void write(Payload const& payload)
 	{
-		std::uint32_t const lap = ((index >> log2_slots) + 1) & lap_mask;
-		return type | (head ? head_bit : 0) | (lap << lap_shift);
-	}
-
-	/** @brief Writes @p event. Safe from any priority, any context. */
-	template<typename Event>
-	[[gnu::always_inline]] void write(std::uint32_t type, std::uint32_t timestamp, Event const& event)
-	{
-		static_assert(std::is_trivially_copyable_v<Event>, "an event is copied byte for byte");
-		constexpr std::size_t count = slots_for<Event>;
+		static_assert(std::is_trivially_copyable_v<Payload>, "an event is copied byte for byte");
+		static_assert(std::is_standard_layout_v<ring>, "the host reads the layout from the DWARF");
+		constexpr std::size_t count = detail::slots_for<Payload>;
 		static_assert(count <= Slots, "the event does not fit in the ring");
 
+		std::uint32_t const type = type_id_word<Type>();
+		std::uint32_t const timestamp = Clock::now();
 		std::uint32_t const index = write_index.fetch_add(count, std::memory_order_relaxed);
-		slot& first = slots[index & (Slots - 1)];
+		detail::slot& first = slots[index & (Slots - 1)];
 		// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): an event is copied byte for byte, which aliasing allows
-		auto const* const bytes = reinterpret_cast<unsigned char const*>(&event);
+		auto const* const bytes = reinterpret_cast<std::byte const*>(&payload);
 
 		first.words[0] = timestamp;
-		copy_words<std::min(sizeof(Event), head_payload)>(&first.words[1], bytes);
-		write_tails<Event>(type, index, bytes, std::make_index_sequence<count - 1>{});
+		detail::copy_words<std::min(sizeof(Payload), detail::head_payload)>(&first.words[1], bytes);
+		write_tails<Payload>(type, index, bytes, std::make_index_sequence<count - 1>{});
 		first.header.store(header(type, index, true), std::memory_order_release);
 		// Keeps the read below after the store above: a writer lapped before
 		// its last write is never missed.
@@ -171,29 +178,47 @@ struct ring
 	}
 
 private:
+	// std::countr_zero is C++20; Kymo is C++17, on GCC or Clang.
+	static constexpr auto log2_slots = static_cast<std::uint32_t>(__builtin_ctz(Slots));
+
+	std::atomic<std::uint32_t> write_index{0};   ///< next index to reserve
+	std::atomic<std::uint32_t> lapped{0};        ///< writers lapped by the ring, modulo 2^32
+	std::array<detail::slot, Slots> slots;
+
+	/** @brief The header of the slot at @p index, @p type an id from type_id_word(), below 2^16. */
+	static constexpr std::uint32_t header(std::uint32_t type, std::uint32_t index, bool head)
+	{
+		std::uint32_t const lap = ((index >> log2_slots) + 1) & detail::lap_mask;
+		return type | (head ? detail::head_bit : 0) | (lap << detail::lap_shift);
+	}
+
 	/** @brief Fills and publishes the slots after the first, one per @p Tails
 	 *         (none for a one-slot event). */
-	template<typename Event, std::size_t... Tails>
+	template<typename Payload, std::size_t... Tails>
 	[[gnu::always_inline]] void write_tails([[maybe_unused]] std::uint32_t type, [[maybe_unused]] std::uint32_t index,
-	                                        [[maybe_unused]] unsigned char const* bytes,
+	                                        [[maybe_unused]] std::byte const* bytes,
 	                                        std::index_sequence<Tails...> /*tails*/)
 	{
-		(write_tail<Event, Tails + 1>(type, index, bytes), ...);
+		(write_tail<Payload, Tails + 1>(type, index, bytes), ...);
 	}
 
 	/** @brief Fills and publishes slot @p I of the event whose first index is
 	 *         @p index, I > 0. */
-	template<typename Event, std::size_t I>
-	[[gnu::always_inline]] void write_tail(std::uint32_t type, std::uint32_t index, unsigned char const* bytes)
+	template<typename Payload, std::size_t I>
+	[[gnu::always_inline]] void write_tail(std::uint32_t type, std::uint32_t index, std::byte const* bytes)
 	{
-		constexpr std::size_t offset = head_payload + ((I - 1) * tail_payload);
-		constexpr std::size_t left = sizeof(Event) - offset;
+		constexpr std::size_t offset = detail::head_payload + ((I - 1) * detail::tail_payload);
+		constexpr std::size_t left = sizeof(Payload) - offset;
 		std::uint32_t const tail_index = index + I;
-		slot& next = slots[tail_index & (Slots - 1)];
+		detail::slot& next = slots[tail_index & (Slots - 1)];
 		// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic): the event's bytes, past those already copied
-		std::memcpy(next.words.data(), bytes + offset, std::min(left, tail_payload));
+		std::memcpy(next.words.data(), bytes + offset, std::min(left, detail::tail_payload));
 		next.header.store(header(type, tail_index, false), std::memory_order_release);
 	}
+
+	template<std::size_t S, typename C>
+	friend bool dwt::anchor(ring<S, C> const&); // the address of slot 0's timestamp
+	friend struct detail::ring_inspector;
 };
 
 } // namespace kymo

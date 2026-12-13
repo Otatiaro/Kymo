@@ -10,17 +10,17 @@
  * or family::application. The control word enables families one by one, and
  * kymo::freeze() stops everything.
  *
- * A channel is anything with a `write(type, timestamp, event)`; a ring
- * (ring.hpp) is the channel the host drains through the debug port. The
- * application declares its channels and routes each family to one by
- * overloading `channel`; tracer gives it `emit`:
+ * A channel is a ring (ring.hpp), which the host drains through the debug
+ * port, or anything with the same `write<Type>(payload)`. The application
+ * declares its channels and routes each family to one by overloading
+ * `channel`; tracer gives it `emit`:
  *
  *     inline kymo::ring<256> os;
- *     inline uart_channel serial;
+ *     inline kymo::ring<64> app;
  *
  *     struct trace : kymo::tracer<trace>
  *     {
- *         static auto& channel(kymo::on<kymo::family::application>) { return serial; }
+ *         static auto& channel(kymo::on<kymo::family::application>) { return app; }
  *         template<kymo::family F>
  *         static auto& channel(kymo::on<F>) { return os; }
  *     };
@@ -42,13 +42,14 @@
  * The wire carries begin_of<Event>, end_of<Event>, keyed_begin_of<Event> and
  * keyed_end_of<Event>; the host pairs them by their names in the DWARF.
  *
- * Timestamps come from the DWT cycle counter, which the program runs with
- * kymo::enable_cycle_counter() (DEMCR.TRCENA, DWT_CTRL.CYCCNTENA). Reading it
- * needs privilege: an unprivileged thread (FreeRTOS-MPU, Zephyr's user mode)
- * that emits faults.
+ * A ring's timestamps come from its clock, by default the DWT cycle counter
+ * (clock.hpp), which the program runs with kymo::enable_cycle_counter()
+ * (DEMCR.TRCENA, DWT_CTRL.CYCCNTENA). Reading it needs privilege: an
+ * unprivileged thread (FreeRTOS-MPU, Zephyr's user mode) that emits faults.
  */
 #pragma once
 
+#include <kymo/clock.hpp>     // IWYU pragma: export
 #include <kymo/control.hpp>   // IWYU pragma: export
 #include <kymo/ring.hpp>      // IWYU pragma: export
 #include <kymo/type_id.hpp>   // IWYU pragma: export
@@ -58,9 +59,6 @@
 
 namespace kymo
 {
-
-/// Address of DWT_CYCCNT, the cycle counter (ARMv7-M and ARMv8-M).
-constexpr std::uintptr_t dwt_cyccnt = 0xE0001004;
 
 /**
  * @brief Runs the DWT cycle counter, which the timestamps read: called once,
@@ -85,8 +83,7 @@ inline void enable_cycle_counter()
 /** @brief The DWT cycle counter. */
 [[gnu::always_inline]] inline std::uint32_t timestamp()
 {
-	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr): a register at a fixed address
-	return *reinterpret_cast<std::uint32_t const volatile*>(dwt_cyccnt);
+	return cycle_clock::now();
 }
 
 /** @brief Opens a duration of @p Event, its fields those of @p event. */
@@ -202,7 +199,7 @@ struct tracer
 
 private:
 	/**
-	 * @brief Writes @p payload under the type id of @p Type, to the channel of
+	 * @brief Writes @p payload as an event of @p Type, to the channel of
 	 *        @p Type's family, unless that family is disabled or the trace frozen.
 	 */
 	template<typename Type, typename Payload>
@@ -210,7 +207,7 @@ private:
 	{
 		if ((control.load(std::memory_order_relaxed) & bit(family_of<Type>)) == 0)
 			return;
-		Trace::channel(on<family_of<Type>>{}).write(type_id_word<Type>(), timestamp(), payload);
+		Trace::channel(on<family_of<Type>>{}).template write<Type>(payload);
 	}
 
 	tracer() = default;

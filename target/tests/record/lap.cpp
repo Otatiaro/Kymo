@@ -37,6 +37,8 @@
 
 #include "../test_trace.hpp"
 
+#include <ring_inspector.hpp>
+
 #include <array>
 #include <atomic>
 #include <cstdint>
@@ -92,7 +94,7 @@ void wait(std::uint32_t rounds)
 
 extern "C" [[gnu::noinline]] void write_event(std::uint32_t n)
 {
-	emit_numbered(n, trace_ring.write_index.load(std::memory_order_relaxed));
+	emit_numbered(n, inspect::write_index(trace_ring));
 }
 
 /// Whether the resumed writer has changed a word of the slots it reserved.
@@ -100,7 +102,7 @@ bool overwritten()
 {
 	for (std::uint32_t k = 0; k < max_slots; ++k)
 	{
-		kymo::slot const& now = trace_ring.slots[(writer_index + k) % slots];
+		kymo::detail::slot const& now = inspect::slots(trace_ring)[(writer_index + k) % slots];
 		if (now.header.load(std::memory_order_relaxed) != before[k].header
 		    || now.words[0] != before[k].words[0] || now.words[1] != before[k].words[1]
 		    || now.words[2] != before[k].words[2])
@@ -134,26 +136,26 @@ void test_interrupt()
 		step_on();
 		return;
 	}
-	if (trace_ring.write_index.load(std::memory_order_relaxed) == writer_index)
+	if (inspect::write_index(trace_ring) == writer_index)
 	{
 		step_on();   // not reserved yet: on to the reservation
 		return;
 	}
-	std::uint32_t const head = trace_ring.slots[writer_index % slots].header.load(std::memory_order_relaxed);
-	if (head == ring_type::header(writer_type, writer_index, true))
+	std::uint32_t const head = inspect::slots(trace_ring)[writer_index % slots].header.load(std::memory_order_relaxed);
+	if (head == inspect::header<ring_type>(writer_type, writer_index, true))
 		return;
 	for (std::uint32_t i = 0; i < held_events; ++i)
 	{
 		trace::emit(held{
-			trace_ring.write_index.load(std::memory_order_relaxed),
-			trace_ring.lapped.load(std::memory_order_relaxed),
+			inspect::write_index(trace_ring),
+			inspect::lapped(trace_ring),
 		});
 		if (i < held_events - (slots - 1))
 			wait(hold_pause);
 	}
 	for (std::uint32_t k = 0; k < max_slots; ++k)
 	{
-		kymo::slot const& now = trace_ring.slots[(writer_index + k) % slots];
+		kymo::detail::slot const& now = inspect::slots(trace_ring)[(writer_index + k) % slots];
 		before[k].header = now.header.load(std::memory_order_relaxed);
 		for (std::uint32_t w = 0; w < 3; ++w)
 			before[k].words[w] = now.words[w];
@@ -169,7 +171,7 @@ void test_main()
 	preempt::calibrate();
 	for (std::uint32_t n = 0;; ++n)
 	{
-		writer_index = trace_ring.write_index.load(std::memory_order_relaxed);
+		writer_index = inspect::write_index(trace_ring);
 		writer_type = type_of(n);
 		if (n % hold_every != 0)
 		{

@@ -80,10 +80,10 @@ struct words_1
 };
 
 #ifndef KYMO_COST_BASELINE
-static_assert(kymo::slots_for<slots_1> == 1);
-static_assert(kymo::slots_for<slots_2> == 2);
-static_assert(kymo::slots_for<slots_3> == 3);
-static_assert(kymo::slots_for<slots_4> == 4);
+static_assert(kymo::detail::slots_for<slots_1> == 1);
+static_assert(kymo::detail::slots_for<slots_2> == 2);
+static_assert(kymo::detail::slots_for<slots_3> == 3);
+static_assert(kymo::detail::slots_for<slots_4> == 4);
 static_assert(sizeof(kymo::begin_of<slots_1>) == sizeof(slots_1));
 static_assert(sizeof(kymo::end_of<slots_1>) == sizeof(empty));
 static_assert(sizeof(kymo::keyed_begin_of<slots_1>) == sizeof(words_3));

@@ -94,7 +94,7 @@ function(kymo_qemu_image name cpu level)
 	add_executable(${name} ${arg_SOURCES} qemu/startup.cpp)
 	set_target_properties(${name} PROPERTIES SUFFIX ".elf"
 		LINK_DEPENDS "${script};${CMAKE_CURRENT_SOURCE_DIR}/qemu/sections.ld")
-	target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include)
+	target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include ${CMAKE_CURRENT_SOURCE_DIR}/include)
 	target_compile_definitions(${name} PRIVATE ${arg_DEFINITIONS})
 	if(COMMAND kymo_clang_headers)
 		kymo_clang_headers(${cpu} headers)
