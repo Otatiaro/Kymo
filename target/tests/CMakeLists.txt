@@ -477,6 +477,14 @@ while(fault_misuse_errors)
 	endif()
 endwhile()
 
+# A fault with no current task (OpSy before its first task) reads no word of
+# the stack: the frame alone, where a stack of unknown bounds is searched.
+foreach(cpu ${KYMO_CPUS})
+	foreach(level Og Os O2)
+		kymo_qemu_test(fault-no-task-${cpu}-${level} ${cpu} ${level} SOURCES fault/no_task.cpp)
+	endforeach()
+endforeach()
+
 # - record-lap: writers held for more than a lap while the host records,
 #   which follows (it reads each held writer before the lap) or falls behind
 #   (the lap comes between two of its reads).
