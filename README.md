@@ -88,9 +88,10 @@ and gives up what a check gave:
   again, or none of the checks;
 - a channel's generic `write()` made private, `kymo::tracer` its friend: it
   is given the record in place of the event ([Channels](#channels));
-- defining `kymo::detail::ring_inspector` or
+- defining `kymo::detail::ring_inspector`,
+  `kymo::detail::control_inspector` or
   `kymo::dwt::detail::session_inspector`, the readers of Kymo's own tests: it
-  reaches a ring's or the session's private state;
+  reaches a ring's, the control word's or the session's private state;
 - keeping a `kymo::record`, or its address, past `write()`: undefined
   behaviour, which nothing detects.
 
