@@ -99,7 +99,8 @@ struct frame_registers
 };
 
 /// The stack of the task a fault's frame may be on: @p size bytes up from
-/// @p base, its lowest address. task_stack{}, no task, holds no frame.
+/// @p base, its lowest address. With no task, there is no task_stack: the
+/// capture without one takes the stack as unknown.
 struct task_stack
 {
 	void const* base;
@@ -109,17 +110,17 @@ struct task_stack
 /**
  * @brief The fault the core is handling, its frame's @p registers at
  *        @p frame, entered with @p exc_return. On the process stack, the
- *        frame is on a task's stack whose bounds are not known: the
- *        fault_search_words words above it are read whatever they are, and
- *        the application keeps them readable (FreeRTOS).
+ *        frame is on a stack whose bounds are not known (FreeRTOS, or OpSy
+ *        with no current task): the fault_search_words words above it are
+ *        read whatever they are, and the application keeps them readable.
  */
 [[nodiscard]] inline fault capture_fault(frame_registers const& registers, void const* frame, std::uint32_t exc_return) noexcept;
 
 /**
  * @brief The fault the core is handling, its frame's @p registers at
  *        @p frame, entered with @p exc_return. On the process stack, the
- *        frame is in @p stack, the current task's, or task_stack{} when there
- *        is none: searched only if it lies inside.
+ *        frame is in @p stack, the current task's: searched only if it lies
+ *        inside.
  */
 [[nodiscard]] inline fault capture_fault(frame_registers const& registers, void const* frame, std::uint32_t exc_return,
                                          task_stack stack) noexcept;
