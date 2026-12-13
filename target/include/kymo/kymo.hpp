@@ -296,4 +296,23 @@ private:
 	friend Trace;
 };
 
+namespace detail
+{
+
+/**
+ * @brief Emits @p event through @p Trace, refused at build time when it has
+ *        padding, which a channel would copy from whatever the stack held:
+ *        the one way an adapter emits, so that each event it emits is checked.
+ *        An empty event is let through.
+ */
+template<typename Trace, typename Event>
+[[gnu::always_inline]] inline void emit_unpadded(Event const& event)
+{
+	static_assert(std::is_empty_v<Event> || std::has_unique_object_representations_v<Event>,
+	              "an adapter's event has no padding: every byte is a field's");
+	Trace::emit(event);
+}
+
+} // namespace detail
+
 } // namespace kymo

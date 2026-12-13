@@ -276,12 +276,4 @@ struct isr_exit
 	std::uint32_t exception; ///< IPSR
 };
 
-static_assert(kymo::detail::unpadded<starting, task_create, task_delete, task_switched_in, task_priority_set,
-                                     task_priority_inherit, task_priority_disinherit, moved_task_to_ready_state,
-                                     task_delay, task_delay_until, task_suspend, task_resume, blocking_on_queue_receive,
-                                     blocking_on_queue_send, blocking_on_queue_peek, task_notify_take_block,
-                                     task_notify_wait_block, event_group_sync_block, event_group_wait_bits_block,
-                                     blocking_on_stream_buffer_send, blocking_on_stream_buffer_receive, queue_send,
-                                     task_notify, mutex_taken, mutex_released, mutex_blocked, isr_enter, isr_exit>());
-
 } // namespace kymo::freertos

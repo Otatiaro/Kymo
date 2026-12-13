@@ -17,6 +17,7 @@
 #include <kymo/fault.hpp>
 #include <kymo/freertos/events.hpp>
 #include <kymo/freertos/trace.h>
+#include <kymo/kymo.hpp>
 #include <kymo/registers.hpp>
 
 #include <kymo_freertos_trace.hpp>
@@ -31,13 +32,24 @@ static_assert(sizeof(UBaseType_t) == sizeof(std::uint32_t), "the Kymo FreeRTOS a
 
 namespace kymo::freertos
 {
+namespace
+{
+
+/// The adapter's one way out: each event it emits is checked for padding.
+template<typename Event>
+[[gnu::always_inline]] inline void emit(Event const& event)
+{
+	kymo::detail::emit_unpadded<trace>(event);
+}
+
+} // namespace
 
 extern "C"
 {
 
 void kymo_freertos_starting(task_t idle)
 {
-	trace::emit(starting{configCPU_CLOCK_HZ, idle});
+	emit(starting{configCPU_CLOCK_HZ, idle});
 }
 
 // name: the kernel's pcTaskName, char: text, which the host reads as text.
@@ -45,140 +57,140 @@ void kymo_freertos_task_create(task_t task, std::uint32_t priority, char const* 
 {
 	task_create event{task, priority, {}};
 	std::copy_n(name, configMAX_TASK_NAME_LEN, event.name.begin()); // the rest of the last word stays zero
-	trace::emit(event);
+	emit(event);
 }
 
 void kymo_freertos_task_delete(task_t task)
 {
-	trace::emit(task_delete{task});
+	emit(task_delete{task});
 }
 
 void kymo_freertos_task_switched_in(task_t task)
 {
-	trace::emit(task_switched_in{task});
+	emit(task_switched_in{task});
 }
 
 void kymo_freertos_task_priority_set(task_t task, std::uint32_t priority)
 {
-	trace::emit(task_priority_set{task, priority});
+	emit(task_priority_set{task, priority});
 }
 
 void kymo_freertos_task_priority_inherit(task_t task, std::uint32_t priority)
 {
-	trace::emit(task_priority_inherit{task, priority});
+	emit(task_priority_inherit{task, priority});
 }
 
 void kymo_freertos_task_priority_disinherit(task_t task, std::uint32_t priority)
 {
-	trace::emit(task_priority_disinherit{task, priority});
+	emit(task_priority_disinherit{task, priority});
 }
 
 void kymo_freertos_moved_task_to_ready_state(task_t task)
 {
-	trace::emit(moved_task_to_ready_state{task});
+	emit(moved_task_to_ready_state{task});
 }
 
 void kymo_freertos_task_delay(std::uint32_t ticks)
 {
-	trace::emit(task_delay{ticks});
+	emit(task_delay{ticks});
 }
 
 void kymo_freertos_task_delay_until(std::uint32_t time)
 {
-	trace::emit(task_delay_until{time});
+	emit(task_delay_until{time});
 }
 
 void kymo_freertos_task_suspend(task_t task)
 {
-	trace::emit(task_suspend{task});
+	emit(task_suspend{task});
 }
 
 void kymo_freertos_task_resume(task_t task)
 {
-	trace::emit(task_resume{task});
+	emit(task_resume{task});
 }
 
 void kymo_freertos_blocking_on_queue_receive(queue_t queue)
 {
-	trace::emit(blocking_on_queue_receive{queue});
+	emit(blocking_on_queue_receive{queue});
 }
 
 void kymo_freertos_blocking_on_queue_send(queue_t queue)
 {
-	trace::emit(blocking_on_queue_send{queue});
+	emit(blocking_on_queue_send{queue});
 }
 
 void kymo_freertos_blocking_on_queue_peek(queue_t queue)
 {
-	trace::emit(blocking_on_queue_peek{queue});
+	emit(blocking_on_queue_peek{queue});
 }
 
 void kymo_freertos_task_notify_take_block(std::uint32_t index)
 {
-	trace::emit(task_notify_take_block{index});
+	emit(task_notify_take_block{index});
 }
 
 void kymo_freertos_task_notify_wait_block(std::uint32_t index)
 {
-	trace::emit(task_notify_wait_block{index});
+	emit(task_notify_wait_block{index});
 }
 
 // NOLINTBEGIN(cppcoreguidelines-pro-type-const-cast)
 void kymo_freertos_event_group_sync_block(event_group_t group)
 {
-	trace::emit(event_group_sync_block{group});
+	emit(event_group_sync_block{group});
 }
 
 void kymo_freertos_event_group_wait_bits_block(event_group_t group)
 {
-	trace::emit(event_group_wait_bits_block{group});
+	emit(event_group_wait_bits_block{group});
 }
 
 void kymo_freertos_blocking_on_stream_buffer_send(stream_buffer_t stream)
 {
-	trace::emit(blocking_on_stream_buffer_send{stream});
+	emit(blocking_on_stream_buffer_send{stream});
 }
 
 void kymo_freertos_blocking_on_stream_buffer_receive(stream_buffer_t stream)
 {
-	trace::emit(blocking_on_stream_buffer_receive{stream});
+	emit(blocking_on_stream_buffer_receive{stream});
 }
 // NOLINTEND(cppcoreguidelines-pro-type-const-cast)
 
 void kymo_freertos_queue_send(queue_t queue)
 {
-	trace::emit(queue_send{queue});
+	emit(queue_send{queue});
 }
 
 void kymo_freertos_task_notify(task_t task)
 {
-	trace::emit(task_notify{task});
+	emit(task_notify{task});
 }
 
 void kymo_freertos_mutex_taken(queue_t mutex)
 {
-	trace::emit(mutex_taken{mutex});
+	emit(mutex_taken{mutex});
 }
 
 void kymo_freertos_mutex_released(queue_t mutex)
 {
-	trace::emit(mutex_released{mutex});
+	emit(mutex_released{mutex});
 }
 
 void kymo_freertos_mutex_blocked(queue_t mutex)
 {
-	trace::emit(mutex_blocked{mutex});
+	emit(mutex_blocked{mutex});
 }
 
 void kymo_freertos_isr_enter()
 {
 	std::uint32_t const number = kymo::detail::ipsr();
-	trace::emit(isr_enter{number, kymo::detail::handler_of(number)});
+	emit(isr_enter{number, kymo::detail::handler_of(number)});
 }
 
 void kymo_freertos_isr_exit()
 {
-	trace::emit(isr_exit{kymo::detail::ipsr()});
+	emit(isr_exit{kymo::detail::ipsr()});
 }
 
 void kymo_freertos_fault(std::uint32_t const* frame, std::uint32_t exc_return)
@@ -188,7 +200,7 @@ void kymo_freertos_fault(std::uint32_t const* frame, std::uint32_t exc_return)
 	// NOLINTBEGIN(cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers): the frame the core stacked, in its order
 	kymo::detail::frame_registers const registers{frame[0], frame[1], frame[2], frame[3], frame[4], frame[5], frame[6], frame[7]};
 	// NOLINTEND(cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
-	trace::emit(kymo::detail::capture_fault(registers, frame, exc_return));
+	emit(kymo::detail::capture_fault(registers, frame, exc_return));
 }
 
 } // extern "C"

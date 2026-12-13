@@ -254,12 +254,6 @@ struct mutex_blocked
 	task_t waiter;
 };
 
-static_assert(kymo::detail::unpadded<starting, task_added, task_terminated, task_started, enter_idle,
-                                     task_priority_changed, task_ready, task_sleep, task_wait, task_wait_timeout,
-                                     condition_variable_notify_one, condition_variable_notify_all, enter_systick,
-                                     exit_systick, enter_service_call, exit_service_call, enter_pend_sv, isr_enter,
-                                     isr_exit, mutex_taken, mutex_released, mutex_blocked>());
-
 /**
  * @brief The hooks OpSy calls, each emitting the event of its name through
  *        @p Trace, the application's tracer.
@@ -271,50 +265,50 @@ static_assert(kymo::detail::unpadded<starting, task_added, task_terminated, task
 template<typename Trace>
 struct hooks
 {
-	static void starting(auto& /*idle*/, std::uint32_t core_clock, auto&& /*foreach_task*/) { Trace::emit(kymo::opsy::starting{core_clock}); }
+	static void starting(auto& /*idle*/, std::uint32_t core_clock, auto&& /*foreach_task*/) { emit(kymo::opsy::starting{core_clock}); }
 
-	static void task_added(auto& task) { Trace::emit(kymo::opsy::task_added{.task = &task, .priority = static_cast<std::uint8_t>(task.current_priority())}); }
-	static void task_terminated(::opsy::task_control_block& task) { Trace::emit(kymo::opsy::task_terminated{&task}); }
-	static void task_started(::opsy::task_control_block& task) { Trace::emit(kymo::opsy::task_started{&task}); }
-	static void enter_idle() { Trace::emit(kymo::opsy::enter_idle{}); }
+	static void task_added(auto& task) { emit(kymo::opsy::task_added{.task = &task, .priority = static_cast<std::uint8_t>(task.current_priority())}); }
+	static void task_terminated(::opsy::task_control_block& task) { emit(kymo::opsy::task_terminated{&task}); }
+	static void task_started(::opsy::task_control_block& task) { emit(kymo::opsy::task_started{&task}); }
+	static void enter_idle() { emit(kymo::opsy::enter_idle{}); }
 	/** @brief The idle task's wait: awake, so that the probe reads the ring at any time */
 	static void idle_wait() { asm volatile("nop"); }
 	static void task_priority_changed(auto& task)
 	{
-		Trace::emit(kymo::opsy::task_priority_changed{.task = &task, .priority = static_cast<std::uint8_t>(task.current_priority())});
+		emit(kymo::opsy::task_priority_changed{.task = &task, .priority = static_cast<std::uint8_t>(task.current_priority())});
 	}
 
 	static void task_ready(::opsy::task_control_block& task, ::opsy::wake_reason reason)
 	{
-		Trace::emit(kymo::opsy::task_ready{.task = &task, .reason = reason});
+		emit(kymo::opsy::task_ready{.task = &task, .reason = reason});
 	}
 	static void task_sleep(::opsy::task_control_block& task, ::opsy::time_point until)
 	{
-		Trace::emit(kymo::opsy::task_sleep{.task = &task, .until = until});
+		emit(kymo::opsy::task_sleep{.task = &task, .until = until});
 	}
 	static void task_wait(::opsy::task_control_block& task, ::opsy::condition_variable& condition)
 	{
-		Trace::emit(kymo::opsy::task_wait{.task = &task, .condition = &condition});
+		emit(kymo::opsy::task_wait{.task = &task, .condition = &condition});
 	}
 	static void task_wait_timeout(::opsy::task_control_block& task, ::opsy::condition_variable& condition,
 		::opsy::time_point until)
 	{
-		Trace::emit(kymo::opsy::task_wait_timeout{.task = &task, .condition = &condition, .until = until});
+		emit(kymo::opsy::task_wait_timeout{.task = &task, .condition = &condition, .until = until});
 	}
 	static void condition_variable_notify_one(::opsy::condition_variable& condition)
 	{
-		Trace::emit(kymo::opsy::condition_variable_notify_one{&condition});
+		emit(kymo::opsy::condition_variable_notify_one{&condition});
 	}
 	static void condition_variable_notify_all(::opsy::condition_variable& condition)
 	{
-		Trace::emit(kymo::opsy::condition_variable_notify_all{&condition});
+		emit(kymo::opsy::condition_variable_notify_all{&condition});
 	}
 
-	static void enter_systick() { Trace::emit(kymo::opsy::enter_systick{}); }
-	static void exit_systick(bool task_switch) { Trace::emit(kymo::opsy::exit_systick{task_switch}); }
-	static void enter_service_call() { Trace::emit(kymo::opsy::enter_service_call{}); }
-	static void exit_service_call(bool task_switch) { Trace::emit(kymo::opsy::exit_service_call{task_switch}); }
-	static void enter_pend_sv() { Trace::emit(kymo::opsy::enter_pend_sv{}); }
+	static void enter_systick() { emit(kymo::opsy::enter_systick{}); }
+	static void exit_systick(bool task_switch) { emit(kymo::opsy::exit_systick{task_switch}); }
+	static void enter_service_call() { emit(kymo::opsy::enter_service_call{}); }
+	static void exit_service_call(bool task_switch) { emit(kymo::opsy::exit_service_call{task_switch}); }
+	static void enter_pend_sv() { emit(kymo::opsy::enter_pend_sv{}); }
 
 	/** @brief The handler a vector table holds in place of @p Handler: the same, its entry and exit recorded */
 	template<handler_t Handler>
@@ -322,23 +316,23 @@ struct hooks
 	{
 		return +[]
 		{
-			Trace::emit(isr_enter{.handler = Handler, .exception = kymo::detail::ipsr()});
+			emit(isr_enter{.handler = Handler, .exception = kymo::detail::ipsr()});
 			Handler();
-			Trace::emit(isr_exit{Handler});
+			emit(isr_exit{Handler});
 		};
 	}
 
 	static void mutex_taken(::opsy::mutex& taken, ::opsy::task_control_block& owner)
 	{
-		Trace::emit(kymo::opsy::mutex_taken{.mutex = &taken, .owner = &owner});
+		emit(kymo::opsy::mutex_taken{.mutex = &taken, .owner = &owner});
 	}
 	static void mutex_released(::opsy::mutex& released, ::opsy::task_control_block& owner)
 	{
-		Trace::emit(kymo::opsy::mutex_released{.mutex = &released, .owner = &owner});
+		emit(kymo::opsy::mutex_released{.mutex = &released, .owner = &owner});
 	}
 	static void mutex_blocked(::opsy::mutex& blocking, ::opsy::task_control_block& waiter)
 	{
-		Trace::emit(kymo::opsy::mutex_blocked{.mutex = &blocking, .waiter = &waiter});
+		emit(kymo::opsy::mutex_blocked{.mutex = &blocking, .waiter = &waiter});
 	}
 
 	/**
@@ -356,6 +350,9 @@ struct hooks
 	}
 
 private:
+	/** @brief The hooks' one way out: each event they emit is checked for padding. */
+	[[gnu::always_inline]] static void emit(auto const& event) { kymo::detail::emit_unpadded<Trace>(event); }
+
 	/** @brief fault(), its scheduler a parameter: complete only where OpSy calls the hook. */
 	template<typename Scheduler>
 	static void fault_on(auto const& frame, std::uint32_t exc_return)
@@ -374,7 +371,7 @@ private:
 		kymo::detail::task_stack const stack =
 			task != nullptr ? kymo::detail::task_stack{.base = task->stack_base(), .size = static_cast<std::uint32_t>(task->stack_size())}
 			                : kymo::detail::task_stack{};
-		Trace::emit(kymo::detail::capture_fault(registers, &frame, exc_return, stack));
+		emit(kymo::detail::capture_fault(registers, &frame, exc_return, stack));
 	}
 };
 

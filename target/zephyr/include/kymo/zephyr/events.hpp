@@ -188,10 +188,4 @@ struct isr_exit
 	std::uint32_t exception; ///< IPSR
 };
 
-static_assert(kymo::detail::unpadded<starting, thread_create, thread_name_set, thread_sched_abort, thread_switched_in,
-                                     thread_sched_priority_set, thread_sched_ready, thread_sleep_ticks_enter,
-                                     sem_take_blocking, msgq_get_blocking, msgq_put_blocking, event_wait_blocking,
-                                     pipe_read_blocking, pipe_write_blocking, mutex_lock_blocking, mutex_taken,
-                                     mutex_released, isr_enter, isr_exit>());
-
 } // namespace kymo::zephyr

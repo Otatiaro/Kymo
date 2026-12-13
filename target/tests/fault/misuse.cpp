@@ -41,10 +41,17 @@ struct padded_event
 	std::uint32_t word;
 	std::uint8_t byte;
 };
-static_assert(kymo::detail::unpadded<adapter_event, padded_event>());
-#else
-static_assert(kymo::detail::unpadded<adapter_event, empty_event>());
 #endif
+
+/** @brief An adapter's events, emitted as the adapters emit them. */
+void emit_events()
+{
+	kymo::detail::emit_unpadded<trace>(adapter_event{});
+	kymo::detail::emit_unpadded<trace>(empty_event{});
+#ifdef KYMO_TEST_VARIANT_PADDED
+	kymo::detail::emit_unpadded<trace>(padded_event{});
+#endif
+}
 
 /** @brief A fault handler's capture, as the adapters make it. */
 void on_fault(std::uint32_t const* frame, std::uint32_t exc_return)
