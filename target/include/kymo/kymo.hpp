@@ -190,9 +190,8 @@ struct tracer;
  *
  * A channel keeps neither the record nor its address past its write(): both
  * die when write() returns, and a use after that is undefined behaviour,
- * which nothing can detect. An application that specialises kymo::tracer to
- * make records of its own works around the tracer on purpose, as would a
- * ring_inspector of its own.
+ * which nothing can detect. The README's "Requirements and limits" lists what
+ * compiles around the tracer on purpose, specialising kymo::tracer first.
  */
 template<typename Type>
 class record

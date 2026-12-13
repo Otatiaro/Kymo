@@ -77,6 +77,23 @@ where it can be.
   SEGGER's J-Link library or ST's ST-Link library. The probe is Kymo's while
   it records: a debugger is not attached at the same time.
 
+The checks stop a mistake, not an intent. Each of these compiles, on purpose,
+and gives up what a check gave:
+
+- specialising `kymo::tracer`: a tracer of one's own makes records and
+  writes them to channels without the control word or the checks;
+- specialising `kymo::dwt::session<Baud>`: a friend of the session's state,
+  it reads and writes it, the guard of `start()` and what the host reads;
+- specialising `kymo::dwt::start<TraceClock, Baud>()`: it gives a session
+  again, or none of the checks;
+- a channel's generic `write()` made private, `kymo::tracer` its friend: it
+  is given the record in place of the event ([Channels](#channels));
+- defining `kymo::detail::ring_inspector` or
+  `kymo::dwt::detail::session_inspector`, the readers of Kymo's own tests: it
+  reaches a ring's or the session's private state;
+- keeping a `kymo::record`, or its address, past `write()`: undefined
+  behaviour, which nothing detects.
+
 ## Quick start
 
 On the target, include `target/include` (C++17) and declare a tracer that
@@ -609,6 +626,9 @@ commits since the last release wins (`.github/version.sh`).
 - `kymo::fault_returns()`, `kymo::main_stack_top()`, `kymo::fault_return_count`,
   `kymo::fault_return_words` and `kymo::fault_search_words` are gone from the
   library's interface: the adapters capture a fault in `kymo::detail`.
+- `kymo`: a watched member of a static object is a curve named
+  `object.member`, read as its type. The member at offset 0 was named
+  `object`: a `kymo check` rule on `object` no longer finds it.
 
 ## Targets and probes
 
