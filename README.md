@@ -393,11 +393,13 @@ configures the chip's SWO pin and trace clock, then:
 ```cpp
 #include <kymo/dwt.hpp>
 
-std::int32_t position;   // a static variable of its own (not a member) of 1, 2 or 4 bytes, aligned on its size
+std::int32_t position;   // a static variable of 1, 2 or 4 bytes, aligned on its size
+struct motor { std::int16_t current; std::uint16_t steps; } axis;   // or a member of a static object
 
 // Trace clock and baud rate, checked at compile time: a whole divisor. The session is given once.
 auto const swo = kymo::dwt::start<8'000'000, 2'000'000>();
 bool const on = swo && swo->anchor<&trace_ring>() && swo->watch<&position>()   // in any order
+                && swo->watch<&axis, &motor::steps>()   // the object, then the member
                 && swo->exceptions()   // optional: every exception
                 && swo->ticks();       // optional: a tick every 16384 cycles
 ```
@@ -417,7 +419,11 @@ read when it started; changing the baud rate takes a restart.
 `ticks()` and the host dates the stream by them (`kymo record --swo-only`).
 With a ring read through SWD, `anchor()` puts the anchor on the ring's slot 0;
 it returns false when no comparator is left. `watch()` takes one more
-comparator each, and returns false when none is left. They are called in any
+comparator each, and returns false when none is left: `watch<&variable>()` a
+static variable, `watch<&object, &Type::member>()` a data member of a static
+object, of 1, 2 or 4 bytes; a local, a wider member, a member of a packed
+type or of another type does not compile, and neither does an element of an
+array. They are called in any
 order, with the same comparators: `watch()` leaves the least capable one to
 the anchor as long as another is free, and takes the next least capable, as
 with `anchor()` called first.

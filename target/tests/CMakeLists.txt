@@ -372,7 +372,7 @@ endwhile()
 # The DWT is configured through the session start() gives, once, and only as
 # its checks allow: the use the README shows compiles (started); each misuse,
 # with the error it must give, does not. retune() keeps start()'s baud rate
-# (retune-baud).
+# (retune-baud); a member is watched in a static object only (member-*).
 set(dwt_session_errors
 	started ""
 	forged "error: [^\n]*session[^\n]* is private within this context"
@@ -393,6 +393,10 @@ set(dwt_session_errors
 	retune-inexact "static assertion failed: the TPIU divides the trace clock by a whole number"
 	retune-unchecked "error: ignoring return value[^\n]*retune"
 	retune-baud "error: no matching function for call to '[^\n]*retune<16000000, 4000000>\\(\\)"
+	member-local "error: [^\n]*local[^\n]*(static storage duration|not a constant expression)"
+	member-wide "static assertion failed: a comparator watches 1, 2 or 4 bytes"
+	member-other "static assertion failed: watch<&object, &Type::member>\\(\\) takes a data member of the object's type"
+	member-packed "static assertion failed: a comparator watches an address aligned on its size: not a member of a packed type"
 	baud-written "error: [^\n]*swo_baud[^\n]* is private within this context"
 	control-written "error: [^\n]*word[^\n]* is private within this context")
 while(dwt_session_errors)

@@ -11,11 +11,13 @@
  * send:
  *
  *     kymo::ring<1024> os;
- *     std::uint32_t speed;   // a static variable of its own of 1, 2 or 4 bytes
+ *     std::uint32_t speed;   // a static variable of 1, 2 or 4 bytes
+ *     struct motor { std::int16_t current; std::uint16_t steps; } axis;
  *
  *     // Trace clock and baud rate, checked at compile time: a whole divisor.
  *     auto const swo = kymo::dwt::start<8'000'000, 2'000'000>();
  *     bool const on = swo && swo->anchor<&os>() && swo->watch<&speed>()   // in any order
+ *                     && swo->watch<&axis, &motor::steps>()   // a member of a static object
  *                     && swo->exceptions()   // optional: every exception
  *                     && swo->ticks();       // optional: a tick every 16384 cycles
  *
@@ -337,6 +339,30 @@ inline void set_prescaler(std::uint32_t prescaler)
 	word_at(tpiu_acpr) = prescaler;
 }
 
+/// The class and the type of a pointer to member, `Type Class::*`; void for
+/// anything else.
+template<typename>
+struct member_pointer
+{
+	using of = void;
+	using type = void;
+};
+
+template<typename Type, typename Class>
+struct member_pointer<Type Class::*>
+{
+	using of = Class;
+	using type = Type;
+};
+
+/** @brief The address of @p Object->*@p Member, the member a comparator watches. */
+template<auto* Object, auto Member>
+[[nodiscard]] std::uintptr_t member_address()
+{
+	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): the address a comparator matches
+	return reinterpret_cast<std::uintptr_t>(&(Object->*Member));
+}
+
 /// The session's state, to Kymo's own tests: defined by them alone (target/tests/include).
 struct session_inspector;
 
@@ -420,20 +446,40 @@ public:
 	 * @brief Sends each write to *@p Variable on SWO, its value and a local
 	 *        timestamp; false, nothing set, before start() or when no
 	 *        comparator is left. @p Variable is a static variable of its own,
-	 *        not a member nor an element, of 1, 2 or 4 bytes, aligned on its
-	 *        size.
+	 *        not an element, of 1, 2 or 4 bytes, aligned on its size; a member
+	 *        is watched by the form below.
 	 */
 	template<auto* Variable>
 	[[nodiscard]] bool watch() const
 	{
-		using type = std::remove_pointer_t<decltype(Variable)>;
-		static_assert(std::is_trivially_copyable_v<type>, "the host reads the value's bytes");
-		static_assert(sizeof(type) == 1 || sizeof(type) == 2 || sizeof(type) == 4, "a comparator watches 1, 2 or 4 bytes");
-		static_assert(alignof(type) >= sizeof(type), "a comparator watches an address aligned on its size");
-		if (!detail::session_state::started.load(std::memory_order_relaxed))
-			return false;
 		// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): the address a comparator matches
-		return detail::set_comparator(detail::role::variable, reinterpret_cast<std::uintptr_t>(Variable), sizeof(type));
+		return watch_at<std::remove_pointer_t<decltype(Variable)>>(reinterpret_cast<std::uintptr_t>(Variable));
+	}
+
+	/**
+	 * @brief Sends each write to @p Object->*@p Member on SWO, as watch() above
+	 *        does a variable: @p Object a static object, @p Member a pointer
+	 *        to one of its type's data members, of 1, 2 or 4 bytes, aligned on
+	 *        its size: not of a packed type. Not an element of an array.
+	 */
+	template<auto* Object, auto Member>
+	[[nodiscard]] bool watch() const
+	{
+		using member = detail::member_pointer<decltype(Member)>;
+		constexpr bool of_object = std::is_member_object_pointer_v<decltype(Member)> &&
+		                           std::is_base_of_v<typename member::of, std::remove_cv_t<std::remove_pointer_t<decltype(Object)>>>;
+		static_assert(of_object, "watch<&object, &Type::member>() takes a data member of the object's type");
+		if constexpr (of_object)
+		{
+			// A packed type aligns its members on less than their own alignment.
+			static_assert(alignof(typename member::of) >= alignof(typename member::type),
+			              "a comparator watches an address aligned on its size: not a member of a packed type");
+			return watch_at<typename member::type>(detail::member_address<Object, Member>());
+		}
+		else
+		{
+			return false;
+		}
 	}
 
 	/**
@@ -512,6 +558,23 @@ public:
 
 private:
 	explicit session() = default; // explicit: not an aggregate in C++17, session{} does not compile
+
+	/**
+	 * @brief watch()'s body for a @p Type at @p address: its checks, then the
+	 *        comparator set; false, nothing set, before start() or when no
+	 *        comparator is left. Always inline: out of line, it adds a frame
+	 *        to set_comparator()'s, and watch() its stack.
+	 */
+	template<typename Type>
+	[[nodiscard, gnu::always_inline]] static bool watch_at(std::uintptr_t address)
+	{
+		static_assert(std::is_trivially_copyable_v<Type>, "the host reads the value's bytes");
+		static_assert(sizeof(Type) == 1 || sizeof(Type) == 2 || sizeof(Type) == 4, "a comparator watches 1, 2 or 4 bytes");
+		static_assert(alignof(Type) >= sizeof(Type), "a comparator watches an address aligned on its size");
+		if (!detail::session_state::started.load(std::memory_order_relaxed))
+			return false;
+		return detail::set_comparator(detail::role::variable, address, sizeof(Type));
+	}
 
 	template<std::uint32_t TraceClock, std::uint32_t StartBaud>
 	friend std::optional<session<StartBaud>> start();

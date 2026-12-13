@@ -6,8 +6,9 @@
  *          checked at compile time against the registers of real chips; and,
  *          under QEMU, which models no DWT comparator, every call before
  *          start() refused, start() giving its session once, anchor() and
- *          watch() refusing, and what start(), exceptions(), ticks() and
- *          retune() publish.
+ *          both forms of watch() refusing, the address a member's comparator
+ *          watches, and what start(), exceptions(), ticks() and retune()
+ *          publish.
  *
  * The data trace itself runs on hardware only: the NUCLEO-H563ZI's board
  * test (target/opsy/tests/board).
@@ -244,6 +245,20 @@ static_assert(tpiu_prescaler<81'920'000, 10'000>() == 8191, "a divisor of 8192, 
 kymo::ring<16> dwt_ring;
 std::uint32_t watched;
 
+struct base_part
+{
+	std::uint8_t flags;
+	std::uint8_t mode;
+};
+
+struct motor : base_part
+{
+	std::uint16_t current;
+	std::uint32_t steps;
+};
+
+motor watched_motor;
+
 [[noreturn]] void fail(char const* what)
 {
 	qemu::write("FAIL: ");
@@ -275,6 +290,11 @@ using session = kymo::dwt::session<2'000'000>;
 	return swo.watch<&watched>();
 }
 
+[[gnu::noinline]] bool dwt_watch_member(session const& swo)
+{
+	return swo.watch<&watched_motor, &motor::steps>();
+}
+
 [[gnu::noinline]] bool dwt_exceptions(session const& swo)
 {
 	return swo.exceptions();
@@ -292,6 +312,15 @@ using session = kymo::dwt::session<2'000'000>;
 
 void test_main()
 {
+	// The address a member's comparator watches: the member's, not the
+	// object's, a base class's member included.
+	using kymo::dwt::detail::member_address;
+	// NOLINTBEGIN(cppcoreguidelines-pro-type-reinterpret-cast): the addresses compared
+	if (member_address<&watched_motor, &motor::steps>() != reinterpret_cast<std::uintptr_t>(&watched_motor.steps) ||
+	    member_address<&watched_motor, &motor::steps>() == reinterpret_cast<std::uintptr_t>(&watched_motor) ||
+	    member_address<&watched_motor, &motor::mode>() != reinterpret_cast<std::uintptr_t>(&watched_motor.mode))
+		fail("a member's comparator does not watch the member");
+	// NOLINTEND(cppcoreguidelines-pro-type-reinterpret-cast)
 	if (inspect::swo_baud() != 0 || inspect::ctrl_set() != 0)
 		fail("a baud rate or DWT_CTRL published before start()");
 	// A call before start(), through a session start() did not give (as `->`
@@ -301,8 +330,8 @@ void test_main()
 	std::uint32_t const tcr_before = word_at(kymo::detail::itm_tcr);
 	std::uint32_t const acpr_before = word_at(kymo::detail::tpiu_acpr);
 	session const unstarted = inspect::unstarted<2'000'000>();
-	if (dwt_anchor(unstarted) || dwt_watch(unstarted) || dwt_exceptions(unstarted) || dwt_ticks(unstarted) ||
-	    dwt_retune(unstarted))
+	if (dwt_anchor(unstarted) || dwt_watch(unstarted) || dwt_watch_member(unstarted) || dwt_exceptions(unstarted) ||
+	    dwt_ticks(unstarted) || dwt_retune(unstarted))
 		fail("a call before start() did not return false");
 	if (word_at(kymo::detail::dwt_ctrl) != ctrl_before || inspect::ctrl_set() != 0 || inspect::swo_baud() != 0)
 		fail("a call before start() wrote DWT_CTRL or a baud rate");
@@ -321,6 +350,8 @@ void test_main()
 		fail("anchor() took a comparator QEMU does not model");
 	if (dwt_watch(*swo))
 		fail("watch() took a comparator QEMU does not model");
+	if (dwt_watch_member(*swo))
+		fail("watch() of a member took a comparator QEMU does not model");
 	// What each call sets, published whatever QEMU's DWT_CTRL reads back.
 	if (!dwt_exceptions(*swo) || (inspect::ctrl_set() & 0x10000U) == 0)
 		fail("ctrl_set misses the exceptions' trace");

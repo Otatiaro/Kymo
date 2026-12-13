@@ -16,15 +16,38 @@ kymo::ring<16> trace_ring;
 std::int32_t position;
 std::uint64_t wide;
 
+struct motor
+{
+	std::int16_t current;
+	std::uint16_t steps;
+	std::uint64_t total;
+};
+
+struct gauge
+{
+	std::uint32_t level;
+};
+
+struct [[gnu::packed]] frame
+{
+	std::uint8_t tag;
+	std::uint32_t value; // at offset 1
+};
+
+motor axis;
+frame packed_frame;
+
 void configure();
 
 void configure()
 {
 #if defined(KYMO_TEST_VARIANT_STARTED)
 	static std::uint16_t level; // a static local is a static variable
+	static motor spindle;       // and a static local object's member a member of a static object
 	auto const swo = kymo::dwt::start<8'000'000, 2'000'000>();
 	if (swo && swo->watch<&position>() && swo->anchor<&trace_ring>() && swo->watch<&level>() // in any order
-	    && swo->exceptions() && swo->ticks() && swo->ticks<1024>())
+	    && swo->watch<&axis, &motor::steps>() && swo->watch<&spindle, &motor::current>() && swo->exceptions() &&
+	    swo->ticks() && swo->ticks<1024>())
 		(void)swo->retune<64'000'000>();
 #elif defined(KYMO_TEST_VARIANT_FORGED)
 	(void)kymo::dwt::session<2'000'000>{}.ticks();
@@ -74,6 +97,19 @@ void configure()
 #elif defined(KYMO_TEST_VARIANT_RETUNE_BAUD)
 	auto const swo = kymo::dwt::start<8'000'000, 2'000'000>();
 	(void)swo->retune<16'000'000, 4'000'000>(); // the baud rate is start()'s
+#elif defined(KYMO_TEST_VARIANT_MEMBER_LOCAL)
+	motor local{};
+	auto const swo = kymo::dwt::start<8'000'000, 2'000'000>();
+	(void)swo->watch<&local, &motor::steps>();
+#elif defined(KYMO_TEST_VARIANT_MEMBER_WIDE)
+	auto const swo = kymo::dwt::start<8'000'000, 2'000'000>();
+	(void)swo->watch<&axis, &motor::total>();
+#elif defined(KYMO_TEST_VARIANT_MEMBER_OTHER)
+	auto const swo = kymo::dwt::start<8'000'000, 2'000'000>();
+	(void)swo->watch<&axis, &gauge::level>();
+#elif defined(KYMO_TEST_VARIANT_MEMBER_PACKED)
+	auto const swo = kymo::dwt::start<8'000'000, 2'000'000>();
+	(void)swo->watch<&packed_frame, &frame::value>();
 #elif defined(KYMO_TEST_VARIANT_BAUD_WRITTEN)
 	kymo::dwt::detail::session_state::swo_baud.store(0);
 #elif defined(KYMO_TEST_VARIANT_CONTROL_WRITTEN)
