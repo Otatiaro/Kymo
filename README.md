@@ -118,7 +118,8 @@ trace::emit(sample{3, -42});
 
 An event must have no padding: a channel copies its bytes as they are, and the
 bytes the compiler leaves between fields hold whatever the stack held, which
-nothing detects in general. Fill them with a field of its own, zero.
+nothing detects in general. Fill them with a field of its own, zero. The
+padding a keyed begin adds around its key and the event is Kymo's: zeroed.
 
 A ring's state is its own: the program only writes to it, through `emit`.
 Its second parameter is its clock, whose static `now()` timestamps each event:

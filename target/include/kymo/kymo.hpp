@@ -74,6 +74,7 @@
 #include <kymo/ring.hpp>      // IWYU pragma: export
 #include <kymo/type_id.hpp>   // IWYU pragma: export
 
+#include <algorithm>
 #include <cstddef>
 #include <cstdint>
 #include <type_traits>
@@ -138,8 +139,22 @@ struct end_of
 template<typename Event>
 struct keyed_begin_of
 {
-	/** @brief The duration of @p opened under @p key: each member by its name. */
-	[[gnu::always_inline]] keyed_begin_of(std::uint32_t key, Event const& opened) : kymo_key{key}, event{opened} {}
+	/** @brief The duration of @p opened under @p key: each member by its name,
+	 *         and the padding around the event zeroed, which a channel would
+	 *         otherwise copy from whatever the stack held. */
+	[[gnu::always_inline]] keyed_begin_of(std::uint32_t key, Event const& opened) : kymo_key{key}, event{opened}
+	{
+		// An empty event's byte and padding are not sent (detail::payload_size).
+		if constexpr (!std::is_empty_v<Event> && sizeof(keyed_begin_of) != sizeof(kymo_key) + sizeof(Event))
+		{
+			// NOLINTBEGIN(cppcoreguidelines-pro-type-reinterpret-cast,cppcoreguidelines-pro-bounds-pointer-arithmetic): this object's own bytes
+			auto* const first = reinterpret_cast<std::byte*>(this);
+			auto* const opened_at = reinterpret_cast<std::byte*>(&event);
+			std::fill(first + sizeof(kymo_key), opened_at, std::byte{});
+			std::fill(opened_at + sizeof(Event), first + sizeof(keyed_begin_of), std::byte{});
+			// NOLINTEND(cppcoreguidelines-pro-type-reinterpret-cast,cppcoreguidelines-pro-bounds-pointer-arithmetic)
+		}
+	}
 
 	static constexpr family kymo_family = family_of<Event>;
 	// NOLINTBEGIN(misc-non-private-member-variables-in-classes): the wire's fields, which the host reads by name
