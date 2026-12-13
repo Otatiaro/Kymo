@@ -19,7 +19,7 @@ namespace board
 inline void clock_250mhz()
 {
 	auto const reg = [](std::uintptr_t address) -> std::uint32_t volatile& {
-		return *reinterpret_cast<std::uint32_t volatile*>(address); // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast): a register
+		return *reinterpret_cast<std::uint32_t volatile*>(address); // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr): a register
 	};
 
 	constexpr std::uintptr_t pwr_voscr = 0x44020810;

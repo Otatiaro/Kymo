@@ -254,7 +254,7 @@ class fault_capture
 		std::size_t count = 0;
 		for (std::uint32_t n = 0; n < words && count < event.returns.size(); ++n)
 		{
-			// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): a word of the stack, by its address
+			// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr): a word of the stack, by its address
 			std::uint32_t const word = *reinterpret_cast<std::uint32_t const volatile*>(start + (n * 4));
 			if ((word & 1U) != 0 && word < code_end)
 				event.returns[count++] = word;

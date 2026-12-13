@@ -53,7 +53,7 @@ constexpr std::uintptr_t tpiu_ffcr = 0xE0040304;
 /** @brief The register at @p address. */
 [[nodiscard, gnu::always_inline]] inline std::uint32_t volatile& word_at(std::uintptr_t address) noexcept
 {
-	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): a register at a fixed address
+	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr): a register at a fixed address
 	return *reinterpret_cast<std::uint32_t volatile*>(address);
 }
 
@@ -68,7 +68,7 @@ constexpr std::uintptr_t tpiu_ffcr = 0xE0040304;
 /** @brief Entry @p index of the vector table VTOR points to: 0 is the initial main stack pointer. */
 [[nodiscard, gnu::always_inline]] inline std::uint32_t vector(std::uint32_t index) noexcept
 {
-	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): the table at the address VTOR holds
+	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr): the table at the address VTOR holds
 	auto const* const table = reinterpret_cast<std::uint32_t const*>(word_at(vtor));
 	// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic): the table's length is the part's
 	return table[index];
@@ -77,7 +77,7 @@ constexpr std::uintptr_t tpiu_ffcr = 0xE0040304;
 /** @brief The handler the vector table VTOR points to holds for @p exception, as IPSR numbers it. */
 [[nodiscard, gnu::always_inline]] inline auto handler_of(std::uint32_t exception) noexcept -> void (*)()
 {
-	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): the table at the address VTOR holds
+	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr): the table at the address VTOR holds
 	auto const* const table = reinterpret_cast<void (*const*)()>(word_at(vtor));
 	// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic): the table's length is the part's
 	return table[exception];

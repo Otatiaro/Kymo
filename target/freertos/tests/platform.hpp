@@ -38,7 +38,7 @@ using vector = std::uintptr_t;
 /// Address of a word of the System Control Space.
 inline std::uint32_t volatile& scs(std::uintptr_t address)
 {
-	return *reinterpret_cast<std::uint32_t volatile*>(address); // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast): a register
+	return *reinterpret_cast<std::uint32_t volatile*>(address); // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr): a register
 }
 
 template<typename Function>
@@ -86,7 +86,7 @@ inline void prepare(void (*systick)(), void (*device)())
 	scs(kymo::detail::vtor) = reinterpret_cast<std::uintptr_t>(vectors.data()); // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast): VTOR
 	asm volatile("dsb\n\tisb" ::: "memory");
 
-	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,cppcoreguidelines-pro-bounds-pointer-arithmetic): NVIC_IPR, a byte per interrupt
+	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr,cppcoreguidelines-pro-bounds-pointer-arithmetic): NVIC_IPR, a byte per interrupt
 	reinterpret_cast<std::uint8_t volatile*>(0xE000E400)[irq] = 0xFF;   // the lowest, below configMAX_SYSCALL_INTERRUPT_PRIORITY
 	scs(0xE000E100) = 1U << irq;   // NVIC_ISER0
 }

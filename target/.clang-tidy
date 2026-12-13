@@ -13,9 +13,6 @@
 #   cppcoreguidelines-pro-bounds-avoid-unchecked-container-access: they ask
 #   for at(), which throws, and the target builds without exceptions; ring
 #   indexes are masked to the ring.
-# - performance-no-int-to-ptr: on the target, an integer becomes a pointer
-#   by reinterpret_cast, which cppcoreguidelines-pro-type-reinterpret-cast
-#   flags already, each use saying why: a second name for the same lines.
 #
 # Where the target must do what a check forbids (a register at a fixed
 # address, the bytes of an event), the line says why in a NOLINT comment.
@@ -38,8 +35,7 @@ Checks: >
   -readability-braces-around-statements,
   -hicpp-braces-around-statements,
   -cppcoreguidelines-pro-bounds-constant-array-index,
-  -cppcoreguidelines-pro-bounds-avoid-unchecked-container-access,
-  -performance-no-int-to-ptr
+  -cppcoreguidelines-pro-bounds-avoid-unchecked-container-access
 CheckOptions:
   # Two adjacent words (a type and an index) are the ring's own vocabulary;
   # three or more of a kind in a row must be a struct.

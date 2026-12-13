@@ -166,7 +166,7 @@ mark in_interrupt;
 
 std::uint32_t volatile& reg(std::uintptr_t address)
 {
-	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): a register at a fixed address
+	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr): a register at a fixed address
 	return *reinterpret_cast<std::uint32_t volatile*>(address);
 }
 
