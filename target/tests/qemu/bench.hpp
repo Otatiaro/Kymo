@@ -51,7 +51,7 @@ inline void start_cycle_counter()
 	constexpr std::uint32_t cyccntena = 1U << 0;
 	// NOLINTBEGIN(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr): registers at fixed addresses
 	*reinterpret_cast<std::uint32_t volatile*>(demcr) |= trcena;
-	*reinterpret_cast<std::uint32_t volatile*>(kymo::dwt_cyccnt) = 0;
+	*reinterpret_cast<std::uint32_t volatile*>(kymo::detail::dwt_cyccnt) = 0;
 	*reinterpret_cast<std::uint32_t volatile*>(dwt_ctrl) |= cyccntena;
 	// NOLINTEND(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr)
 }

@@ -105,9 +105,14 @@ struct end_of
 template<typename Event>
 struct keyed_begin_of
 {
+	/** @brief The duration of @p opened under @p key: each member by its name. */
+	[[gnu::always_inline]] keyed_begin_of(std::uint32_t key, Event const& opened) : kymo_key{key}, event{opened} {}
+
 	static constexpr family kymo_family = family_of<Event>;
+	// NOLINTBEGIN(misc-non-private-member-variables-in-classes): the wire's fields, which the host reads by name
 	std::uint32_t kymo_key;
 	Event event;
+	// NOLINTEND(misc-non-private-member-variables-in-classes)
 };
 
 /** @brief Closes the duration of @p Event opened under the same key. */
@@ -157,7 +162,7 @@ struct tracer
 	template<typename Event>
 	[[gnu::always_inline]] static void begin(Event const& event, std::uint32_t key)
 	{
-		emit(keyed_begin_of<Event>{key, event});
+		emit(keyed_begin_of<Event>(key, event));
 	}
 
 	/** @brief Closes the last duration of @p Event still open. */

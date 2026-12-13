@@ -14,8 +14,11 @@
 namespace kymo
 {
 
+namespace detail
+{
 /// Address of DWT_CYCCNT, the cycle counter (ARMv7-M and ARMv8-M).
 constexpr std::uintptr_t dwt_cyccnt = 0xE0001004;
+} // namespace detail
 
 /** @brief The DWT cycle counter, as a ring's clock. */
 struct cycle_clock
@@ -24,7 +27,7 @@ struct cycle_clock
 	[[nodiscard, gnu::always_inline]] static std::uint32_t now()
 	{
 		// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr): a register at a fixed address
-		return *reinterpret_cast<std::uint32_t const volatile*>(dwt_cyccnt);
+		return *reinterpret_cast<std::uint32_t const volatile*>(detail::dwt_cyccnt);
 	}
 };
 
