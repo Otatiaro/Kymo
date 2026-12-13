@@ -20,6 +20,7 @@
 #include "qemu.hpp"
 
 #ifdef KYMO_BENCH_BOARD
+#include "register_inspector.hpp"
 #include <kymo/kymo.hpp>
 #endif
 
@@ -46,9 +47,9 @@ inline std::uint32_t cycles()
 inline void start_cycle_counter()
 {
 	using namespace kymo::detail;
-	word_at(demcr) |= demcr_trcena;
-	word_at(dwt_cyccnt) = 0;
-	word_at(dwt_ctrl) |= dwt_cyccntena;
+	register_inspector::word_at(demcr) |= demcr_trcena;
+	register_inspector::word_at(dwt_cyccnt) = 0;
+	register_inspector::word_at(dwt_ctrl) |= dwt_cyccntena;
 }
 #endif
 

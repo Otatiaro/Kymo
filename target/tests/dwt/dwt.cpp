@@ -14,6 +14,7 @@
  * test (target/opsy/tests/board).
  */
 #include "../qemu/qemu.hpp"
+#include "../qemu/register_inspector.hpp"
 
 #include <kymo/dwt.hpp>
 #include <kymo/registers.hpp>
@@ -325,17 +326,17 @@ void test_main()
 		fail("a baud rate or DWT_CTRL published before start()");
 	// A call before start(), through a session start() did not give (as `->`
 	// on an empty one): false, the DWT untouched.
-	using kymo::detail::word_at;
-	std::uint32_t const ctrl_before = word_at(kymo::detail::dwt_ctrl);
-	std::uint32_t const tcr_before = word_at(kymo::detail::itm_tcr);
-	std::uint32_t const acpr_before = word_at(kymo::detail::tpiu_acpr);
+	using registers = kymo::detail::register_inspector;
+	std::uint32_t const ctrl_before = registers::word_at(kymo::detail::dwt_ctrl);
+	std::uint32_t const tcr_before = registers::word_at(kymo::detail::itm_tcr);
+	std::uint32_t const acpr_before = registers::word_at(kymo::detail::tpiu_acpr);
 	session const unstarted = inspect::unstarted<2'000'000>();
 	if (dwt_anchor(unstarted) || dwt_watch(unstarted) || dwt_watch_member(unstarted) || dwt_exceptions(unstarted) ||
 	    dwt_ticks(unstarted) || dwt_retune(unstarted))
 		fail("a call before start() did not return false");
-	if (word_at(kymo::detail::dwt_ctrl) != ctrl_before || inspect::ctrl_set() != 0 || inspect::swo_baud() != 0)
+	if (registers::word_at(kymo::detail::dwt_ctrl) != ctrl_before || inspect::ctrl_set() != 0 || inspect::swo_baud() != 0)
 		fail("a call before start() wrote DWT_CTRL or a baud rate");
-	if (word_at(kymo::detail::itm_tcr) != tcr_before || word_at(kymo::detail::tpiu_acpr) != acpr_before)
+	if (registers::word_at(kymo::detail::itm_tcr) != tcr_before || registers::word_at(kymo::detail::tpiu_acpr) != acpr_before)
 		fail("a call before start() wrote ITM_TCR or TPIU_ACPR");
 	auto const swo = dwt_start();
 	if (!swo)

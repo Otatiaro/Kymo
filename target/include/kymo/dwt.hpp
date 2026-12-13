@@ -367,6 +367,11 @@ class session_state
 	friend std::optional<::kymo::dwt::session<Baud>> kymo::dwt::start();
 	friend struct session_inspector; // Kymo's own tests (target/tests/include)
 
+	[[nodiscard, gnu::always_inline]] static std::uint32_t volatile& writable(std::uintptr_t address) noexcept
+	{
+		return core::registers::writable(address);
+	}
+
 	/**
 	 * @brief @p set's result, @p set run once start() has given the session;
 	 *        false, nothing run, before: the session's one guard. Each @p set
@@ -395,15 +400,15 @@ class session_state
 		std::uintptr_t const base = comparator(*n);
 		// std::countr_zero is C++20; Kymo is C++17, on GCC or Clang. size is 1, 2 or 4.
 		auto const log2_size = static_cast<std::uint32_t>(__builtin_ctz(size));
-		core::word_at(base) = static_cast<std::uint32_t>(address);
+		writable(base) = static_cast<std::uint32_t>(address);
 		if constexpr (armv8m)
 		{
-			core::word_at(base + core::dwt_function_offset) = (log2_size << datavsize_shift) | session_function;
+			writable(base + core::dwt_function_offset) = (log2_size << datavsize_shift) | session_function;
 		}
 		else
 		{
-			core::word_at(base + core::dwt_mask_offset) = log2_size;
-			core::word_at(base + core::dwt_function_offset) = session_function;
+			writable(base + core::dwt_mask_offset) = log2_size;
+			writable(base + core::dwt_function_offset) = session_function;
 		}
 		return true;
 	}
@@ -411,11 +416,11 @@ class session_state
 	/** @brief The ITM off and drained, then TPIU_ACPR set to @p prescaler. */
 	static void set_prescaler(std::uint32_t prescaler)
 	{
-		core::word_at(core::itm_tcr) = 0;
+		writable(core::itm_tcr) = 0;
 		while ((core::word_at(core::itm_tcr) & itm_busy) != 0)
 		{
 		}
-		core::word_at(core::tpiu_acpr) = prescaler;
+		writable(core::tpiu_acpr) = prescaler;
 	}
 
 	/// start() has given its session.
@@ -521,7 +526,7 @@ public:
 				// writes what the program is about to.
 				std::uint32_t const ctrl = detail::core::word_at(detail::core::dwt_ctrl) | detail::dwt_exctrcena;
 				state::ctrl_set.store(ctrl, std::memory_order_relaxed);
-				detail::core::word_at(detail::core::dwt_ctrl) = ctrl;
+				state::writable(detail::core::dwt_ctrl) = ctrl;
 				return true;
 			});
 	}
@@ -549,9 +554,9 @@ public:
 				// The counter's fields are written with the tick off: POSTINIT takes only then.
 				std::uint32_t const ctrl = detail::core::word_at(detail::core::dwt_ctrl) & ~detail::dwt_tick_fields;
 				state::ctrl_set.store(ctrl | fields, std::memory_order_relaxed); // published first, as in exceptions()
-				detail::core::word_at(detail::core::dwt_ctrl) = ctrl;
-				detail::core::word_at(detail::core::dwt_ctrl) = ctrl | (fields & ~detail::dwt_cycevtena);
-				detail::core::word_at(detail::core::dwt_ctrl) = ctrl | fields;
+				state::writable(detail::core::dwt_ctrl) = ctrl;
+				state::writable(detail::core::dwt_ctrl) = ctrl | (fields & ~detail::dwt_cycevtena);
+				state::writable(detail::core::dwt_ctrl) = ctrl | fields;
 				return true;
 			});
 	}
@@ -575,7 +580,7 @@ public:
 			[]() __attribute__((always_inline))
 			{
 				state::set_prescaler(prescaler);
-				detail::core::word_at(detail::core::itm_tcr) = detail::itm_on;
+				state::writable(detail::core::itm_tcr) = detail::itm_on;
 				return true;
 			});
 	}
@@ -607,26 +612,27 @@ private:
 template<std::uint32_t TraceClock, std::uint32_t Baud>
 std::optional<session<Baud>> start()
 {
+	using state = detail::session_state;
 	constexpr std::uint32_t prescaler = detail::tpiu_prescaler<TraceClock, Baud>();
-	if (detail::session_state::started.exchange(true, std::memory_order_relaxed))
+	if (state::started.exchange(true, std::memory_order_relaxed))
 		return std::nullopt; // the session was given: nothing touched
 	enable_cycle_counter();   // the DWT on and unlocked, its cycle counter running
-	detail::core::word_at(detail::core::itm_lar) = detail::core::coresight_unlock;
-	detail::session_state::set_prescaler(prescaler);
-	detail::core::word_at(detail::core::tpiu_cspsr) = 1; // a one-bit port
-	detail::core::word_at(detail::core::tpiu_sppr) = detail::tpiu_nrz;
-	detail::core::word_at(detail::core::tpiu_ffcr) = detail::tpiu_formatter_off;
+	state::writable(detail::core::itm_lar) = detail::core::coresight_unlock;
+	state::set_prescaler(prescaler);
+	state::writable(detail::core::tpiu_cspsr) = 1; // a one-bit port
+	state::writable(detail::core::tpiu_sppr) = detail::tpiu_nrz;
+	state::writable(detail::core::tpiu_ffcr) = detail::tpiu_formatter_off;
 	// A comparator keeps its function across a system reset: the trace of the
 	// program that ran before, freed.
 	for (std::uint32_t n = 0; n < (detail::core::word_at(detail::core::dwt_ctrl) >> detail::dwt_numcomp_shift); ++n)
 		if (detail::sends_trace(detail::function_register(n)))
-			detail::core::word_at(detail::comparator(n) + detail::core::dwt_function_offset) = 0;
+			state::writable(detail::comparator(n) + detail::core::dwt_function_offset) = 0;
 	// So does DWT_CTRL: its tick, the exceptions' trace, PC sampling, the
 	// event counters' and the synchronisation packets, off.
-	detail::core::word_at(detail::core::dwt_ctrl) &= ~detail::dwt_packet_fields;
-	detail::session_state::ctrl_set.store(detail::core::word_at(detail::core::dwt_ctrl), std::memory_order_relaxed);
-	detail::core::word_at(detail::core::itm_tcr) = detail::itm_on;
-	detail::session_state::swo_baud.store(Baud, std::memory_order_relaxed); // published last
+	state::writable(detail::core::dwt_ctrl) &= ~detail::dwt_packet_fields;
+	state::ctrl_set.store(detail::core::word_at(detail::core::dwt_ctrl), std::memory_order_relaxed);
+	state::writable(detail::core::itm_tcr) = detail::itm_on;
+	state::swo_baud.store(Baud, std::memory_order_relaxed); // published last
 	return session<Baud>{};
 }
 

@@ -3,6 +3,7 @@
  * @brief   Reset path and vector table of the QEMU test images.
  */
 #include "qemu.hpp"
+#include "register_inspector.hpp"
 
 #include <kymo/registers.hpp>
 
@@ -171,7 +172,7 @@ extern "C" void Reset_Handler()
 	// NOLINTEND(cppcoreguidelines-pro-bounds-pointer-arithmetic,clang-analyzer-security.ArrayBound)
 
 	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): the table's address
-	kymo::detail::word_at(kymo::detail::vtor) = reinterpret_cast<std::uintptr_t>(&vectors);
+	kymo::detail::register_inspector::word_at(kymo::detail::vtor) = reinterpret_cast<std::uintptr_t>(&vectors);
 
 	board_setup();
 	test_main();

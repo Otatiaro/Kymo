@@ -91,9 +91,9 @@ namespace kymo
 inline void enable_cycle_counter()
 {
 	using namespace detail;
-	word_at(demcr) |= demcr_trcena;
-	word_at(dwt_lar) = coresight_unlock; // ignored where there is no lock
-	word_at(dwt_ctrl) |= dwt_cyccntena;
+	registers::writable(demcr) |= demcr_trcena;
+	registers::writable(dwt_lar) = coresight_unlock; // ignored where there is no lock
+	registers::writable(dwt_ctrl) |= dwt_cyccntena;
 }
 
 /** @brief Opens a duration of @p Event, its fields those of @p event. */

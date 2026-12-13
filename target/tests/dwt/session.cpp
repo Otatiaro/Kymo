@@ -118,6 +118,8 @@ void configure()
 	kymo::dwt::detail::session_state::set_prescaler(0); // the TPIU's divisor, the ITM off
 #elif defined(KYMO_TEST_VARIANT_COMPARATOR_WRITTEN)
 	(void)kymo::dwt::detail::session_state::set_comparator(kymo::dwt::detail::role::anchor, 0x2000'0001, 3); // the anchor's comparator taken
+#elif defined(KYMO_TEST_VARIANT_WORD_WRITTEN)
+	kymo::detail::word_at(0xE0040010) = 0; // the TPIU's divisor changed
 #elif defined(KYMO_TEST_VARIANT_FUNCTION_WRITTEN)
 	kymo::dwt::detail::function_register(0) = 0; // a comparator freed
 #else

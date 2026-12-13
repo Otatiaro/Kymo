@@ -437,6 +437,7 @@ set(dwt_session_errors
 	control-written "error: [^\n]*word[^\n]* is private within this context"
 	prescaler-written "error: [^\n]*set_prescaler[^\n]* is private within this context"
 	comparator-written "error: [^\n]*set_comparator[^\n]* is private within this context"
+	word-written "error: lvalue required as left operand of assignment"
 	function-written "error: lvalue required as left operand of assignment")
 while(dwt_session_errors)
 	list(POP_FRONT dwt_session_errors variant expected)

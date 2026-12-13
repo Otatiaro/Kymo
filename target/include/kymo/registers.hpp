@@ -13,6 +13,15 @@
 
 #include <cstdint>
 
+namespace kymo
+{
+void enable_cycle_counter();
+namespace dwt::detail
+{
+class session_state;
+}
+}
+
 namespace kymo::detail
 {
 
@@ -50,14 +59,24 @@ constexpr std::uintptr_t tpiu_acpr = 0xE0040010;
 constexpr std::uintptr_t tpiu_sppr = 0xE00400F0;
 constexpr std::uintptr_t tpiu_ffcr = 0xE0040304;
 
-/**
- * @brief The register at @p address. It exposes nothing an application's own
- *        reinterpret_cast does not, and touches no state of Kymo's.
- */
-[[nodiscard, gnu::always_inline]] inline std::uint32_t volatile& word_at(std::uintptr_t address) noexcept
+class registers
 {
-	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr): a register at a fixed address
-	return *reinterpret_cast<std::uint32_t volatile*>(address);
+	friend void kymo::enable_cycle_counter();
+	friend class kymo::dwt::detail::session_state;
+	friend struct register_inspector;
+	friend std::uint32_t word_at(std::uintptr_t address) noexcept;
+
+	[[nodiscard, gnu::always_inline]] static std::uint32_t volatile& writable(std::uintptr_t address) noexcept
+	{
+		// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr): a register at a fixed address
+		return *reinterpret_cast<std::uint32_t volatile*>(address);
+	}
+};
+
+/** @brief The value read from the register at @p address. */
+[[nodiscard, gnu::always_inline]] inline std::uint32_t word_at(std::uintptr_t address) noexcept
+{
+	return registers::writable(address);
 }
 
 /** @brief The exception the core is handling, IPSR as read: its other bits read as zero, and 0 is thread mode. */
