@@ -42,11 +42,7 @@ namespace
 {
 
 /// The adapter's one way out: each event it emits is checked for padding.
-template<typename Event>
-[[gnu::always_inline]] inline void emit(Event const& event)
-{
-	kymo::detail::emit_unpadded<trace>(event);
-}
+constexpr auto const& emit = kymo::detail::emit_unpadded<trace>;
 
 // The kernel passes its objects as pointers to const; the casts give the
 // events the handle types.
