@@ -75,6 +75,8 @@ void on_fault(std::uint32_t const* frame, std::uint32_t exc_return)
 #elif defined(KYMO_TEST_VARIANT_OLD_STACK_TOP)
 	trace::emit(kymo::detail::capture_fault(registers, frame, exc_return, kymo::detail::task_stack{stack.data(), sizeof stack}));
 	static_cast<void>(kymo::main_stack_top());
+#elif defined(KYMO_TEST_VARIANT_BODY)
+	trace::emit(kymo::detail::fault_capture::capture(registers, frame, exc_return, kymo::detail::task_stack{stack.data(), sizeof stack}));
 #else
 	trace::emit(kymo::detail::capture_fault(registers, frame, exc_return, kymo::detail::task_stack{stack.data(), sizeof stack}));
 #endif

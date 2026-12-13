@@ -410,7 +410,8 @@ endwhile()
 # give, does not: the event dropped (discarded), the frame and EXC_RETURN
 # swapped (swapped), a size for the task's stack (raw-stack), its base and
 # size swapped (stack-swapped), the capture before the adapters shared it
-# (old-api, old-stack-top), an event with padding (padded).
+# (old-api, old-stack-top), the body the two captures share called on its own
+# (body), an event with padding (padded).
 set(fault_misuse_errors
 	clean ""
 	discarded "error: ignoring return value[^\n]*capture_fault"
@@ -419,6 +420,7 @@ set(fault_misuse_errors
 	stack-swapped "error: invalid conversion from 'unsigned int' to 'const void\\*'"
 	old-api "error: 'fault_returns' is not a member of 'kymo'"
 	old-stack-top "error: 'main_stack_top' is not a member of 'kymo'"
+	body "error: [^\n]*capture[^\n]* is private within this context"
 	padded "error: static assertion failed: an adapter's event has no padding")
 while(fault_misuse_errors)
 	list(POP_FRONT fault_misuse_errors variant expected)
