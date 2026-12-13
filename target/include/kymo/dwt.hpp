@@ -86,19 +86,7 @@ constexpr bool armv8m = false;
 #endif
 
 // The registers, in registers.hpp; kymo::dwt::detail hides kymo::detail.
-using ::kymo::detail::coresight_unlock;
-using ::kymo::detail::dwt_comp0;
-using ::kymo::detail::dwt_comparator_stride;
-using ::kymo::detail::dwt_ctrl;
-using ::kymo::detail::dwt_function_offset;
-using ::kymo::detail::dwt_mask_offset;
-using ::kymo::detail::itm_lar;
-using ::kymo::detail::itm_tcr;
-using ::kymo::detail::tpiu_acpr;
-using ::kymo::detail::tpiu_cspsr;
-using ::kymo::detail::tpiu_ffcr;
-using ::kymo::detail::tpiu_sppr;
-using ::kymo::detail::word_at;
+using namespace ::kymo::detail;
 
 constexpr std::uint32_t itm_itmena = 1U << 0;
 constexpr std::uint32_t itm_tsena = 1U << 1;
