@@ -50,7 +50,7 @@ struct ring_inspector
 	template<typename Ring>
 	[[nodiscard]] static constexpr std::uint32_t header(std::uint32_t type, std::uint32_t index, bool head)
 	{
-		return Ring::header(type, index, head);
+		return type | (head ? head_bit : 0) | (Ring::lap_of(index) << lap_shift);
 	}
 
 	/** @brief Where the write index lies in a @p Ring, as the host reads it. */

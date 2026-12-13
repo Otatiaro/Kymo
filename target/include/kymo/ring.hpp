@@ -166,7 +166,7 @@ public:
 		constexpr std::size_t count = detail::slots_for<Type>;
 		static_assert(count <= Slots, "the event does not fit in the ring");
 
-		std::uint32_t const type = detail::type_id_word<Type>();
+		type_word<Type> const type;
 		std::uint32_t const timestamp = Clock::now();
 		std::uint32_t const index = write_index.fetch_add(count, std::memory_order_relaxed);
 		detail::slot& first = slots[index & (Slots - 1)];
@@ -191,17 +191,39 @@ private:
 	std::atomic<std::uint32_t> lapped{0};        ///< writers lapped by the ring, modulo 2^32
 	std::array<detail::slot, Slots> slots;
 
-	/** @brief The header of the slot at @p index, @p type an id from type_id_word(), below 2^16. */
-	static constexpr std::uint32_t header(std::uint32_t type, std::uint32_t index, bool head)
+	/** @brief The lap the header of the slot at @p index carries. */
+	static constexpr std::uint32_t lap_of(std::uint32_t index)
 	{
-		std::uint32_t const lap = ((index >> log2_slots) + 1) & detail::lap_mask;
-		return type | (head ? detail::head_bit : 0) | (lap << detail::lap_shift);
+		return ((index >> log2_slots) + 1) & detail::lap_mask;
+	}
+
+	/** @brief The id of @p Type as type_id_word() gives it, below 2^16 by
+	 *         MOVW: no other value makes one. */
+	template<typename Type>
+	class type_word
+	{
+	public:
+		[[gnu::always_inline]] type_word() : word{detail::type_id_word<Type>()} {}
+		[[nodiscard, gnu::always_inline]] std::uint32_t value() const { return word; }
+
+	private:
+		std::uint32_t word;
+	};
+
+	/** @brief The header of the slot at @p index, of an event whose id is
+	 *         @p type: below 2^16, it never reaches head and lap. */
+	template<typename Type>
+	[[gnu::always_inline]] static std::uint32_t header(type_word<Type> type, std::uint32_t index, bool head)
+	{
+		std::uint32_t const lap = lap_of(index);
+		return type.value() | (head ? detail::head_bit : 0) | (lap << detail::lap_shift);
 	}
 
 	/** @brief Fills and publishes the slots after the first, one per @p Tails
 	 *         (none for a one-slot event), of an event of @p Size bytes. */
-	template<std::size_t Size, std::size_t... Tails>
-	[[gnu::always_inline]] void write_tails([[maybe_unused]] std::uint32_t type, [[maybe_unused]] std::uint32_t index,
+	template<std::size_t Size, typename Type, std::size_t... Tails>
+	[[gnu::always_inline]] void write_tails([[maybe_unused]] type_word<Type> type,
+	                                        [[maybe_unused]] std::uint32_t index,
 	                                        [[maybe_unused]] std::byte const* bytes,
 	                                        std::index_sequence<Tails...> /*tails*/)
 	{
@@ -210,8 +232,8 @@ private:
 
 	/** @brief Fills and publishes slot @p I of the event of @p Size bytes
 	 *         whose first index is @p index, I > 0. */
-	template<std::size_t Size, std::size_t I>
-	[[gnu::always_inline]] void write_tail(std::uint32_t type, std::uint32_t index, std::byte const* bytes)
+	template<std::size_t Size, std::size_t I, typename Type>
+	[[gnu::always_inline]] void write_tail(type_word<Type> type, std::uint32_t index, std::byte const* bytes)
 	{
 		constexpr std::size_t offset = detail::head_payload + ((I - 1) * detail::tail_payload);
 		constexpr std::size_t left = Size - offset;
