@@ -214,7 +214,78 @@ if(KYMO_OPSY_BOARD)
 			--image $<TARGET_FILE:opsy_board_controller> --host ${KYMO_HOST}
 			--probe-rs ${KYMO_PROBE_RS} --probe-id ${KYMO_OPSY_BOARD})
 	set_tests_properties(opsy_board_controller_h563 PROPERTIES TIMEOUT 120)
+
+	# The anchor on the least capable comparator, in both orders of
+	# start_swo() (board/order.py): the anchor-first image, built with
+	# -DKYMO_BOARD_ANCHOR_FIRST, and opsy_board itself, watch-first. No
+	# recording: the registers and the session's flag are all it checks.
+	add_executable(opsy_board_order_anchor_first
+		${KYMO_OPSY_DIR}/scheduler.cpp
+		${KYMO_OPSY_DIR}/tests/qemu/startup.cpp
+		${CMAKE_CURRENT_SOURCE_DIR}/board/board.cpp)
+	opsy_qemu_image(opsy_board_order_anchor_first)
+	target_compile_options(opsy_board_order_anchor_first PRIVATE -g ${OPSY_OPTIMISATION})
+	target_compile_definitions(opsy_board_order_anchor_first PRIVATE KYMO_TEST_RING_SLOTS=1024 KYMO_BOARD_ANCHOR_FIRST)
+	target_include_directories(opsy_board_order_anchor_first PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/traced ${KYMO_OPSY_DIR}/tests/qemu ${kymo_include})
+	add_test(NAME opsy_board_order_h563
+		COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/board/order.py
+			--anchor-first $<TARGET_FILE:opsy_board_order_anchor_first>
+			--watch-first $<TARGET_FILE:opsy_board>
+			--probe-rs ${KYMO_PROBE_RS} --probe-id ${KYMO_OPSY_BOARD} --nm ${CMAKE_NM})
+	set_tests_properties(opsy_board_order_h563 PROPERTIES TIMEOUT 120)
+
+	# retune() before start() writes nothing, its registers read back
+	# (board/retune.py): a session start() never gave, the call's result and
+	# the registers it could have set read by the program and by the probe.
+	add_executable(opsy_board_retune
+		${KYMO_OPSY_DIR}/scheduler.cpp
+		${KYMO_OPSY_DIR}/tests/qemu/startup.cpp
+		${CMAKE_CURRENT_SOURCE_DIR}/board/retune.cpp)
+	opsy_qemu_image(opsy_board_retune)
+	target_compile_options(opsy_board_retune PRIVATE -g ${OPSY_OPTIMISATION})
+	target_include_directories(opsy_board_retune PRIVATE ${KYMO_OPSY_DIR}/tests/qemu ${kymo_include})
+	add_test(NAME opsy_board_retune_h563
+		COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/board/retune.py
+			--image $<TARGET_FILE:opsy_board_retune>
+			--probe-rs ${KYMO_PROBE_RS} --probe-id ${KYMO_OPSY_BOARD} --nm ${CMAKE_NM})
+	set_tests_properties(opsy_board_retune_h563 PROPERTIES TIMEOUT 120)
+
+	# A watched member gets its comparator and fires (board/member.py): a
+	# value curve of g_obj.x in `kymo stats`, its samples the written values,
+	# and `kymo check` bounding them.
+	add_executable(opsy_board_member
+		${KYMO_OPSY_DIR}/scheduler.cpp
+		${KYMO_OPSY_DIR}/tests/qemu/startup.cpp
+		${CMAKE_CURRENT_SOURCE_DIR}/board/member.cpp)
+	opsy_qemu_image(opsy_board_member)
+	target_compile_options(opsy_board_member PRIVATE -g ${OPSY_OPTIMISATION})
+	target_compile_definitions(opsy_board_member PRIVATE KYMO_TEST_RING_SLOTS=1024)
+	target_include_directories(opsy_board_member PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/traced ${KYMO_OPSY_DIR}/tests/qemu ${kymo_include})
+	add_test(NAME opsy_board_member_h563
+		COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/board/member.py
+			--image $<TARGET_FILE:opsy_board_member> --host ${KYMO_HOST}
+			--probe-rs ${KYMO_PROBE_RS} --probe-id ${KYMO_OPSY_BOARD} --nm ${CMAKE_NM})
+	set_tests_properties(opsy_board_member_h563 PROPERTIES TIMEOUT 120)
+
+	# A real fault without a task (board/fault_free.cpp): the fault of a
+	# program where nothing has started a task, captured and decoded by the
+	# host (board/fault_free.py): the core's context, unknown, not a task's.
+	add_executable(opsy_board_fault_free
+		${KYMO_OPSY_DIR}/scheduler.cpp
+		${KYMO_OPSY_DIR}/tests/qemu/startup.cpp
+		${CMAKE_CURRENT_SOURCE_DIR}/board/fault_free.cpp)
+	opsy_qemu_image(opsy_board_fault_free)
+	target_compile_options(opsy_board_fault_free PRIVATE -g ${OPSY_OPTIMISATION})
+	target_compile_definitions(opsy_board_fault_free PRIVATE KYMO_TEST_RING_SLOTS=1024)
+	target_include_directories(opsy_board_fault_free PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/traced ${KYMO_OPSY_DIR}/tests/qemu ${kymo_include})
+	add_test(NAME opsy_board_fault_free_h563
+		COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/board/fault_free.py
+			--image $<TARGET_FILE:opsy_board_fault_free> --host ${KYMO_HOST}
+			--probe-rs ${KYMO_PROBE_RS} --probe-id ${KYMO_OPSY_BOARD})
+	set_tests_properties(opsy_board_fault_free_h563 PROPERTIES TIMEOUT 120)
+
 	# One board and one probe: the tests take them one at a time, even under ctest -j.
 	set_tests_properties(opsy_board_h563 opsy_board_swo_h563 opsy_board_fault_h563 opsy_board_controller_h563
+		opsy_board_order_h563 opsy_board_retune_h563 opsy_board_member_h563 opsy_board_fault_free_h563
 		PROPERTIES RESOURCE_LOCK nucleo_h563)
 endif()

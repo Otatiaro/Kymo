@@ -373,9 +373,15 @@ void start_swo()
 	reg(dbgmcu_cr) |= (1u << 5) | (1u << 4); // TRACE_EN, TRACE_IOEN; TRACE_MODE 0: asynchronous
 	auto const swo = kymo::dwt::start<core_clock, swo_baud>();
 	// watch() before anchor() on purpose: the order has no effect, and board.py
-	// checks the anchor's comparator.
+	// checks the anchor's comparator. order.py checks it in both orders, the
+	// anchor-first one built with -DKYMO_BOARD_ANCHOR_FIRST declaring anchor()
+	// first.
 	// retune() after them: the comparators kept, board.py finds them after it.
+#ifdef KYMO_BOARD_ANCHOR_FIRST
+	if (swo && swo->anchor<&trace_ring>() && swo->watch<&g_position>() && swo->retune<core_clock>())
+#else
 	if (swo && swo->watch<&g_position>() && swo->anchor<&trace_ring>() && swo->retune<core_clock>())
+#endif
 	{
 		bool on = swo->exceptions();
 #ifdef KYMO_BOARD_INTERRUPTS_ON_SWO
