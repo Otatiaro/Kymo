@@ -243,6 +243,8 @@ if(KYMO_OPSY_BOARD)
 		${CMAKE_CURRENT_SOURCE_DIR}/board/retune.cpp)
 	opsy_qemu_image(opsy_board_retune)
 	target_compile_options(opsy_board_retune PRIVATE -g ${OPSY_OPTIMISATION})
+	# Count register accesses even when the accessor is inlined.
+	set_source_files_properties(board/retune.cpp PROPERTIES COMPILE_OPTIONS -finstrument-functions)
 	target_include_directories(opsy_board_retune PRIVATE ${KYMO_OPSY_DIR}/tests/qemu ${kymo_include})
 	add_test(NAME opsy_board_retune_h563
 		COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/board/retune.py
