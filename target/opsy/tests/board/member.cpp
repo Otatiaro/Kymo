@@ -20,6 +20,8 @@
 #include <kymo/registers.hpp>
 #include <opsy_trace.hpp>
 
+#include <cstddef>
+
 extern "C"
 {
 extern std::uint32_t _estack;
@@ -77,8 +79,10 @@ void start_cycle_counter()
 /// The watched object: its member x, what the DWT sends on SWO.
 struct watched_object
 {
+	std::int32_t prefix = 0;
 	std::int32_t x = 0;
 };
+static_assert(offsetof(watched_object, x) == 4); // member.py checks this address, not the object's
 
 watched_object g_obj;
 std::uint32_t volatile g_dwt_started = 0; ///< 1 once the DWT watches g_obj.x, for member.py

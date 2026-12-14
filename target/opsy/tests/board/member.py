@@ -29,8 +29,7 @@ import time
 
 from board import CHIP, read_words
 
-# The member's address is the object's: x, watched_object's only member, sits
-# at offset 0. The program cycles x through these, a while apart.
+X_OFFSET = 4  # checked by static_assert in member.cpp, independent of watch()
 VALUES = (11, 22, 33, 44, 55, 66, 77, 88)
 OBJECT = "app::(anonymous namespace)::g_obj"
 # A data value on write (MATCH 0b1101, ACTION 0b10) of 4 bytes (DATAVSIZE 2).
@@ -102,7 +101,7 @@ def main() -> int:
             return 1
     try:
         symbols = symbols_of(args.nm, args.image)
-        watched_at = symbols[OBJECT]
+        watched_at = symbols[OBJECT] + X_OFFSET
         started_at = symbols["app::(anonymous namespace)::g_dwt_started"]
     except (KeyError, ValueError) as error:
         print(f"the program's symbols could not be read from the image: {error}")
@@ -124,7 +123,7 @@ def main() -> int:
     if comparator is None:
         errors.append(f"no comparator sends writes to {OBJECT}.x at {watched_at:#x}")
     else:
-        print(f"{OBJECT}.x watched by comparator {comparator}")
+        print(f"{OBJECT}.x at {watched_at:#x} watched by comparator {comparator}")
 
     with tempfile.TemporaryDirectory() as directory:
         capture = os.path.join(directory, "member.kcap")
