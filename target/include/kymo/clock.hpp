@@ -22,8 +22,7 @@ struct cycle_clock
 	/** @brief The cycle counter, as it reads now. */
 	[[nodiscard, gnu::always_inline]] static std::uint32_t now()
 	{
-		// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr): a register at a fixed address
-		return *reinterpret_cast<std::uint32_t const volatile*>(detail::dwt_cyccnt);
+		return detail::word_at(detail::dwt_cyccnt);
 	}
 };
 
