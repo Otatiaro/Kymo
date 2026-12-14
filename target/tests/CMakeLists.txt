@@ -406,6 +406,17 @@ while(channel_misuse_errors)
 	endif()
 endwhile()
 
+# C++20 no longer rejects the element as a template argument on GCC.
+foreach(variant IN ITEMS variable member)
+	string(TOUPPER "${variant}" macro)
+	add_test(NAME dwt-session-element-${variant}
+		COMMAND ${CMAKE_CXX_COMPILER} -std=c++20 -mcpu=cortex-m4 -mthumb -fsyntax-only
+			-Wall -Wextra -Werror -DKYMO_TEST_${macro}
+			-I ${CMAKE_CURRENT_SOURCE_DIR}/../include ${CMAKE_CURRENT_SOURCE_DIR}/dwt/element.cpp)
+	set_tests_properties(dwt-session-element-${variant} PROPERTIES
+		PASS_REGULAR_EXPRESSION "static assertion failed: watch does not take an array element")
+endforeach()
+
 # The DWT is configured through the session start() gives, once, and only as
 # its checks allow: the use the README shows compiles (started); each misuse,
 # with the error it must give, does not. retune() keeps start()'s baud rate
