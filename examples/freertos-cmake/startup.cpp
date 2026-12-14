@@ -4,6 +4,8 @@
  *          data copied, the bss cleared, the FPU on, then main; the kernel's
  *          handlers in the table.
  */
+#include "scs.hpp"
+
 #include <cstdint>
 
 extern "C"
@@ -45,9 +47,7 @@ extern "C" void Reset_Handler()
 		*to = *source;
 	for (std::uint32_t* to = &_sbss; to < &_ebss; ++to)
 		*to = 0;
-	// CPACR: CP10 and CP11, the FPU, in full access.
-	*reinterpret_cast<std::uint32_t volatile*>(0xE000ED88) |= 0xFU << 20;
-	asm volatile("dsb\n\tisb" ::: "memory");
+	platform::enable_fpu();
 	main();
 	for (;;)
 	{

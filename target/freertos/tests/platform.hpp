@@ -6,6 +6,8 @@
  */
 #pragma once
 
+#include "../../../examples/freertos-cmake/scs.hpp" // IWYU pragma: export
+
 #include <kymo/registers.hpp>
 
 #include <array>
@@ -35,12 +37,6 @@ constexpr std::uint32_t irq = 0;
 
 using vector = std::uintptr_t;
 
-/// Address of a word of the System Control Space.
-inline std::uint32_t volatile& scs(std::uintptr_t address)
-{
-	return *reinterpret_cast<std::uint32_t volatile*>(address); // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr): a register
-}
-
 template<typename Function>
 vector vector_of(Function* function)
 {
@@ -64,10 +60,7 @@ inline void port_systick()
  */
 inline void prepare(void (*systick)(), void (*device)())
 {
-#ifdef __ARM_FP
-	scs(0xE000ED88) |= 0xFU << 20;   // CPACR: CP10 and CP11
-	asm volatile("dsb\n\tisb" ::: "memory");
-#endif
+	enable_fpu();
 	// 16 system exceptions and the device interrupt, in a table aligned on
 	// its size rounded up to a power of two, as VTOR requires.
 	alignas(128) static std::array<vector, 32> vectors;
