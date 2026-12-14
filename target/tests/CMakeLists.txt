@@ -56,6 +56,8 @@ endforeach()
 find_program(KYMO_QEMU qemu-system-arm HINTS "C:/Program Files/qemu")
 find_package(Python3 COMPONENTS Interpreter)
 
+add_test(NAME register-access COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/register_access.py)
+
 set(missing "")
 foreach(tool KYMO_QEMU Python3_EXECUTABLE)
 	if(NOT ${tool})
