@@ -55,6 +55,8 @@ import subprocess
 import sys
 import tempfile
 
+from elftools.elf.elffile import ELFFile
+
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "trace"))
 from trace import DEFAULT_FAMILIES, SAMPLING, parse, check, check_rules, check_stats, interrupt_names  # noqa: E402
 from oracle import interrupt_name, nest, swo  # noqa: E402
@@ -253,17 +255,72 @@ def read_words(probe_rs: str, probe: str, address: int, count: int) -> list[int]
     return [int(word, 16) for line in done.stdout.splitlines() if ":" in line for word in line.split(":")[1].split()]
 
 
+def die_name(die) -> str:
+    """The DWARF name of a DIE, empty if it has none."""
+    attribute = die.attributes.get("DW_AT_name")
+    if attribute is None:
+        return ""
+    return attribute.value.decode() if isinstance(attribute.value, bytes) else str(attribute.value)
+
+
+def member_offset(die) -> int:
+    """The offset of a DWARF data member."""
+    location = die.attributes.get("DW_AT_data_member_location")
+    if location is None:
+        raise ValueError(f"{die_name(die)} has no offset")
+    return location.value
+
+
+def ring_anchor_offset(image: str) -> int:
+    """The offset of the anchor in the ring: anchor<&ring>() puts it on slot
+    0's timestamp word, which is the ring's `slots` member, then the slot's
+    `words` member — read from the image's DWARF, so the check follows the
+    ring's layout as built. The sizes and the slot count are read with them,
+    and must fit the ring's size, a misread then fails here and nowhere else."""
+    with open(image, "rb") as file:
+        dwarf = ELFFile(file).get_dwarf_info()
+        for unit in dwarf.iter_CUs():
+            ring = slot = None
+            for die in unit.iter_DIEs():
+                name = die_name(die)
+                if die.tag == "DW_TAG_class_type" and name.startswith("ring<"):
+                    ring = die
+                elif die.tag == "DW_TAG_structure_type" and name == "slot":
+                    slot = die
+            if ring is None or slot is None:
+                continue
+            members = {die_name(child): member_offset(child) for child in ring.iter_children()
+                       if child.tag == "DW_TAG_member"}
+            words = next(member_offset(child) for child in slot.iter_children()
+                         if child.tag == "DW_TAG_member" and die_name(child) == "words")
+            size = ring.attributes.get("DW_AT_byte_size")
+            slot_size = slot.attributes.get("DW_AT_byte_size")
+            count = next((child.attributes.get("DW_AT_const_value").value
+                          for child in ring.iter_children()
+                          if child.tag == "DW_TAG_template_value_param" and die_name(child) == "Slots"), None)
+            if size is None or slot_size is None or count is None:
+                raise ValueError("the ring's DWARF lacks a size, the slot's size, or the slot count")
+            if members["slots"] + count * slot_size.value != size.value:
+                raise ValueError(f"the ring's DWARF does not fit: {members['slots']} + {count.value} * "
+                                 f"{slot_size.value} != {size.value}")
+            return members["slots"] + words
+    raise ValueError(f"no kymo::ring in {image}")
+
+
 def check_dwt(probe_rs: str, probe: str, nm: str, image: str) -> list[str]:
-    """What kymo::dwt::start(), anchor() and watch() configured, read from the registers."""
+    """What the kymo::dwt session configured, read from the registers."""
     symbols = {}
     for line in subprocess.run([nm, "-C", image], capture_output=True, text=True, encoding="utf-8",
                                check=True).stdout.splitlines():
         address, _, name = line.split(" ", 2)
         symbols[name] = int(address, 16)
-    anchor = symbols["trace_ring"] + 12  # write_index, lapped, then slot 0's header: its timestamp word
+    try:
+        anchor = symbols["trace_ring"] + ring_anchor_offset(image)
+    except (KeyError, OSError, ValueError) as error:
+        return [f"the anchor's address could not be read from the image: {error}"]
     position = symbols["app::(anonymous namespace)::g_position"]
     if read_words(probe_rs, probe, symbols["app::(anonymous namespace)::g_dwt_started"], 1) != [1]:
-        return ["kymo::dwt::anchor() or watch() failed, or anchor() took a comparator before start()"]
+        return ["the board's kymo::dwt session: start() gave none, or anchor() or watch() found no comparator"]
     words = read_words(probe_rs, probe, 0xE0001020, 16)
     comparators = [(words[4 * n], words[4 * n + 2]) for n in range(4)]
     # A data value on write (MATCH 0b1101, ACTION 0b10) of 4 bytes (DATAVSIZE 2).
@@ -292,10 +349,11 @@ def check_dwt(probe_rs: str, probe: str, nm: str, image: str) -> list[str]:
         errors.append(f"ITM_TCR {itm_tcr:#x}, ACPR {acpr}, SPPR {sppr}, FFCR {ffcr:#x}: not SWO at 8 MBd")
     dwt_ctrl, = read_words(probe_rs, probe, 0xE0001000, 1)
     if dwt_ctrl & (1 << 16) == 0:
-        errors.append(f"DWT_CTRL {dwt_ctrl:#x}: kymo::dwt::exceptions() left EXCTRCENA clear")
+        errors.append(f"DWT_CTRL {dwt_ctrl:#x}: the board's kymo::dwt session: exceptions() left EXCTRCENA clear")
     # CYCEVTENA, CYCTAP on bit 10, POSTPRESET 15: a tick every 1024 x 16 cycles.
     if dwt_ctrl & TICK_FIELDS != TICK_FIELDS:
-        errors.append(f"DWT_CTRL {dwt_ctrl:#x}: kymo::dwt::ticks() did not set a tick every 16384 cycles")
+        errors.append(f"DWT_CTRL {dwt_ctrl:#x}: the board's kymo::dwt session: ticks() did not set a tick "
+                      f"every 16384 cycles")
     return errors
 
 
@@ -304,6 +362,27 @@ def slope(x: list[int], y: list[float]) -> float:
     mean_x, mean_y = sum(x) / len(x), sum(y) / len(y)
     return (sum((a - mean_x) * (b - mean_y) for a, b in zip(x, y))
             / sum((a - mean_x) ** 2 for a in x))
+
+
+def flash(probe_rs: str, probe: str, image: str) -> bool:
+    """Flashes image, writes the debugger's watchpoint, clears DWT_CTRL and
+    resets: the state check_dwt reads after. False, a probe-rs command failed."""
+    for command in ("download", "write", "clear", "reset"):
+        if command == "clear":
+            # DWT_CTRL keeps EXCTRCENA and the tick across the reset: cleared,
+            # so that only the image's exceptions() and ticks() set them.
+            dwt_ctrl, = read_words(probe_rs, probe, 0xE0001000, 1)
+            cleared = dwt_ctrl & ~((1 << 16) | TICK_FIELDS | (0xF << 5))
+            arguments = ["write", "--probe", probe, "--chip", CHIP, "b32", "0xE0001000", hex(cleared)]
+        else:
+            arguments = [command, "--probe", probe, "--chip", CHIP] + {
+                "download": [image], "write": WATCHPOINT, "reset": []}[command]
+        flashed = subprocess.run([probe_rs] + arguments, capture_output=True, text=True, encoding="utf-8")
+        if flashed.returncode != 0:
+            print(flashed.stderr)
+            print(f"probe-rs {command} failed")
+            return False
+    return True
 
 
 def main() -> int:
@@ -322,21 +401,8 @@ def main() -> int:
     args = parser.parse_args()
 
     probe = f"0483:374e:{args.probe_id}"
-    for command in ("download", "write", "clear", "reset"):
-        if command == "clear":
-            # DWT_CTRL keeps EXCTRCENA and the tick across the reset: cleared,
-            # so that only the image's exceptions() and ticks() set them.
-            dwt_ctrl, = read_words(args.probe_rs, probe, 0xE0001000, 1)
-            cleared = dwt_ctrl & ~((1 << 16) | TICK_FIELDS | (0xF << 5))
-            arguments = ["write", "--probe", probe, "--chip", CHIP, "b32", "0xE0001000", hex(cleared)]
-        else:
-            arguments = [command, "--probe", probe, "--chip", CHIP] + {
-                "download": [args.image], "write": WATCHPOINT, "reset": []}[command]
-        flashed = subprocess.run([args.probe_rs] + arguments, capture_output=True, text=True, encoding="utf-8")
-        if flashed.returncode != 0:
-            print(flashed.stderr)
-            print(f"probe-rs {command} failed")
-            return 1
+    if not flash(args.probe_rs, probe, args.image):
+        return 1
     dwt_errors = check_dwt(args.probe_rs, probe, args.nm, args.image)
     with tempfile.TemporaryDirectory() as directory:
         capture = os.path.join(directory, "board.kcap")
