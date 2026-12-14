@@ -55,7 +55,11 @@ import subprocess
 import sys
 import tempfile
 
-from elftools.elf.elffile import ELFFile
+try:
+    from elftools.elf.elffile import ELFFile
+except ImportError as error:
+    requirements = os.path.join(os.path.dirname(os.path.abspath(__file__)), "requirements.txt")
+    sys.exit(f'Cannot load pyelftools ({error}). Run: "{sys.executable}" -m pip install -r "{requirements}"')
 
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "trace"))
 from trace import DEFAULT_FAMILIES, SAMPLING, parse, check, check_rules, check_stats, interrupt_names  # noqa: E402
