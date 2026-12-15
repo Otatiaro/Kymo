@@ -1,11 +1,20 @@
 /**
  * @file    misuse.cpp
- * @brief   enable<F>() and disable<F>() take a family named by the
+ * @brief   enable<F>(), disable<F>() and events take a family named by the
  *          enumeration. With no macro, every family compiles; each
  *          KYMO_TEST_VARIANT_<VARIANT> is a misuse that must not compile
  *          (CMakeLists.txt gives the error each one must give).
  */
+#include "../test_trace.hpp"
+
 #include <kymo/control.hpp>
+
+template<kymo::family Which>
+struct event
+{
+	static constexpr kymo::family kymo_family = Which;
+	std::uint32_t value;
+};
 
 void use()
 {
@@ -23,7 +32,14 @@ void use()
 	kymo::disable<kymo::family::faults>();
 	kymo::disable<kymo::family::application>();
 	kymo::disable<kymo::family::kernel>();
+	trace::emit(event<kymo::family::kernel>{});
 
+#ifdef KYMO_TEST_VARIANT_EVENT_OUTSIDE
+	trace::emit(event<kymo::family{40}>{});
+#endif
+#ifdef KYMO_TEST_VARIANT_EVENT_NEXT
+	trace::emit(event<kymo::family{7}>{});
+#endif
 #ifdef KYMO_TEST_VARIANT_ENABLE_OUTSIDE
 	kymo::enable<kymo::family{40}>();
 #endif

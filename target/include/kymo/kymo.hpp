@@ -320,7 +320,7 @@ private:
 		static_assert(std::is_trivially_copyable_v<Payload>, "an event is copied byte for byte");
 		static_assert(!detail::takes_payload<decltype(Trace::channel(on<family_of<Type>>{})), Payload>,
 		              "a channel's write takes a kymo::record, never the bare event");
-		if (!detail::control::enabled(family_of<Type>))
+		if (!detail::control::enabled<family_of<Type>>())
 			return;
 		// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): an event is copied byte for byte, which aliasing allows
 		Trace::channel(on<family_of<Type>>{}).write(record<Type>{reinterpret_cast<std::byte const*>(&payload)});

@@ -487,13 +487,16 @@ endwhile()
 # enable<F>() and disable<F>() take the family as a template argument: every
 # family of the enumeration compiles (clean); a value outside it does not,
 # past the end or far past it, where the shift would leave the word
-# (*-outside, enable-next), nor does the family as an ordinary argument
+# (*-outside, *-next), nor does the family as an ordinary argument
 # (*-argument), which would let such a value through.
+# Emitting an event checks its kymo_family against the same bounds.
 set(control_misuse_errors
 	clean ""
 	enable-outside "error: static assertion failed: not a kymo::family"
 	disable-outside "error: static assertion failed: not a kymo::family"
 	enable-next "error: static assertion failed: not a kymo::family"
+	event-outside "error: static assertion failed: not a kymo::family"
+	event-next "error: static assertion failed: not a kymo::family"
 	enable-argument "error: no matching function for call to 'enable\\(kymo::family\\)'"
 	disable-argument "error: no matching function for call to 'disable\\(kymo::family\\)'")
 while(control_misuse_errors)
@@ -503,7 +506,8 @@ while(control_misuse_errors)
 	add_test(NAME control-misuse-${variant}
 		COMMAND ${CMAKE_CXX_COMPILER} -std=c++17 -mcpu=cortex-m4 -mthumb -fsyntax-only
 			-Wall -Wextra -Werror -DKYMO_TEST_VARIANT_${macro}
-			-I ${CMAKE_CURRENT_SOURCE_DIR}/../include ${CMAKE_CURRENT_SOURCE_DIR}/control/misuse.cpp)
+			-I ${CMAKE_CURRENT_SOURCE_DIR}/../include -I ${CMAKE_CURRENT_SOURCE_DIR}/include
+			${CMAKE_CURRENT_SOURCE_DIR}/control/misuse.cpp)
 	if(expected)
 		set_tests_properties(control-misuse-${variant} PROPERTIES PASS_REGULAR_EXPRESSION "${expected}")
 	endif()

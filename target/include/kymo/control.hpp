@@ -73,7 +73,8 @@ constexpr std::uint32_t families = static_cast<std::uint32_t>(family::kernel) + 
 template<family Which>
 [[nodiscard]] constexpr std::uint32_t named_bit()
 {
-	static_assert(static_cast<std::uint32_t>(Which) < families, "not a kymo::family");
+	static_assert(static_cast<std::uint32_t>(Which) < families,
+	              "not a kymo::family: an enumerator, for enable<F>(), disable<F>() and an event's kymo_family");
 	return bit(Which);
 }
 
@@ -145,10 +146,11 @@ namespace detail
 class control
 {
 public:
-	/** @brief Whether the events of @p which are recorded: the tracer's test, one load. */
-	[[nodiscard, gnu::always_inline]] static bool enabled(family which) noexcept
+	/** @brief Whether the events of @p Which are recorded: the tracer's test, one load. */
+	template<family Which>
+	[[nodiscard, gnu::always_inline]] static bool enabled() noexcept
 	{
-		return (word.load(std::memory_order_relaxed) & bit(which)) != 0;
+		return (word.load(std::memory_order_relaxed) & named_bit<Which>()) != 0;
 	}
 
 private:
