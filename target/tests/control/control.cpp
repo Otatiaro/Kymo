@@ -112,24 +112,34 @@ void run(char const* name, void (*writer)(std::uint32_t), std::uint32_t start,
 		fail("too few calls interrupted to mean anything");
 }
 
+/** @brief From a frozen word, enable<Which>() sets bit @p index alone, and disable<Which>() clears it. */
+template<kymo::family Which>
+void expect_family(std::uint32_t index)
+{
+	kymo::enable<Which>();
+	expect_word(1U << index, "enable() did not set its family's bit alone");
+	kymo::disable<Which>();
+	expect_word(0, "disable() did not clear its family's bit");
+}
+
 } // namespace
 
 extern "C" [[gnu::noinline]] void enable_application(std::uint32_t /*unused*/)
 {
-	kymo::enable(kymo::family::application);
+	kymo::enable<kymo::family::application>();
 }
 
 extern "C" [[gnu::noinline]] void disable_application(std::uint32_t /*unused*/)
 {
-	kymo::disable(kymo::family::application);
+	kymo::disable<kymo::family::application>();
 }
 
 void test_interrupt()
 {
 	if (handler_enables)
-		kymo::enable(kymo::family::scheduling);
+		kymo::enable<kymo::family::scheduling>();
 	else
-		kymo::disable(kymo::family::scheduling);
+		kymo::disable<kymo::family::scheduling>();
 }
 
 void test_main()
@@ -154,12 +164,21 @@ void test_main()
 	expect(tick_event{8}, false);
 
 	// Enabling a family after a freeze records it again, and it alone.
-	kymo::enable(kymo::family::scheduling);
+	kymo::enable<kymo::family::scheduling>();
 	expect_word(scheduling, "enable() set other bits");
 	expect(switch_event{9}, true);
 	expect(app_event{10}, false);
-	kymo::disable(kymo::family::scheduling);
+	kymo::disable<kymo::family::scheduling>();
 	expect_word(0, "disable() left its bit");
+
+	// Each family sets and clears its own bit, the bit its value names.
+	expect_family<kymo::family::scheduling>(0);
+	expect_family<kymo::family::causality>(1);
+	expect_family<kymo::family::interrupts>(2);
+	expect_family<kymo::family::exclusion>(3);
+	expect_family<kymo::family::faults>(4);
+	expect_family<kymo::family::application>(5);
+	expect_family<kymo::family::kernel>(6);
 
 	// enable() and disable() against a handler that changes another family.
 	preempt::calibrate();

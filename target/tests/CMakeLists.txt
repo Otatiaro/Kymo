@@ -484,6 +484,31 @@ while(fault_misuse_errors)
 	endif()
 endwhile()
 
+# enable<F>() and disable<F>() take the family as a template argument: every
+# family of the enumeration compiles (clean); a value outside it does not,
+# past the end or far past it, where the shift would leave the word
+# (*-outside, enable-next), nor does the family as an ordinary argument
+# (*-argument), which would let such a value through.
+set(control_misuse_errors
+	clean ""
+	enable-outside "error: static assertion failed: not a kymo::family"
+	disable-outside "error: static assertion failed: not a kymo::family"
+	enable-next "error: static assertion failed: not a kymo::family"
+	enable-argument "error: no matching function for call to 'enable\\(kymo::family\\)'"
+	disable-argument "error: no matching function for call to 'disable\\(kymo::family\\)'")
+while(control_misuse_errors)
+	list(POP_FRONT control_misuse_errors variant expected)
+	string(TOUPPER "${variant}" macro)
+	string(REPLACE "-" "_" macro "${macro}")
+	add_test(NAME control-misuse-${variant}
+		COMMAND ${CMAKE_CXX_COMPILER} -std=c++17 -mcpu=cortex-m4 -mthumb -fsyntax-only
+			-Wall -Wextra -Werror -DKYMO_TEST_VARIANT_${macro}
+			-I ${CMAKE_CURRENT_SOURCE_DIR}/../include ${CMAKE_CURRENT_SOURCE_DIR}/control/misuse.cpp)
+	if(expected)
+		set_tests_properties(control-misuse-${variant} PROPERTIES PASS_REGULAR_EXPRESSION "${expected}")
+	endif()
+endwhile()
+
 # A fault with no current task (OpSy before its first task) reads no word of
 # the stack: the frame alone, where a stack of unknown bounds is searched.
 foreach(cpu ${KYMO_CPUS})
