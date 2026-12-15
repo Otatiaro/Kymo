@@ -305,19 +305,6 @@ template<typename FunctionOf>
 	return last ^ ((rank >> number_shift) & last);
 }
 
-/// C++20 permits a pointer to a subobject. Its type loses the index, but
-/// GCC and Clang spell the template argument inside [...] with a further
-/// closing bracket for an array index, even for element zero.
-template<auto* Object>
-constexpr bool array_element()
-{
-	std::uint32_t brackets = 0;
-	for (auto const character : __PRETTY_FUNCTION__)
-		if (character == ']')
-			++brackets;
-	return brackets > 1;
-}
-
 /// The class and the type of a pointer to member, `Type Class::*`; void for
 /// anything else.
 template<typename>
@@ -483,13 +470,12 @@ public:
 	 * @brief Sends each write to *@p Variable on SWO, its value and a local
 	 *        timestamp; false, nothing set, before start() or when no
 	 *        comparator is left. @p Variable is a static variable of its own,
-	 *        not an array element, of 1, 2 or 4
+	 *        not an element (refused in C++17, not in C++20), of 1, 2 or 4
 	 *        bytes, aligned on its size; a member is watched by the form below.
 	 */
 	template<auto* Variable>
 	[[nodiscard]] bool watch() const
 	{
-		static_assert(!detail::array_element<Variable>(), "watch does not take an array element");
 		// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): the address a comparator matches
 		return watch_at<std::remove_pointer_t<decltype(Variable)>>(reinterpret_cast<std::uintptr_t>(Variable));
 	}
@@ -498,12 +484,12 @@ public:
 	 * @brief Sends each write to @p Object->*@p Member on SWO, as watch() above
 	 *        does a variable: @p Object a static object, @p Member a pointer
 	 *        to one of its type's data members, of 1, 2 or 4 bytes, aligned on
-	 *        its size: not of a packed type. @p Object is not an array element.
+	 *        its size: not of a packed type. Not an element of an array
+	 *        (refused in C++17, not in C++20).
 	 */
 	template<auto* Object, auto Member>
 	[[nodiscard]] bool watch() const
 	{
-		static_assert(!detail::array_element<Object>(), "watch does not take an array element");
 		using member = detail::member_pointer<decltype(Member)>;
 		constexpr bool of_object = std::is_member_object_pointer_v<decltype(Member)> &&
 		                           std::is_base_of_v<typename member::of, std::remove_cv_t<std::remove_pointer_t<decltype(Object)>>>;
