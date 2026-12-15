@@ -105,3 +105,20 @@ class registers
 }
 
 } // namespace kymo::detail
+
+/**
+ * @brief Runs the DWT cycle counter, which the timestamps read: called once,
+ *        before the first event. A debugger may have started it already;
+ *        without it, every timestamp reads the same.
+ */
+inline void kymo::enable_cycle_counter()
+{
+	using namespace detail;
+	registers::writable(demcr) |= demcr_trcena;
+	registers::writable(dwt_lar) = coresight_unlock; // ignored where there is no lock
+	registers::writable(dwt_ctrl) |= dwt_cyccntena;
+}
+
+// Complete the other writer here too, even when included without dwt.hpp.
+// NOLINTNEXTLINE(misc-header-include-cycle): either header alone must define both the accessor and its friend.
+#include <kymo/detail/session_state.hpp> // IWYU pragma: export

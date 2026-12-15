@@ -40,6 +40,7 @@
 #pragma once
 
 #include <kymo/clock.hpp>
+#include <kymo/detail/ring_fwd.hpp>
 #include <kymo/type_id.hpp>
 
 #include <algorithm>
@@ -62,16 +63,6 @@ class record;
 
 namespace detail
 {
-
-/// The address of slot 0's timestamp word: what the DWT's anchor watches (dwt.hpp).
-template<std::size_t Slots, typename Clock>
-[[nodiscard]] std::uintptr_t anchor_address(ring<Slots, Clock> const& ring) noexcept;
-
-/// Whether @p Type is a kymo::ring.
-template<typename Type>
-constexpr bool is_ring = false;
-template<std::size_t Slots, typename Clock>
-constexpr bool is_ring<ring<Slots, Clock>> = true;
 
 /// Bytes of a slot, as the host reads them.
 constexpr std::size_t slot_size = 16;

@@ -70,7 +70,7 @@
 
 #include <kymo/clock.hpp>     // IWYU pragma: export
 #include <kymo/control.hpp>   // IWYU pragma: export
-#include <kymo/registers.hpp>
+#include <kymo/registers.hpp> // IWYU pragma: export
 #include <kymo/ring.hpp>      // IWYU pragma: export
 #include <kymo/type_id.hpp>   // IWYU pragma: export
 
@@ -82,19 +82,6 @@
 
 namespace kymo
 {
-
-/**
- * @brief Runs the DWT cycle counter, which the timestamps read: called once,
- *        before the first event. A debugger may have started it already;
- *        without it, every timestamp reads the same.
- */
-inline void enable_cycle_counter()
-{
-	using namespace detail;
-	registers::writable(demcr) |= demcr_trcena;
-	registers::writable(dwt_lar) = coresight_unlock; // ignored where there is no lock
-	registers::writable(dwt_ctrl) |= dwt_cyccntena;
-}
 
 /** @brief Opens a duration of @p Event, its fields those of @p event. */
 template<typename Event>

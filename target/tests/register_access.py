@@ -9,7 +9,7 @@ TARGET = Path(__file__).resolve().parents[1]
 # Each exception is one complete source line, allowed once in that file.
 exceptions = {
     # Forward the accessor's reference, without dereferencing an address.
-    ("include/kymo/dwt.hpp", "[[nodiscard, gnu::always_inline]] static std::uint32_t volatile& writable(std::uintptr_t address) noexcept"),
+    ("include/kymo/detail/session_state.hpp", "[[nodiscard, gnu::always_inline]] static std::uint32_t volatile& writable(std::uintptr_t address) noexcept"),
     # Read a word of the faulting thread's stack.
     ("include/kymo/fault.hpp", "std::uint32_t const word = *reinterpret_cast<std::uint32_t const volatile*>(start + (n * 4));"),
     # Locate the record's first byte.
