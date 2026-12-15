@@ -178,7 +178,7 @@ extern "C" [[gnu::noinline]] void cost_keyed_end(std::uint32_t seed)
 void test_main()
 {
 #ifndef KYMO_COST_BASELINE
-	kymo::disable(kymo::family::kernel);
+	kymo::disable<kymo::family::kernel>();
 #endif
 	cost_slots_1(1);
 	cost_slots_2(2);

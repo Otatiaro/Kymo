@@ -69,6 +69,14 @@ constexpr std::uint32_t families = static_cast<std::uint32_t>(family::kernel) + 
 	return 1U << static_cast<std::uint32_t>(which);
 }
 
+/** @brief The bit of @p Which, which must be an enumerator: anything else does not compile. */
+template<family Which>
+[[nodiscard]] constexpr std::uint32_t named_bit()
+{
+	static_assert(static_cast<std::uint32_t>(Which) < families, "not a kymo::family");
+	return bit(Which);
+}
+
 /** @brief The control word from reset: the bits of the families recorded_at_reset() names. */
 [[nodiscard]] constexpr std::uint32_t control_at_reset() noexcept
 {
@@ -109,11 +117,23 @@ struct control_inspector;
 template<typename Event>
 constexpr family family_of = detail::family_trait<Event>::value;
 
-/** @brief Records the events of @p which. Safe from any priority, any context. */
-inline void enable(family which);
+/**
+ * @brief Records the events of @p Which. Safe from any priority, any context.
+ *
+ * The family is a template argument, so a value outside the enumeration,
+ * kymo::family{40} for one, does not compile.
+ */
+template<family Which>
+inline void enable();
 
-/** @brief Stops recording the events of @p which. Safe from any priority, any context. */
-inline void disable(family which);
+/**
+ * @brief Stops recording the events of @p Which. Safe from any priority, any context.
+ *
+ * The family is a template argument, so a value outside the enumeration does
+ * not compile.
+ */
+template<family Which>
+inline void disable();
 
 /** @brief Stops all recording. Safe from any priority, any context, a fault handler included. */
 [[gnu::always_inline]] inline void freeze();
@@ -137,22 +157,26 @@ private:
 	// NOLINTNEXTLINE(cppcoreguidelines-avoid-non-const-global-variables): written by the program and by the host
 	static inline std::atomic<std::uint32_t> word{control_at_reset()};
 
-	friend void kymo::enable(family which);
-	friend void kymo::disable(family which);
+	template<family Which>
+	friend void kymo::enable();
+	template<family Which>
+	friend void kymo::disable();
 	friend void kymo::freeze();
 	friend struct control_inspector; // Kymo's own tests (target/tests/include)
 };
 
 } // namespace detail
 
-inline void enable(family which)
+template<family Which>
+inline void enable()
 {
-	detail::control::word.fetch_or(detail::bit(which), std::memory_order_relaxed);
+	detail::control::word.fetch_or(detail::named_bit<Which>(), std::memory_order_relaxed);
 }
 
-inline void disable(family which)
+template<family Which>
+inline void disable()
 {
-	detail::control::word.fetch_and(~detail::bit(which), std::memory_order_relaxed);
+	detail::control::word.fetch_and(~detail::named_bit<Which>(), std::memory_order_relaxed);
 }
 
 [[gnu::always_inline]] inline void freeze()

@@ -29,8 +29,10 @@ recording into a timeline, statistics and rule checks on the host.
   for instance; see [Channels](#channels)). The one word
   meant for the host to write is the control word, which families are recorded
   (`target/include/kymo/control.hpp`); `kymo` does not write it yet, and the
-  program sets it with `kymo::enable()`, `kymo::disable()` and
-  `kymo::freeze()`.
+  program sets it with `kymo::enable<family>()`, `kymo::disable<family>()`
+  and `kymo::freeze()`. The family is a template argument: a value outside
+  `kymo::family` does not compile, and the program cannot pick a family at
+  run time.
 - **The ELF is the static information.** Each event type is a plain
   `struct` on the target; the host reads its layout from DWARF and names
   tasks, objects and interrupts from symbols. Events carry addresses, not
@@ -564,7 +566,7 @@ server's `context` lists the SWO's handlers open at the instant, and
 `subject` finds a handler both channels trace by any of its names.
 
 An application that calls `exceptions()` may then leave the handlers to SWO:
-`kymo::disable(kymo::family::interrupts)` after it, and the adapter's
+`kymo::disable<kymo::family::interrupts>()` after it, and the adapter's
 `isr_enter` and `isr_exit` leave the ring, with the warning that a handler is
 traced twice. It is the application's choice, not a default: a core without
 SWO (Cortex-M0, M0+), a probe that does not receive it, a link that does not

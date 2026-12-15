@@ -177,9 +177,9 @@ OPSY_QEMU_TEST(the_adapter_records_an_interrupt_waking_a_task)
 	}
 
 	// Kernel enabled: PendSV switches to the worker.
-	kymo::enable(kymo::family::kernel);
+	kymo::enable<kymo::family::kernel>();
 	count = wake_once(events);
-	kymo::disable(kymo::family::kernel);
+	kymo::disable<kymo::family::kernel>();
 	read_event const pend_sv{.type = id<kymo::opsy::enter_pend_sv>(), .first_word = events[4].first_word};
 	std::array const with_kernel{isr_in, notified, ready, isr_out, pend_sv, started};
 	CHECK(count >= with_kernel.size());

@@ -385,7 +385,7 @@ void start_swo()
 	{
 		bool on = swo->exceptions();
 #ifdef KYMO_BOARD_INTERRUPTS_ON_SWO
-		kymo::disable(kymo::family::interrupts);
+		kymo::disable<kymo::family::interrupts>();
 #endif
 		if constexpr (ticks_on)
 			on = on && swo->ticks();

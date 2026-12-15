@@ -159,7 +159,7 @@ void test_main()
 	trace::end<idle>();
 	trace::begin(idle{}, key);
 	trace::emit(switched{7});
-	kymo::disable(kymo::family::application);
+	kymo::disable<kymo::family::application>();
 	trace::emit(second);
 
 	expect<job>(first, "emit");
