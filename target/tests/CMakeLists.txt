@@ -58,6 +58,34 @@ find_package(Python3 COMPONENTS Interpreter)
 
 add_test(NAME register-access COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/register_access.py)
 
+set(friends ${CMAKE_CURRENT_SOURCE_DIR}/friends/check.py)
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${friends})
+if(Python3_EXECUTABLE)
+	execute_process(COMMAND ${Python3_EXECUTABLE} ${friends} --list OUTPUT_VARIABLE forgeries
+		OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
+	add_test(NAME friend-coverage COMMAND ${Python3_EXECUTABLE} ${friends})
+else()
+	add_test(NAME friend-coverage COMMAND ${CMAKE_COMMAND} -E echo "missing: Python")
+	set_tests_properties(friend-coverage PROPERTIES WILL_FAIL TRUE)
+endif()
+foreach(pair IN LISTS forgeries)
+	string(REPLACE ":" ";" pair "${pair}")
+	list(GET pair 0 header)
+	list(GET pair 1 variant)
+	string(TOLOWER "${variant}" suffix)
+	string(REPLACE "_" "-" suffix "${suffix}")
+	add_test(NAME friend-forged-${suffix}
+		COMMAND ${CMAKE_CXX_COMPILER} -std=c++17 -mcpu=cortex-m4 -mthumb -fsyntax-only
+			-I ${CMAKE_CURRENT_SOURCE_DIR}/../include "-DKYMO_HEADER=<kymo/${header}.hpp>"
+			-D${variant} ${CMAKE_CURRENT_SOURCE_DIR}/friends/forged.cpp)
+	if(variant MATCHES "_INSPECTOR$|^TRACE$")
+		set(diagnostic "is private within this context")
+	else()
+		set(diagnostic "redefinition of")
+	endif()
+	set_tests_properties(friend-forged-${suffix} PROPERTIES PASS_REGULAR_EXPRESSION "${diagnostic}")
+endforeach()
+
 set(missing "")
 foreach(tool KYMO_QEMU Python3_EXECUTABLE)
 	if(NOT ${tool})
