@@ -130,9 +130,6 @@ constexpr std::size_t slots_for = sizeof(Event) <= head_payload
 	? 1
 	: 1 + ((sizeof(Event) - head_payload + tail_payload - 1) / tail_payload);
 
-/// The ring's state, to Kymo's own tests: defined by them alone (target/tests/include).
-struct ring_inspector;
-
 } // namespace detail
 
 /**
@@ -246,7 +243,6 @@ private:
 
 	template<std::size_t S, typename C>
 	friend std::uintptr_t detail::anchor_address(ring<S, C> const&) noexcept; // slot 0's timestamp
-	friend struct detail::ring_inspector;
 };
 
 template<std::size_t Slots, typename Clock>

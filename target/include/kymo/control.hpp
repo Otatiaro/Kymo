@@ -104,9 +104,6 @@ struct family_trait<Event, std::void_t<decltype(Event::kymo_family)>>
 
 class control;
 
-/// The control word's state, to Kymo's own tests: defined by them alone (target/tests/include).
-struct control_inspector;
-
 } // namespace detail
 
 /**
@@ -164,7 +161,6 @@ private:
 	template<family Which>
 	friend void kymo::disable();
 	friend void kymo::freeze();
-	friend struct control_inspector; // Kymo's own tests (target/tests/include)
 };
 
 } // namespace detail

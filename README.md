@@ -90,13 +90,12 @@ and gives up what a check gave:
   again, or none of the checks;
 - a channel's generic `write()` made private, `kymo::tracer` its friend: it
   is given the record in place of the event ([Channels](#channels));
-- defining `kymo::detail::ring_inspector`,
-  `kymo::detail::control_inspector`, `kymo::dwt::detail::session_inspector`
-  or `kymo::detail::register_inspector`, the friends used by Kymo's own
-  tests: it reaches a ring's, the control word's or the session's private
-  state, or the private register accessor;
 - keeping a `kymo::record`, or its address, past `write()`: undefined
   behaviour, which nothing detects.
+
+The public headers grant no access to test code. Only test translation
+units that use an inspector are built with `-fno-access-control`. Do not
+use it in an application: it also changes which overloads the tracer sees.
 
 ## Quick start
 

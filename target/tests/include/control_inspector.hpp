@@ -1,8 +1,7 @@
 /**
  * @file    control_inspector.hpp
  * @brief   The control word, read and written by Kymo's own tests as the host
- *          does: the class kymo::detail::control names as its friend, defined
- *          here alone. An application never includes it.
+ *          does. Only tests built with -fno-access-control include this file.
  */
 #pragma once
 

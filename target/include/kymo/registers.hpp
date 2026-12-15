@@ -63,7 +63,6 @@ class registers
 {
 	friend void kymo::enable_cycle_counter();
 	friend class kymo::dwt::detail::session_state;
-	friend struct register_inspector;
 	friend std::uint32_t word_at(std::uintptr_t address) noexcept;
 
 	[[nodiscard, gnu::always_inline]] static std::uint32_t volatile& writable(std::uintptr_t address) noexcept

@@ -23,6 +23,10 @@ endif()
 
 set(target_dir ${CMAKE_CURRENT_SOURCE_DIR}/../..)
 set(qemu_dir ${target_dir}/tests/qemu)
+set_property(SOURCE ${qemu_dir}/startup.cpp fault/fault.cpp APPEND PROPERTY COMPILE_OPTIONS -fno-access-control)
+# Only the board bench reads the cycle counter through the register inspector.
+set_property(SOURCE bench/bench.cpp APPEND PROPERTY COMPILE_OPTIONS
+	"$<$<IN_LIST:KYMO_BENCH_BOARD,$<TARGET_PROPERTY:COMPILE_DEFINITIONS>>:-fno-access-control>")
 
 # The targets an application takes (target/CMakeLists.txt), as one does: the
 # kernels take kymo::freertos, the headers their FreeRTOSConfig.h includes;

@@ -1,8 +1,7 @@
 /**
  * @file    session_inspector.hpp
  * @brief   What a kymo::dwt session published for the host, read by Kymo's own
- *          tests: the class kymo::dwt::session and its state name as their
- *          friend, defined here alone. An application never includes it.
+ *          tests built with -fno-access-control.
  */
 #pragma once
 

@@ -26,6 +26,7 @@ target_compile_options(app PRIVATE -Wall -Wextra -Werror)
 # counter.
 if(BOARD STREQUAL "nucleo_h563zi")
 	target_compile_definitions(app PRIVATE KYMO_BENCH_BOARD)
+	set_property(SOURCE bench.cpp APPEND PROPERTY COMPILE_OPTIONS -fno-access-control)
 endif()
 
 # The sleep scenario begins in the kernel's SysTick handler.

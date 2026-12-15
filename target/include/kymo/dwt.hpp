@@ -329,9 +329,6 @@ template<auto* Object, auto Member>
 	return reinterpret_cast<std::uintptr_t>(&(Object->*Member));
 }
 
-/// The session's state, to Kymo's own tests: defined by them alone (target/tests/include).
-struct session_inspector;
-
 } // namespace detail
 
 template<std::uint32_t Baud>
@@ -365,7 +362,6 @@ class session_state
 	friend class ::kymo::dwt::session;
 	template<std::uint32_t TraceClock, std::uint32_t Baud>
 	friend std::optional<::kymo::dwt::session<Baud>> kymo::dwt::start();
-	friend struct session_inspector; // Kymo's own tests (target/tests/include)
 
 	[[nodiscard, gnu::always_inline]] static std::uint32_t volatile& writable(std::uintptr_t address) noexcept
 	{
@@ -606,7 +602,6 @@ private:
 
 	template<std::uint32_t TraceClock, std::uint32_t StartBaud>
 	friend std::optional<session<StartBaud>> start();
-	friend struct detail::session_inspector; // Kymo's own tests (target/tests/include)
 };
 
 template<std::uint32_t TraceClock, std::uint32_t Baud>

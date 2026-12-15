@@ -16,10 +16,9 @@
  * once the family was disabled.
  */
 #include "../qemu/qemu.hpp"
+#include "inspect.hpp"
 
 #include <kymo/kymo.hpp>
-#include <ring_inspector.hpp>
-#include <test_clock.hpp>
 
 #include <array>
 #include <cstddef>
@@ -58,16 +57,13 @@ static_assert(std::is_same_v<decltype(trace::channel(kymo::on<kymo::family::sche
               "the README routes every other family to a ring");
 } // namespace readme
 
-/// Each channel's clock: each read 10 cycles after the previous one.
-using step_clock = test_clock<10>;
-
 /// Bytes of a packet before the payload: the type id (2), the timestamp (4).
 constexpr std::size_t packet_header = 6;
 
 uart_channel<step_clock> packets;
 
 /// The ring of every family but the application's.
-kymo::ring<16, step_clock> os_ring;
+packet_ring os_ring;
 
 /** @brief Routes the application family to the packets, every other to the ring. */
 struct trace : kymo::tracer<trace>
@@ -175,7 +171,7 @@ void test_main()
 	                                                                           "begin of an empty event with a key: the key alone");
 	if (sent_size != cursor)
 		fail("a packet after the application family was disabled, or of another family");
-	if (inspect::write_index(os_ring) != 1)
+	if (write_index(os_ring) != 1)
 		fail("the scheduling event in the ring");
 	qemu::write("packets: ");
 	qemu::write_unsigned(static_cast<std::uint32_t>(cursor));

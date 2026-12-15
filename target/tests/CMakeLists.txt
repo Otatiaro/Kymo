@@ -166,6 +166,14 @@ endfunction()
 kymo_readme_block("/// Each event as one packet:" uart_channel.hpp)
 kymo_readme_block("/// Each family to its channel:" uart_routing.hpp)
 
+# Only these units inspect private state. In particular packets.cpp, which
+# compiles the README examples, keeps the application's access checks.
+set_property(SOURCE
+	channels/channels.cpp control/control.cpp decode/decode.cpp durations/durations.cpp dwt/dwt.cpp
+	emit/empty.cpp emit/lap.cpp emit/padding.cpp emit/preemption.cpp packets/inspect.cpp
+	qemu/startup.cpp record/lap.cpp record/record.cpp text/text.cpp values/values.cpp
+	APPEND PROPERTY COMPILE_OPTIONS -fno-access-control)
+
 foreach(cpu ${KYMO_CPUS})
 	foreach(level Og Os O2)
 		# Lock-free writes: an interrupt that emits, at every instruction of an emit.
@@ -194,7 +202,7 @@ foreach(cpu ${KYMO_CPUS})
 	# A channel that is not a ring, the README's uart_channel, beside a ring
 	# in one image: each event its packet, byte for byte, in its family's
 	# channel, and none once its family is disabled.
-	kymo_qemu_test(packets-${cpu}-Os ${cpu} Os SOURCES packets/packets.cpp)
+	kymo_qemu_test(packets-${cpu}-Os ${cpu} Os SOURCES packets/packets.cpp packets/inspect.cpp)
 	target_include_directories(packets-${cpu}-Os PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/readme)
 endforeach()
 

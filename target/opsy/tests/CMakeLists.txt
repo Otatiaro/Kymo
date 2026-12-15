@@ -68,6 +68,14 @@ set_tests_properties(kymo_opsy_levels_${OPSY_TARGET} PROPERTIES TIMEOUT 120)
 
 # The adapter's events read back from the ring, as a case of OpSy's suite.
 target_sources(opsy_qemu_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/ring_check.cpp)
+# The fault and levels hooks include the inspector. Other images build the
+# same scheduler and IRQ sources with different hooks, under normal access.
+set_property(SOURCE ring_check.cpp ${KYMO_OPSY_DIR}/tests/qemu/test_faults.cpp
+	TARGET_DIRECTORY opsy_qemu_tests APPEND PROPERTY COMPILE_OPTIONS -fno-access-control)
+set_property(SOURCE ${KYMO_OPSY_DIR}/scheduler.cpp TARGET_DIRECTORY opsy_qemu_faults
+	APPEND PROPERTY COMPILE_OPTIONS "$<$<STREQUAL:$<TARGET_PROPERTY:NAME>,opsy_qemu_faults>:-fno-access-control>")
+set_property(SOURCE levels/levels.cpp ${KYMO_OPSY_DIR}/scheduler.cpp ${KYMO_OPSY_DIR}/tests/qemu/qemu_irq.cpp
+	APPEND PROPERTY COMPILE_OPTIONS "$<$<STREQUAL:$<TARGET_PROPERTY:NAME>,kymo_opsy_levels>:-fno-access-control>")
 # The application's durations across OpSy's contexts, as a case of the suite.
 target_sources(opsy_qemu_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/durations_check.cpp)
 
@@ -244,7 +252,7 @@ if(KYMO_OPSY_BOARD)
 	opsy_qemu_image(opsy_board_retune)
 	target_compile_options(opsy_board_retune PRIVATE -g ${OPSY_OPTIMISATION})
 	# Count register accesses even when the accessor is inlined.
-	set_source_files_properties(board/retune.cpp PROPERTIES COMPILE_OPTIONS -finstrument-functions)
+	set_property(SOURCE board/retune.cpp APPEND PROPERTY COMPILE_OPTIONS -finstrument-functions -fno-access-control)
 	target_include_directories(opsy_board_retune PRIVATE ${KYMO_OPSY_DIR}/tests/qemu ${kymo_include})
 	add_test(NAME opsy_board_retune_h563
 		COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/board/retune.py

@@ -1,8 +1,6 @@
 /**
  * @file    ring_inspector.hpp
- * @brief   A ring's state, read and set by Kymo's own tests: the class
- *          kymo::ring names as its friend, defined here alone. An application
- *          never includes it.
+ * @brief   A ring's state, read and set by tests built with -fno-access-control.
  */
 #pragma once
 

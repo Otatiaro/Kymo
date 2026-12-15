@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 
 # Compiler options that change what clang-tidy sees, besides definitions.
-KEPT = ("-I", "-isystem", "-D", "-U", "-std=", "-mcpu=", "-mthumb", "-mfloat-abi=", "-mfpu=")
+KEPT = ("-I", "-isystem", "-D", "-U", "-std=", "-mcpu=", "-mthumb", "-mfloat-abi=", "-mfpu=", "-fno-access-control")
 
 
 def arguments(entry):
@@ -102,7 +102,7 @@ def main():
             continue
         args = arguments(entry)
         flags = kept(args)
-        definitions = tuple(sorted(a for a in flags if a.startswith(("-D", "-U"))))
+        definitions = tuple(sorted(a for a in flags if a.startswith(("-D", "-U", "-fno-access-control"))))
         if (source, definitions) in seen:
             continue
         seen.add((source, definitions))
@@ -118,6 +118,7 @@ def main():
     if options.headers:
         first = arguments(next(e for e in entries if Path(e["file"]).suffix in (".cpp", ".cc", ".cxx")))
         flags = kept(first)
+        flags = [flag for flag in flags if flag != "-fno-access-control"]
         flags += float_abi(first[0], flags)
         key = (first[0], tuple(f for f in flags if f.startswith(("-std=", "-mcpu="))))
         if key not in directories:
