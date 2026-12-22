@@ -59,9 +59,10 @@ where it can be.
 
 - **Cores**: ARMv7-M and ARMv8-M Mainline (Cortex-M3, M4, M7, M33). Not
   ARMv6-M (Cortex-M0, M0+): an event's type id is loaded with `MOVW`.
-- **Toolchains**: GCC or Clang (armclang among them), C++17. Not IAR: the
-  type ids are GNU inline assembly in COMDAT sections. The image is built
-  with `-g`: the host reads the events' layouts from its DWARF.
+- **Toolchains**: GCC or Clang (armclang among them), C++17 or later: the
+  target tests run as C++17 and as C++20. Not IAR: the type ids are GNU inline
+  assembly in COMDAT sections. The image is built with `-g`: the host reads the
+  events' layouts from its DWARF.
 - **One core**: the adapters trace one core; FreeRTOS SMP and Zephyr SMP are
   refused. On a dual-core part, each core is an image and a recording of its
   own.
@@ -101,7 +102,7 @@ use it in an application: it also changes which overloads the tracer sees.
 
 ## Quick start
 
-On the target, include `target/include` (C++17) and declare a tracer that
+On the target, include `target/include` (C++17 or later) and declare a tracer that
 routes each event family to a channel; a ring is the channel the host drains:
 
 ```cpp
@@ -622,6 +623,26 @@ that loses slots at the limit loses more with SWO.
 Both sides evolve in the same commit: the event format is the contract between
 them.
 
+## Checks
+
+`python check.py` runs what the CI runs: the host, the target tests under QEMU
+as C++17 and as C++20, the OpSy and FreeRTOS adapters. It ends with one line
+per part, passed, failed or not run, and exits non-zero if one failed; a
+missing tool or source fails its part, by name.
+
+```sh
+python check.py --fetch      # once: OpSy's and FreeRTOS's sources, into build/sources
+python check.py              # the default parts
+python check.py --list       # all of them: clang-tidy, Clang, Zephyr...
+python check.py target tidy  # some of them
+```
+
+It takes Python 3.9, CMake 3.25, Ninja, QEMU, Rust through rustup and, from the
+PATH or `ARM_GCC_ROOT`,
+[GCC 16.2.0](https://github.com/Otatiaro/arm-none-eabi-toolchain/releases);
+`check.py --help` says the rest. The tests that need a board are run by hand
+([OpSy's](target/opsy/tests/board/README.md)).
+
 ## Versions
 
 Each push to `main` that changes the host or the target is released once CI
@@ -698,8 +719,8 @@ Under QEMU every figure is 0 and the measure is the instructions OpSy's
 and the untraced images of the three kernels compare in cycles:
 
 ```sh
-# FreeRTOS: the CMake project of target/freertos/tests builds it
-probe-rs run --chip STM32H563ZITx build/freertos/freertos-bench-h563-untraced.elf
+# FreeRTOS: check.py freertos builds it
+probe-rs run --chip STM32H563ZITx build/check/freertos/freertos-bench-h563-untraced.elf
 # Zephyr
 west build -b nucleo_h563zi -d build/bench-h563 target/zephyr/tests/bench
 probe-rs run --chip STM32H563ZITx build/bench-h563/zephyr/zephyr.elf
