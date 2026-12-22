@@ -24,6 +24,8 @@ use std::path::Path;
 
 const ID_SUFFIX: &str = ".kymo_id";
 const KEY_PREFIX: &str = "kymo::detail::type_key<";
+/// What it was up to Kymo 0.3.
+const OLD_KEY_PREFIX: &str = "kymo::anchor<";
 const KEY_SUFFIX: &str = ">::name";
 const RING_PREFIX: &str = "kymo::ring<";
 
@@ -344,7 +346,12 @@ fn type_ids(file: &object::File) -> Result<BTreeMap<u16, String>> {
             .strip_prefix(KEY_PREFIX)
             .and_then(|rest| rest.strip_suffix(KEY_SUFFIX))
             .map(str::trim_end)
-            .ok_or_else(|| format!("{demangled}: not a kymo::detail::type_key"))?;
+            .ok_or_else(|| match demangled.starts_with(OLD_KEY_PREFIX) {
+                true => {
+                    "the image was built with Kymo 0.3 or earlier: read it, or its capture, with kymo 0.3.0".to_owned()
+                }
+                false => format!("{demangled}: not a kymo::detail::type_key"),
+            })?;
         let id = u16::try_from(symbol.address() - section.address())?;
         if let Some(other) = ids.insert(id, name.to_owned()) {
             return Err(format!("id {id} names both {other} and {name}").into());

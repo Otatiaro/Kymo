@@ -662,6 +662,8 @@ edited to allow 1.0.
 
 ### Breaking in the next release
 
+- `kymo` no longer reads an image built with Kymo 0.3 or earlier, nor its captures: it
+  says so. Keep kymo 0.3.0 for them.
 - A tracer's `channel()` is `constexpr` and returns a static object: write
   `static constexpr auto& channel(kymo::on<F>) { return os; }`. A route chosen
   at run time no longer compiles.
