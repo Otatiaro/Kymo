@@ -1,7 +1,7 @@
 /**
  * @file    second_start.cpp
  * @brief   An OpSy program on a NUCLEO-H563ZI calling kymo::dwt::start() twice
- *          and holding, for second_start.py to read through the probe.
+ *          and holding, for opsy_board_second_start.py to read through the probe.
  *
  * The second start() must set nothing: its result, false, rests in g_result,
  * how many times configure was called, once, in g_configure_calls, and the

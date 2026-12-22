@@ -1,541 +1,127 @@
 name: Target
 
+# Every check is a part of check.py, which runs the same on a developer's
+# machine; the jobs install what their part needs, at the versions check.py
+# pins, and call it.
+
 on:
+  # Each success on main is released (release.yml): only what a release is
+  # made of starts it there. A pull request also starts it for the rest that
+  # can change its result: the README, whose code the tests compile, the
+  # examples, the Zephyr module, the checks themselves.
   push:
     branches: [main]
     paths: ['target/**', 'host/**', '.github/workflows/target.yml']
   pull_request:
     branches: [main]
-    paths: ['target/**', 'host/**', '.github/workflows/target.yml']
+    paths:
+      - 'target/**'
+      - 'host/**'
+      - 'examples/**'
+      - 'zephyr/**'
+      - 'README.md'
+      - 'check.py'
+      - 'rust-toolchain.toml'
+      - '.github/**'
+
+permissions:
+  contents: read
 
 env:
   FORCE_JAVASCRIPT_ACTIONS_TO_NODE24: 'true'
-  TOOLCHAIN_VERSION: '16.2.0-1'
-  # Clang for the durations' portability (job clang), from apt.llvm.org.
-  LLVM_VERSION: '23'
-  # The OpSy the adapter is tested against. A change on OpSy's side reaches
-  # Kymo when this moves.
-  OPSY_COMMIT: 1c948012b70667ab8fd5ce6535b9110513a611e9
-  # The FreeRTOS kernel the adapter is tested against: V11.3.3.
-  FREERTOS_COMMIT: 89592801dd8b73329a7583719b7e3567b50910e5
-  # The Zephyr the adapter is tested against: v4.5.0, and the SDK whose
-  # compiler it is also built with.
-  ZEPHYR_COMMIT: 41d10b59730406bbab4ca9f1fbbe9e96aafb4966
-  ZEPHYR_SDK_VERSION: '1.0.1'
 
-# The target tests under QEMU, on Cortex-M33, M4 and M7: type ids, lock-free
-# writes and the control word under preemption, event layouts read by the host
-# against the target's, copies of the ring decoded by the host against the
-# events written, what the host records of a running image, pointer fields
-# named from the ELF, and the cost of an emit against its record; then the OpSy adapter on OpSy's own suite and
-# bench, the FreeRTOS adapter on its test application, and the Zephyr adapter
-# on its own.
-# One compiler, GCC 16, from Otatiaro/arm-none-eabi-toolchain; the Zephyr
-# adapter is also built with the Zephyr SDK's.
 jobs:
-  tests:
-    name: Tests
-    runs-on: ubuntu-latest
+  # kymo and kymo-ui on the platforms of a desk and, on ARM64, of a recorder
+  # at the bench (a Raspberry Pi).
+  host:
+    name: Host (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu-latest, python: python3 }
+          - { os: ubuntu-24.04-arm, python: python3 }
+          - { os: windows-latest, python: python }
     steps:
-      - uses: actions/checkout@v5
-
-      - name: Install the arm-none-eabi toolchain
-        uses: Otatiaro/arm-none-eabi-toolchain@bdf7759e264645bbcf02cfb66596869ff8684821
-        with:
-          version: ${{ env.TOOLCHAIN_VERSION }}
-
-      - name: Install Ninja and QEMU
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y ninja-build qemu-system-arm
-          qemu-system-arm --version | head -1
-
-      # The host's dependencies and build, kept between runs.
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           workspaces: host
+      - name: Install libudev
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libudev-dev
+      - run: ${{ matrix.python }} check.py host
 
-      # kymo events, kymo decode and kymo record, for the layout, decode,
-      # record and symbols tests; then the host's own tests, its format and
-      # its lints.
-      - name: Build the host
-        run: |
-          sudo apt-get install -y libudev-dev
-          cargo build --release --manifest-path host/Cargo.toml
-          cargo test --release --manifest-path host/Cargo.toml
-          cargo fmt --check --manifest-path host/Cargo.toml
-          cargo clippy --all-targets --manifest-path host/Cargo.toml -- -D warnings
+  # The target tests, the OpSy and FreeRTOS adapters, and clang-tidy, with GCC.
+  target:
+    name: ${{ matrix.part }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [target, cxx20, opsy-m33, opsy-m4, freertos, tidy]
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: ./.github/actions/setup
+      - name: Install clang-tidy
+        if: matrix.part == 'tidy'
+        run: pip install "clang-tidy==$(python3 check.py --pin clang-tidy)"
+      - run: python3 check.py --fetch ${{ matrix.part }}
+      - run: python3 check.py ${{ matrix.part }}
 
-      - name: Configure
-        run: >
-          cmake -S target/tests -B build
-          -G Ninja
-          -DCMAKE_TOOLCHAIN_FILE=${{ github.workspace }}/target/cmake/arm-none-eabi.cmake
-
-      - name: Build
-        run: cmake --build build --parallel
-
-      - name: Test
-        run: ctest --test-dir build --output-on-failure --verbose
-
-  # The same application's events built by Clang, on the GNU toolchain's
-  # headers: they cost what the plain emit of their payload costs, their texts
-  # are read from the DWARF and stay off the target, and the durations decode.
   clang:
-    name: Durations with Clang
+    name: clang
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
-
-      - name: Install the arm-none-eabi toolchain
-        uses: Otatiaro/arm-none-eabi-toolchain@bdf7759e264645bbcf02cfb66596869ff8684821
-        with:
-          version: ${{ env.TOOLCHAIN_VERSION }}
-
-      - name: Install Clang, ld.lld, Ninja and QEMU
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: ./.github/actions/setup
+      # From apt.llvm.org's repository, signed by the key of this fingerprint.
+      - name: Install Clang and ld.lld
+        env:
+          FINGERPRINT: 6084F3CF814B57C1CF12EFD515CF4D18AF4F7421
         run: |
+          set -euo pipefail
+          llvm=$(python3 check.py --pin llvm)
+          codename=$(. /etc/os-release && echo "$VERSION_CODENAME")
+          key="$RUNNER_TEMP/llvm.asc"
+          curl --fail --silent --show-error --location --retry 3 -o "$key" https://apt.llvm.org/llvm-snapshot.gpg.key
+          test "$(gpg --show-keys --with-colons "$key" | awk -F: '$1 == "pub" { key = 1 } $1 == "fpr" && key { print $10; key = 0 }')" = "$FINGERPRINT"
+          sudo install -Dm644 "$key" /etc/apt/keyrings/llvm.asc
+          echo "deb [signed-by=/etc/apt/keyrings/llvm.asc] https://apt.llvm.org/$codename/ llvm-toolchain-$codename-$llvm main" |
+            sudo tee /etc/apt/sources.list.d/llvm.list
           sudo apt-get update
-          sudo apt-get install -y ninja-build qemu-system-arm libudev-dev
-          wget -q https://apt.llvm.org/llvm.sh
-          sudo bash llvm.sh ${{ env.LLVM_VERSION }}
-          sudo apt-get install -y lld-${{ env.LLVM_VERSION }}
-          echo "LLVM_ROOT=/usr/lib/llvm-${{ env.LLVM_VERSION }}" >> "$GITHUB_ENV"
-          /usr/lib/llvm-${{ env.LLVM_VERSION }}/bin/clang --version | head -1
+          sudo apt-get install -y "clang-$llvm" "lld-$llvm"
+          echo "LLVM_ROOT=/usr/lib/llvm-$llvm" >> "$GITHUB_ENV"
+      - run: python3 check.py clang
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: host
-
-      - name: Build the host
-        run: cargo build --release --manifest-path host/Cargo.toml
-
-      - name: Configure
-        run: >
-          cmake -S target/tests -B build
-          -G Ninja
-          -DCMAKE_TOOLCHAIN_FILE=${{ github.workspace }}/target/cmake/arm-none-eabi-clang.cmake
-
-      - name: Build
-        run: |
-          set -euo pipefail
-          targets=""
-          for cpu in cortex-m33 cortex-m4 cortex-m7; do
-            for level in Os O2; do targets="$targets cost-$cpu-$level cost-baseline-$cpu-$level"; done
-            for level in Og Os Os-lto; do targets="$targets durations-$cpu-$level"; done
-          done
-          cmake --build build --parallel --target $targets -- -k 0
-
-      - name: Test
-        run: ctest --test-dir build --output-on-failure --verbose -R "^(cost|durations|no-text)-"
-
-  # The timeline, kymo-ui: its build, tests, format and lints, and the kymo
-  # binary held free of its graphics stack.
-  timeline:
-    name: Timeline
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: host
-
-      - name: Build and test kymo-ui
-        run: |
-          sudo apt-get update && sudo apt-get install -y libudev-dev
-          cargo build --release --manifest-path host/Cargo.toml -p kymo-ui
-          cargo test --release --manifest-path host/Cargo.toml -p kymo-ui
-          cargo fmt --check --manifest-path host/Cargo.toml -p kymo-ui
-          cargo clippy --all-targets --manifest-path host/Cargo.toml -p kymo-ui -- -D warnings
-
-      - name: The kymo binary pulls no graphics
-        run: |
-          set -euo pipefail
-          if cargo tree --manifest-path host/Cargo.toml -p kymo -e normal --prefix none | grep -E '^(egui|eframe|wgpu|winit) '; then
-            echo "kymo depends on a graphics crate" >&2
-            exit 1
-          fi
-
-  # The host on Linux ARM64, the platform of a recorder at the bench (a
-  # Raspberry Pi): kymo and kymo-ui built, tested and linted there. Format
-  # does not depend on the platform and is checked above.
-  arm64:
-    name: Host on Linux ARM64
-    runs-on: ubuntu-24.04-arm
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: host
-
-      - name: Build and test kymo and kymo-ui
-        run: |
-          sudo apt-get update && sudo apt-get install -y libudev-dev
-          cargo build --release --workspace --manifest-path host/Cargo.toml
-          cargo test --release --workspace --manifest-path host/Cargo.toml
-          cargo clippy --all-targets --workspace --manifest-path host/Cargo.toml -- -D warnings
-
-  # The host on Windows, the platform of a desk: kymo and kymo-ui built,
-  # tested and linted there.
-  windows:
-    name: Host on Windows
-    runs-on: windows-latest
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: host
-
-      - name: Build and test kymo and kymo-ui
-        run: |
-          cargo build --release --workspace --manifest-path host/Cargo.toml
-          cargo test --release --workspace --manifest-path host/Cargo.toml
-          cargo clippy --all-targets --workspace --manifest-path host/Cargo.toml -- -D warnings
-
-  # The table the host's std::format specifications are tested against
-  # (host/src/format/reference.txt), produced again by libstdc++: it must not
-  # change but for the cases libstdc++.txt lists, each with the libstdc++ bug
-  # behind it. The committed table comes from MSVC's standard library.
-  format:
-    name: std::format reference
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Compare with libstdc++
-        run: |
-          g++ --version | head -1
-          g++ -std=c++20 -O1 host/src/format/reference.cpp -o reference
-          ./reference > reference.txt
-          python3 host/src/format/compare.py host/src/format/reference.txt reference.txt host/src/format/libstdc++.txt
-
-  # The host's dependencies against the RustSec advisory database.
-  audit:
-    name: Dependency advisories
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: cargo audit
-        run: |
-          cargo install --locked cargo-audit
-          cargo audit --file host/Cargo.lock
-
-  # clang-tidy over the target code, with the .clang-tidy files under target/:
-  # the library and its tests, and the OpSy adapter with its
-  # test, each as the Arm toolchain compiles it (target/tidy.py); each public
-  # header also on its own, with the library's checks. In the OpSy
-  # tree only the adapter's test is Kymo's; OpSy's own sources are not checked.
-# Likewise the FreeRTOS adapter and its test application, not the kernel.
-  tidy:
-    name: clang-tidy
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: actions/checkout@v5
-        with:
-          repository: Otatiaro/OpSy
-          ref: ${{ env.OPSY_COMMIT }}
-          path: opsy
-
-      - uses: actions/checkout@v5
-        with:
-          repository: FreeRTOS/FreeRTOS-Kernel
-          ref: ${{ env.FREERTOS_COMMIT }}
-          path: freertos
-
-      - name: Install the arm-none-eabi toolchain
-        uses: Otatiaro/arm-none-eabi-toolchain@bdf7759e264645bbcf02cfb66596869ff8684821
-        with:
-          version: ${{ env.TOOLCHAIN_VERSION }}
-
-      - name: Install Ninja and clang-tidy
-        run: |
-          sudo apt-get update && sudo apt-get install -y ninja-build
-          pip install clang-tidy==23.1.4
-          clang-tidy --version
-
-      - name: Configure
-        run: |
-          set -euo pipefail
-          toolchain="-DCMAKE_TOOLCHAIN_FILE=$GITHUB_WORKSPACE/target/cmake/arm-none-eabi.cmake"
-          cmake -S target/tests -B build/tests -G Ninja "$toolchain" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON
-          cmake -S target/opsy/tests -B build/opsy -G Ninja "$toolchain" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
-            -DKYMO_OPSY_DIR="$GITHUB_WORKSPACE/opsy" -DOPSY_TARGET=m33
-          cmake -S target/freertos/tests -B build/freertos -G Ninja "$toolchain" -DCMAKE_EXPORT_COMPILE_COMMANDS=ON \
-            -DKYMO_FREERTOS_DIR="$GITHUB_WORKSPACE/freertos"
-
-      - name: clang-tidy
-        run: |
-          set -euo pipefail
-          python3 target/tidy.py --clang-tidy clang-tidy --build build/tests --headers target/include
-          python3 target/tidy.py --clang-tidy clang-tidy --build build/opsy \
-            --headers target/opsy/include target/opsy/tests/ring_check.cpp
-          python3 target/tidy.py --clang-tidy clang-tidy --build build/freertos \
-            --headers target/freertos/include target/freertos/kymo_freertos.cpp target/freertos/tests/application.cpp \
-            target/freertos/tests/bench/bench.cpp target/freertos/tests/fault/fault.cpp
-
-  # OpSy's on-target suite with the adapter's hooks, the adapter's events
-  # read back from the ring, the call levels a fault carries, and the suite
-  # recorded by the host with its trace checked (target/opsy/tests). -Os is
-  # what ships, -Og the
-  # debug build.
-  opsy:
-    name: OpSy adapter (cortex-${{ matrix.target }}, ${{ matrix.optimisation }})
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        target: [m33, m4]
-        optimisation: ['-Os;-DNDEBUG', '-Og']
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: actions/checkout@v5
-        with:
-          repository: Otatiaro/OpSy
-          ref: ${{ env.OPSY_COMMIT }}
-          path: opsy
-
-      - name: Install the arm-none-eabi toolchain
-        uses: Otatiaro/arm-none-eabi-toolchain@bdf7759e264645bbcf02cfb66596869ff8684821
-        with:
-          version: ${{ env.TOOLCHAIN_VERSION }}
-
-      - name: Install Ninja and QEMU
-        run: sudo apt-get update && sudo apt-get install -y ninja-build qemu-system-arm
-
-      # The same release build of the host in the four jobs: one cache.
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: host
-          shared-key: host-release
-
-      # kymo record, for the suite's trace (target/opsy/tests/trace).
-      - name: Build the host
-        run: |
-          sudo apt-get install -y libudev-dev
-          cargo build --release --manifest-path host/Cargo.toml
-
-      - name: Configure
-        run: >
-          cmake -S target/opsy/tests -B build
-          -G Ninja
-          -DCMAKE_TOOLCHAIN_FILE=${{ github.workspace }}/target/cmake/arm-none-eabi.cmake
-          -DKYMO_OPSY_DIR=${{ github.workspace }}/opsy
-          -DOPSY_TARGET=${{ matrix.target }}
-          "-DOPSY_OPTIMISATION=${{ matrix.optimisation }}"
-
-      - name: Build
-        run: cmake --build build --parallel
-
-      - name: Test
-        run: ctest --test-dir build --output-on-failure
-
-  # What tracing adds to each path of OpSy's bench: the bench built with and
-  # without the adapter, in the configuration of OpSy's baseline, and the
-  # difference held against target/opsy/tests/bench/overhead-<target>.json.
-  opsy-overhead:
-    name: OpSy adapter cost per path (cortex-${{ matrix.target }})
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - target: m33
-            machine: mps2-an505
-          - target: m4
-            machine: mps2-an386
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: actions/checkout@v5
-        with:
-          repository: Otatiaro/OpSy
-          ref: ${{ env.OPSY_COMMIT }}
-          path: opsy
-
-      - name: Install the arm-none-eabi toolchain
-        uses: Otatiaro/arm-none-eabi-toolchain@bdf7759e264645bbcf02cfb66596869ff8684821
-        with:
-          version: ${{ env.TOOLCHAIN_VERSION }}
-
-      - name: Install Ninja and QEMU
-        run: sudo apt-get update && sudo apt-get install -y ninja-build qemu-system-arm
-
-      - name: Build the bench, plain and traced
-        run: |
-          set -euo pipefail
-          for variant in plain traced; do
-            if [ "$variant" = plain ]; then source=opsy/tests/qemu; else source=target/opsy/tests; fi
-            cmake -S "$source" -B "build-$variant" -G Ninja \
-              -DCMAKE_TOOLCHAIN_FILE="$GITHUB_WORKSPACE/target/cmake/arm-none-eabi.cmake" \
-              -DKYMO_OPSY_DIR="$GITHUB_WORKSPACE/opsy" \
-              -DOPSY_TARGET=${{ matrix.target }} \
-              "-DOPSY_OPTIMISATION=-Os;-DNDEBUG"
-            cmake --build "build-$variant" --target opsy_qemu_bench
-          done
-
-      - name: Cost per path against the record
-        run: >
-          python3 target/opsy/tests/bench/overhead.py
-          --profile opsy/tests/qemu/bench/profile.py
-          --machine ${{ matrix.machine }}
-          --plain build-plain/opsy_qemu_bench.elf
-          --traced build-traced/opsy/opsy_qemu_bench.elf
-          --expected target/opsy/tests/bench/overhead-${{ matrix.target }}.json
-
-  # The FreeRTOS adapter: the test application on the Cortex-M4 (ARM_CM4F) and
-  # the Cortex-M33 (ARM_CM33_NTZ), recorded by the host with its trace checked,
-  # and the adapter's cost per path held against its record
-  # (target/freertos/tests).
-  freertos:
-    name: FreeRTOS adapter
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v5
-
-      - uses: actions/checkout@v5
-        with:
-          repository: FreeRTOS/FreeRTOS-Kernel
-          ref: ${{ env.FREERTOS_COMMIT }}
-          path: freertos
-
-      - name: Install the arm-none-eabi toolchain
-        uses: Otatiaro/arm-none-eabi-toolchain@bdf7759e264645bbcf02cfb66596869ff8684821
-        with:
-          version: ${{ env.TOOLCHAIN_VERSION }}
-
-      - name: Install Ninja and QEMU
-        run: sudo apt-get update && sudo apt-get install -y ninja-build qemu-system-arm
-
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: host
-          shared-key: host-release
-
-      # kymo record, for the application's trace.
-      - name: Build the host
-        run: |
-          sudo apt-get install -y libudev-dev
-          cargo build --release --manifest-path host/Cargo.toml
-
-      - name: Configure
-        run: >
-          cmake -S target/freertos/tests -B build
-          -G Ninja
-          -DCMAKE_TOOLCHAIN_FILE=${{ github.workspace }}/target/cmake/arm-none-eabi.cmake
-          -DKYMO_FREERTOS_DIR=${{ github.workspace }}/freertos
-
-      - name: Build
-        run: cmake --build build --parallel
-
-      - name: Test
-        run: ctest --test-dir build --output-on-failure
-
-      # The README's recipe, built as an application takes Kymo, with
-      # FreeRTOS-Kernel's own CMake: the example must build, and its event's
-      # text must read.
-      - name: The FreeRTOS example
-        run: |
-          set -euo pipefail
-          cmake -S examples/freertos-cmake -B build-example -G Ninja \
-            -DCMAKE_TOOLCHAIN_FILE=${{ github.workspace }}/target/cmake/arm-none-eabi.cmake \
-            -DKYMO_FREERTOS_DIR=${{ github.workspace }}/freertos
-          cmake --build build-example
-          host/target/release/kymo events build-example/example.elf | grep -F 'text pressure {kpa} kPa'
-
-      # profile.py, which counts the instructions between the bench's markers.
-      - uses: actions/checkout@v5
-        with:
-          repository: Otatiaro/OpSy
-          ref: ${{ env.OPSY_COMMIT }}
-          path: opsy
-
-      - name: Cost per path against the record
-        run: |
-          set -euo pipefail
-          for pair in m4:mps2-an386:cortex-m4 m33:mps2-an505:cortex-m33; do
-            IFS=: read -r target machine cpu <<< "$pair"
-            echo "== $cpu"
-            python3 target/opsy/tests/bench/overhead.py \
-              --profile opsy/tests/qemu/bench/profile.py \
-              --machine "$machine" \
-              --plain "build/freertos-bench-$cpu-untraced.elf" \
-              --traced "build/freertos-bench-$cpu-traced.elf" \
-              --expected "target/freertos/tests/bench/overhead-$target.json"
-          done
-
-  # The Zephyr adapter: the test application on the Cortex-M3 (mps2/an385) and
-  # the Cortex-M33 (mps2/an521/cpu0), built with GCC 16 and with the Zephyr
-  # SDK's compiler, recorded by the host with its trace and its meaning checked
-  # (target/zephyr/tests); on the GCC 16 builds, clang-tidy over the adapter
-  # (those builds generate the kernel's headers it reads) and the cost per
-  # path, the bench built plain and traced, held against
-  # target/zephyr/tests/bench/overhead-<cpu>.json.
   zephyr:
-    name: Zephyr adapter (${{ matrix.board }}, ${{ matrix.compiler }})
+    name: ${{ matrix.part }}
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        compiler: [gcc16, sdk]
-        board: [mps2/an385, mps2/an521/cpu0]
-        include:
-          - board: mps2/an385
-            machine: mps2-an385
-            cpu: m3
-          - board: mps2/an521/cpu0
-            machine: mps2-an521
-            cpu: m33
+        part: [zephyr-m3, zephyr-m33, zephyr-sdk]
     steps:
-      - uses: actions/checkout@v5
-
-      - uses: actions/checkout@v5
-        with:
-          repository: zephyrproject-rtos/zephyr
-          ref: ${{ env.ZEPHYR_COMMIT }}
-          path: zephyrproject/zephyr
-
-      - name: Install Ninja, QEMU and west
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - uses: ./.github/actions/setup
+      - name: Install west and clang-tidy, fetch Zephyr and its requirements
         run: |
-          sudo apt-get update && sudo apt-get install -y ninja-build qemu-system-arm
-          pip install west
-
-      # The modules the boards build with: CMSIS, for the Cortex-M cores.
-      - name: Zephyr's modules and requirements
-        working-directory: zephyrproject
-        run: |
-          west init -l zephyr
-          west update --narrow -o=--depth=1 cmsis cmsis_6
-          pip install -r zephyr/scripts/requirements-base.txt
-          echo "ZEPHYR_BASE=$PWD/zephyr" >> "$GITHUB_ENV"
-
-      - name: Install the arm-none-eabi toolchain
-        if: matrix.compiler == 'gcc16'
-        uses: Otatiaro/arm-none-eabi-toolchain@bdf7759e264645bbcf02cfb66596869ff8684821
-        with:
-          version: ${{ env.TOOLCHAIN_VERSION }}
-
-      - name: Select GCC 16
-        if: matrix.compiler == 'gcc16'
-        run: |
-          echo "ZEPHYR_TOOLCHAIN_VARIANT=gnuarmemb" >> "$GITHUB_ENV"
-          echo "GNUARMEMB_TOOLCHAIN_PATH=$HOME/arm-none-eabi-toolchain" >> "$GITHUB_ENV"
-
+          set -euo pipefail
+          pip install "west==$(python3 check.py --pin west)" "clang-tidy==$(python3 check.py --pin clang-tidy)"
+          python3 check.py --fetch ${{ matrix.part }}
+          pip install -r build/sources/west/zephyr/scripts/requirements-base.txt
       # The SDK's installer checks no digest: the archives are checked here
       # against the release's sha256.sum, then the Arm toolchain is put where
       # the installer puts it, under gnu/.
       - name: Install the Zephyr SDK's Arm toolchain
-        if: matrix.compiler == 'sdk'
-        working-directory: ${{ runner.temp }}
+        if: matrix.part == 'zephyr-sdk'
         run: |
           set -euo pipefail
-          base="https://github.com/zephyrproject-rtos/sdk-ng/releases/download/v$ZEPHYR_SDK_VERSION"
-          minimal="zephyr-sdk-${ZEPHYR_SDK_VERSION}_linux-x86_64_minimal.tar.xz"
+          version=$(python3 check.py --pin zephyr-sdk)
+          cd "$RUNNER_TEMP"
+          base="https://github.com/zephyrproject-rtos/sdk-ng/releases/download/v$version"
+          minimal="zephyr-sdk-${version}_linux-x86_64_minimal.tar.xz"
           toolchain="toolchain_gnu_linux-x86_64_arm-zephyr-eabi.tar.xz"
           for file in sha256.sum "$minimal" "$toolchain"; do
             wget -q "$base/$file"
@@ -544,86 +130,24 @@ jobs:
           test "$(wc -l < wanted.sum)" -eq 2
           sha256sum -c wanted.sum
           tar xf "$minimal" -C "$HOME"
-          sdk="$HOME/zephyr-sdk-$ZEPHYR_SDK_VERSION"
+          sdk="$HOME/zephyr-sdk-$version"
           mkdir -p "$sdk/gnu"
           tar xf "$toolchain" -C "$sdk/gnu"
           "$sdk/gnu/arm-zephyr-eabi/bin/arm-zephyr-eabi-gcc" --version | head -1
-          echo "ZEPHYR_TOOLCHAIN_VARIANT=zephyr" >> "$GITHUB_ENV"
           echo "ZEPHYR_SDK_INSTALL_DIR=$sdk" >> "$GITHUB_ENV"
+      - run: python3 check.py ${{ matrix.part }}
 
-      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
-        with:
-          workspaces: host
-          shared-key: host-release
+  format:
+    name: format
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - run: python3 check.py format
 
-      # kymo record and kymo decode --meaning, for the application's trace.
-      - name: Build the host
-        run: |
-          sudo apt-get install -y libudev-dev
-          cargo build --release --manifest-path host/Cargo.toml
-
-      # west finds its workspace from the directory it runs in.
-      - name: Build
-        working-directory: zephyrproject
-        run: west build -b ${{ matrix.board }} -d "$GITHUB_WORKSPACE/build" "$GITHUB_WORKSPACE/target/zephyr/tests"
-
-      - name: Test
-        run: >
-          python3 target/zephyr/tests/trace/trace.py
-          --qemu qemu-system-arm
-          --machine ${{ matrix.machine }}
-          --image build/zephyr/zephyr.elf
-          --host host/target/release/kymo
-
-      - name: clang-tidy
-        if: matrix.compiler == 'gcc16'
-        run: |
-          set -euo pipefail
-          pip install clang-tidy==23.1.4
-          python3 target/tidy.py --clang-tidy clang-tidy --build build \
-            --headers target/zephyr/include target/zephyr/kymo_zephyr.cpp target/zephyr/tests/application.cpp
-
-      # profile.py, which counts the instructions between the bench's markers.
-      - uses: actions/checkout@v5
-        if: matrix.compiler == 'gcc16'
-        with:
-          repository: Otatiaro/OpSy
-          ref: ${{ env.OPSY_COMMIT }}
-          path: opsy
-
-      # The cost bench, under GCC 16 only: the record is that compiler's.
-      - name: Build the bench, plain and traced
-        if: matrix.compiler == 'gcc16'
-        working-directory: zephyrproject
-        run: |
-          set -euo pipefail
-          west build -b ${{ matrix.board }} -d "$GITHUB_WORKSPACE/build-bench-plain" "$GITHUB_WORKSPACE/target/zephyr/tests/bench"
-          west build -b ${{ matrix.board }} -d "$GITHUB_WORKSPACE/build-bench-traced" "$GITHUB_WORKSPACE/target/zephyr/tests/bench" \
-            -- -DEXTRA_CONF_FILE=traced.conf
-
-      # The bench for the NUCLEO-H563ZI, plain and traced, built only: it
-      # needs the board to run (README, comparing kernels on a board). Once,
-      # on the GCC 16 build of one board; the STM32 HAL is its module.
-      - name: Build the bench for the NUCLEO-H563ZI
-        if: matrix.compiler == 'gcc16' && matrix.cpu == 'm33'
-        working-directory: zephyrproject
-        run: |
-          set -euo pipefail
-          west update --narrow -o=--depth=1 hal_stm32
-          west build -b nucleo_h563zi -d "$GITHUB_WORKSPACE/build-bench-h563" "$GITHUB_WORKSPACE/target/zephyr/tests/bench"
-          west build -b nucleo_h563zi -d "$GITHUB_WORKSPACE/build-bench-h563-traced" "$GITHUB_WORKSPACE/target/zephyr/tests/bench" \
-            -- -DEXTRA_CONF_FILE=traced.conf
-
-      - name: clang-tidy over the bench
-        if: matrix.compiler == 'gcc16'
-        run: python3 target/tidy.py --clang-tidy clang-tidy --build build-bench-traced target/zephyr/tests/bench/bench.cpp
-
-      - name: Cost per path against the record
-        if: matrix.compiler == 'gcc16'
-        run: >
-          python3 target/opsy/tests/bench/overhead.py
-          --profile opsy/tests/qemu/bench/profile.py
-          --machine ${{ matrix.machine }}
-          --plain build-bench-plain/zephyr/zephyr.elf
-          --traced build-bench-traced/zephyr/zephyr.elf
-          --expected target/zephyr/tests/bench/overhead-${{ matrix.cpu }}.json
+  audit:
+    name: audit
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5.1.0
+      - run: cargo install --locked cargo-audit --version "$(python3 check.py --pin cargo-audit)"
+      - run: python3 check.py audit

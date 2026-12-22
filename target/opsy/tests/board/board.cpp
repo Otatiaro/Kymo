@@ -1,7 +1,7 @@
 /**
  * @file    board.cpp
  * @brief   An OpSy program on a NUCLEO-H563ZI, traced by the adapter, for
- *          board.py to record through the probe and check.
+ *          opsy_board.py to record through the probe and check.
  *
  * The core runs on the HSE, bypassed: the 8 MHz the ST-Link gives on MCO.
  * TIM2 counts that clock and interrupts once a millisecond. Its handler wakes
@@ -26,7 +26,7 @@
  * to SWO alone: it disables the interrupts family once SWO traces the
  * exceptions, and the ring holds no isr_enter or isr_exit.
  *
- * For measuring, not checked by board.py: KYMO_BOARD_NO_SWO leaves SWO off;
+ * For measuring, not checked by opsy_board.py: KYMO_BOARD_NO_SWO leaves SWO off;
  * KYMO_BOARD_SWO_BAUD sets its baud rate, which divides the core clock;
  * KYMO_BOARD_NO_TICKS leaves the DWT's tick off; KYMO_BOARD_CORE_250MHZ runs
  * the core at 250 MHz on PLL1 from the HSE, the timer's period still a
@@ -110,7 +110,7 @@ std::uint32_t g_ticks = 0;  ///< periods sampler has not taken yet, under g_lock
 std::uint32_t g_nested = 0; ///< nested interrupts taken
 std::uint32_t g_shared = 0; ///< under g_mutex
 std::int32_t g_position = 0; ///< the last setpoint, watched by the DWT
-std::uint32_t volatile g_dwt_started = 0; ///< 1 once the DWT sends g_position, for board.py
+std::uint32_t volatile g_dwt_started = 0; ///< 1 once the DWT sends g_position, for opsy_board.py
 
 void timer_isr()
 {
@@ -372,11 +372,11 @@ void start_swo()
 		return;
 	reg(dbgmcu_cr) |= (1u << 5) | (1u << 4); // TRACE_EN, TRACE_IOEN; TRACE_MODE 0: asynchronous
 	bool const started = kymo::dwt::start<core_clock>([](kymo::dwt::session<swo_baud> swo) {
-		// watch() before anchor() on purpose: the order has no effect, and board.py
-		// checks the anchor's comparator. order.py checks it in both orders, the
+		// watch() before anchor() on purpose: the order has no effect, and opsy_board.py
+		// checks the anchor's comparator. opsy_board_order.py checks it in both orders, the
 		// anchor-first one built with -DKYMO_BOARD_ANCHOR_FIRST declaring anchor()
 		// first.
-		// retune() after them: the comparators kept, board.py finds them after it.
+		// retune() after them: the comparators kept, opsy_board.py finds them after it.
 #ifdef KYMO_BOARD_ANCHOR_FIRST
 		if (!swo.anchor<&trace_ring>() || !swo.watch<&g_position>() || !swo.retune<core_clock>())
 #else

@@ -5,6 +5,8 @@
 # - it holds one byte per event type, a type used in two units included;
 # - each type has its symbol, and the ids are distinct.
 
+cmake_minimum_required(VERSION 3.25)
+
 foreach(var ELF READELF NM)
 	if(NOT DEFINED ${var})
 		message(FATAL_ERROR "${var} is not set")

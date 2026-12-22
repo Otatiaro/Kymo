@@ -17,13 +17,17 @@ extern "C"
 {
 inline std::uint32_t volatile g_accesses = 0;
 
-[[gnu::used, gnu::no_instrument_function]] inline void __cyg_profile_func_enter(void* function, void*)
+// NOLINTBEGIN(bugprone-reserved-identifier, cert-dcl37-c, cert-dcl51-cpp, misc-const-correctness):
+// -finstrument-functions calls these names, which GCC declares with these types
+[[gnu::used, gnu::no_instrument_function]] inline void __cyg_profile_func_enter(void* function, void* /*call_site*/)
 {
+	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): GCC passes the function's address as an object's
 	if (function == reinterpret_cast<void*>(&kymo::detail::registers::writable))
 		g_accesses = g_accesses + 1;
 }
 
-[[gnu::used, gnu::no_instrument_function]] inline void __cyg_profile_func_exit(void*, void*)
+[[gnu::used, gnu::no_instrument_function]] inline void __cyg_profile_func_exit(void* /*function*/, void* /*call_site*/)
 {
 }
+// NOLINTEND(bugprone-reserved-identifier, cert-dcl37-c, cert-dcl51-cpp, misc-const-correctness)
 }

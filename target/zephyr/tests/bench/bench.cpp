@@ -4,7 +4,7 @@
  *          markers, for what the trace costs on each.
  *
  * The image is built twice, untraced (prj.conf) and traced (with
- * traced.conf), and target/opsy/tests/bench/overhead.py, through OpSy's
+ * traced.conf), and target/tests/overhead.py, through OpSy's
  * tests/qemu/bench/profile.py, counts the instructions QEMU executes between
  * bench::begin<S>() and bench::end<S>() in each: the difference is the
  * trace's cost on that path. The markers are one pair of functions per

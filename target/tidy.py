@@ -6,7 +6,7 @@
 BUILD is a build directory configured with CMAKE_EXPORT_COMPILE_COMMANDS=ON.
 Each source file is checked once per set of preprocessor definitions it is
 built with; the CPU and the optimisation level do not change what clang-tidy
-sees. Clang does not find the headers of a GCC cross toolchain by itself, so
+sees. A FILE the build does not compile is an error. Clang does not find the headers of a GCC cross toolchain by itself, so
 each compiler is asked for its include directories, which are passed to
 clang-tidy instead of the system ones. GCC's own headers (lib/gcc/...: the
 intrinsics of <arm_acle.h>, <stddef.h>) are left to clang's, which declare
@@ -93,6 +93,9 @@ def main():
 
     entries = json.loads((options.build / "compile_commands.json").read_text())
     wanted = {f.resolve() for f in options.files}
+    absent = wanted - {Path(e["file"]).resolve() for e in entries}
+    if absent:
+        sys.exit(f"not compiled in {options.build}: {', '.join(sorted(map(str, absent)))}")
     seen = set()
     units = []
     directories = {}
@@ -124,7 +127,10 @@ def main():
         if key not in directories:
             directories[key] = include_directories(first[0], flags)
         for directory in options.headers:
-            units += [(header.resolve(), flags, directories[key]) for header in sorted(directory.rglob("*.hpp"))]
+            headers = sorted(h for h in directory.rglob("*") if h.suffix in (".h", ".hpp"))
+            if not headers:
+                sys.exit(f"no header under {directory}")
+            units += [(header.resolve(), ["-xc++-header", *flags], directories[key]) for header in headers]
 
     if not units:
         sys.exit("no source to check")

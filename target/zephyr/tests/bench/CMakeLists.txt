@@ -4,7 +4,7 @@ cmake_minimum_required(VERSION 3.20)
 # and the difference held against overhead-<cpu>.json:
 #   west build -b mps2/an385 -d build/bench-plain target/zephyr/tests/bench
 #   west build -b mps2/an385 -d build/bench-traced target/zephyr/tests/bench -- -DEXTRA_CONF_FILE=traced.conf
-#   python target/opsy/tests/bench/overhead.py --profile <OpSy>/tests/qemu/bench/profile.py \
+#   python target/tests/overhead.py --profile <OpSy>/tests/qemu/bench/profile.py \
 #       --machine mps2-an385 --plain build/bench-plain/zephyr/zephyr.elf \
 #       --traced build/bench-traced/zephyr/zephyr.elf \
 #       --expected target/zephyr/tests/bench/overhead-m3.json
