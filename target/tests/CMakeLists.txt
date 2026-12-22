@@ -37,10 +37,7 @@ foreach(cpu ${KYMO_CPUS})
 		add_executable(${target} type_id/first.cpp type_id/second.cpp)
 		set_target_properties(${target} PROPERTIES SUFFIX ".elf")
 		target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include)
-		target_compile_options(${target} PRIVATE ${options}
-			-g -Wall -Wextra -Werror
-			-ffunction-sections -fdata-sections
-			-fno-exceptions -fno-rtti -fno-threadsafe-statics)
+		target_compile_options(${target} PRIVATE ${options} ${kymo_image_options})
 		target_link_options(${target} PRIVATE ${options}
 			-nostdlib -Wl,--gc-sections -Wl,--fatal-warnings -Wl,-e,test_entry)
 		kymo_test(${target} ${CMAKE_COMMAND} -DELF=$<TARGET_FILE:${target}>
@@ -81,14 +78,6 @@ endforeach()
 # miss the first instruction of the called function; 7 is the lowest that holds.
 set(icount_shift 7)
 
-# The QEMU machine and linker script of each core.
-set(machine_cortex-m33 mps2-an505)
-set(script_cortex-m33 ${CMAKE_CURRENT_SOURCE_DIR}/qemu/armv8m.ld)
-set(machine_cortex-m4 mps2-an386)
-set(script_cortex-m4 ${CMAKE_CURRENT_SOURCE_DIR}/qemu/armv7m.ld)
-set(machine_cortex-m7 mps2-an500)
-set(script_cortex-m7 ${CMAKE_CURRENT_SOURCE_DIR}/qemu/armv7m.ld)
-
 # An image for QEMU, at an optimisation level, with link-time optimisation
 # when it ends in -lto (Os-lto), linked by the machine's script or a board's:
 #   kymo_qemu_image(<name> <cpu> <level> SOURCES <files> [DEFINITIONS <defs>] [SCRIPT <ld>])
@@ -104,21 +93,14 @@ function(kymo_qemu_image name cpu level)
 		set(script ${arg_SCRIPT})
 	endif()
 	add_executable(${name} ${arg_SOURCES} qemu/startup.cpp)
-	set_target_properties(${name} PROPERTIES SUFFIX ".elf"
-		LINK_DEPENDS "${script};${CMAKE_CURRENT_SOURCE_DIR}/qemu/sections.ld")
 	target_include_directories(${name} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../include ${CMAKE_CURRENT_SOURCE_DIR}/include)
 	target_compile_definitions(${name} PRIVATE ${arg_DEFINITIONS})
 	if(COMMAND kymo_clang_headers)
 		kymo_clang_headers(${cpu} headers)
 		target_compile_options(${name} PRIVATE ${headers})
 	endif()
-	target_compile_options(${name} PRIVATE -mcpu=${cpu} -mthumb -${level}
-		-g -Wall -Wextra -Werror
-		-ffunction-sections -fdata-sections
-		$<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions -fno-rtti -fno-threadsafe-statics> ${lto})
-	target_link_options(${name} PRIVATE -mcpu=${cpu} -mthumb ${lto}
-		-nostdlib -nostartfiles -Wl,--gc-sections
-		-L${CMAKE_CURRENT_SOURCE_DIR}/qemu -T ${script})
+	target_compile_options(${name} PRIVATE -mcpu=${cpu} -mthumb -${level} ${kymo_image_options} ${lto})
+	kymo_link_image(${name} ${script} -mcpu=${cpu} -mthumb ${lto})
 endfunction()
 
 # An image that reports its own verdict, run under QEMU:

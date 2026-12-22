@@ -23,8 +23,7 @@ if(NOT EXISTS "${KYMO_FREERTOS_DIR}/tasks.c")
 endif()
 
 set(target_dir ${CMAKE_CURRENT_SOURCE_DIR}/../..)
-set(qemu_dir ${target_dir}/tests/qemu)
-set_property(SOURCE ${qemu_dir}/startup.cpp fault/fault.cpp APPEND PROPERTY COMPILE_OPTIONS -fno-access-control)
+set_property(SOURCE ${kymo_qemu_dir}/startup.cpp fault/fault.cpp APPEND PROPERTY COMPILE_OPTIONS -fno-access-control)
 # Only the board bench reads the cycle counter through the register inspector.
 set_property(SOURCE bench/bench.cpp APPEND PROPERTY COMPILE_OPTIONS
 	"$<$<IN_LIST:KYMO_BENCH_BOARD,$<TARGET_PROPERTY:COMPILE_DEFINITIONS>>:-fno-access-control>")
@@ -35,16 +34,11 @@ set_property(SOURCE bench/bench.cpp APPEND PROPERTY COMPILE_OPTIONS
 add_subdirectory(${target_dir} kymo)
 set(portable ${KYMO_FREERTOS_DIR}/portable/GCC)
 
-# Per core: the QEMU machine, the linker script, the port and its sources,
-# the floating point the port expects.
-set(machine_cortex-m4 mps2-an386)
-set(script_cortex-m4 ${qemu_dir}/armv7m.ld)
+# Per core: the port and its sources, the floating point the port expects.
 set(port_cortex-m4 ${portable}/ARM_CM4F)
 set(port_sources_cortex-m4 ${portable}/ARM_CM4F/port.c)
 set(float_cortex-m4 -mfloat-abi=hard -mfpu=fpv4-sp-d16)
 
-set(machine_cortex-m33 mps2-an505)
-set(script_cortex-m33 ${qemu_dir}/armv8m.ld)
 set(port_cortex-m33 ${portable}/ARM_CM33_NTZ/non_secure)
 set(port_sources_cortex-m33 ${port_cortex-m33}/port.c ${port_cortex-m33}/portasm.c)
 set(float_cortex-m33 -mfloat-abi=hard -mfpu=fpv5-sp-d16)
@@ -67,22 +61,14 @@ function(kymo_freertos_kernel kernel cpu untraced)
 	endif()
 endfunction()
 
-# An image on a kernel, linked by a script that lays out the sections of
-# every QEMU image: the machine's, or the board's.
+# An image on a kernel, linked by the machine's script or the board's.
 function(kymo_freertos_image image cpu script kernel)
-	add_executable(${image} ${ARGN} ${qemu_dir}/startup.cpp)
-	set_target_properties(${image} PROPERTIES SUFFIX ".elf"
-		LINK_DEPENDS "${script};${qemu_dir}/sections.ld")
-	target_include_directories(${image} PRIVATE ${target_dir}/include ${qemu_dir})
+	add_executable(${image} ${ARGN} ${kymo_qemu_dir}/startup.cpp)
+	target_include_directories(${image} PRIVATE ${target_dir}/include ${kymo_qemu_dir})
 	target_link_libraries(${image} PRIVATE ${kernel})
 	set(cpu_options -mcpu=${cpu} -mthumb ${float_${cpu}})
-	target_compile_options(${image} PRIVATE ${cpu_options} -Os
-		-g -Wall -Wextra -Werror
-		-ffunction-sections -fdata-sections
-		-fno-exceptions -fno-rtti -fno-threadsafe-statics)
-	target_link_options(${image} PRIVATE ${cpu_options}
-		-nostdlib -nostartfiles -Wl,--gc-sections
-		-L${qemu_dir} -T ${script})
+	target_compile_options(${image} PRIVATE ${cpu_options} -Os ${kymo_image_options})
+	kymo_link_image(${image} ${script} ${cpu_options})
 endfunction()
 
 # The bench's two images, `<prefix>-untraced` and `<prefix>-traced`, each on

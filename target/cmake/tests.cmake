@@ -10,6 +10,29 @@ if(NOT Python3_Interpreter_FOUND)
 	set(Python3_EXECUTABLE Python3_EXECUTABLE-NOTFOUND)
 endif()
 
+# The QEMU machine and the linker script of each core.
+set(kymo_qemu_dir ${CMAKE_CURRENT_LIST_DIR}/../tests/qemu)
+set(machine_cortex-m33 mps2-an505)
+set(script_cortex-m33 ${kymo_qemu_dir}/armv8m.ld)
+set(machine_cortex-m4 mps2-an386)
+set(script_cortex-m4 ${kymo_qemu_dir}/armv7m.ld)
+set(machine_cortex-m7 mps2-an500)
+set(script_cortex-m7 ${kymo_qemu_dir}/armv7m.ld)
+
+# What Kymo's images are compiled with, besides the core and the optimisation level.
+set(kymo_image_options -g -Wall -Wextra -Werror -ffunction-sections -fdata-sections
+	$<$<COMPILE_LANGUAGE:CXX>:-fno-exceptions -fno-rtti -fno-threadsafe-statics>)
+
+# Links an image bare-metal by a script that takes qemu/sections.ld, a
+# machine's or a board's, with the core's options:
+#   kymo_link_image(<image> <script> <options>...)
+function(kymo_link_image image script)
+	set_target_properties(${image} PROPERTIES SUFFIX ".elf"
+		LINK_DEPENDS "${script};${kymo_qemu_dir}/sections.ld")
+	target_link_options(${image} PRIVATE ${ARGN} -nostdlib -nostartfiles -Wl,--gc-sections
+		-L${kymo_qemu_dir} -T ${script})
+endfunction()
+
 # A test that runs a command. When a tool among its arguments was not found,
 # its value is <variable>-NOTFOUND: the test is registered all the same, and
 # fails naming the variable.
