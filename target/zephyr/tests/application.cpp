@@ -3,10 +3,10 @@
  * @brief   The Zephyr test application: the main thread, control, runs one
  *          scenario after another, each taking the kernel through trace
  *          points the adapter records, then exits through qemu::exit with its
- *          verdict. trace/trace.py records it and checks the recording. With
+ *          verdict. zephyr_trace.py records it and checks the recording. With
  *          KYMO_BOARD, off QEMU on a NUCLEO-H563ZI, it waits for the probe to
  *          attach, and leaves its verdict in application::verdict for
- *          board/board.py.
+ *          board_application.py.
  *
  * Priorities, lower is higher: receiver 1, ping and pong 2, control 3,
  * ephemeral and writer 4, low 5, idle last.
@@ -43,7 +43,7 @@
 #ifdef KYMO_BOARD
 namespace application
 {
-/// On the board, where board/board.py reads it through the probe: 0 while
+/// On the board, where board_application.py reads it through the probe: 0 while
 /// the application runs, 1 when it passed, 2 when it failed.
 std::uint32_t volatile verdict = 0;   // NOLINT(cppcoreguidelines-avoid-non-const-global-variables): read by the probe
 
@@ -77,7 +77,7 @@ SYS_INIT(wait_for_probe, EARLY, 0);   // NOLINT(cppcoreguidelines-avoid-non-cons
 
 extern "C"
 {
-/** @brief The end of the test. Under QEMU, where trace/trace.py halts the
+/** @brief The end of the test. Under QEMU, where zephyr_trace.py halts the
  *  guest and reads the verdict from r0: out of line, whatever the
  *  optimisation. On the board, the verdict for the probe, and the core kept
  *  running: no semihosting there, a breakpoint would halt it. */

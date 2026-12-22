@@ -6,7 +6,7 @@
  * A task begins a handover, nests two jobs in it, and ends without closing
  * the handover; an interrupt handler closes it afterwards. A duration belongs
  * to no context: the host must pair the handover's begin, in the task, with
- * its end, in the handler, across the task's end (trace.py, oracle.py).
+ * its end, in the handler, across the task's end (opsy_trace.py, opsy_oracle.py).
  */
 
 #include "qemu_test.hpp"

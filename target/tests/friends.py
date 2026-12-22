@@ -5,7 +5,7 @@ import sys
 from collections import Counter
 from pathlib import Path
 
-target = Path(__file__).resolve().parents[2]
+target = Path(__file__).resolve().parents[1]
 state = "detail/session_state"
 # Header, forgery, declarations covered (including repeated grants to the same friend).
 cases = [

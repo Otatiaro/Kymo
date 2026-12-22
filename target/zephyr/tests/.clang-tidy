@@ -1,7 +1,7 @@
 ---
 # The checks of target/zephyr, with those target/freertos/tests leaves out for
 # a test program: magic numbers, globals shared with the kernel's threads,
-# external linkage (trace/trace.py names the objects application::...), and
+# external linkage (zephyr_trace.py names the objects application::...), and
 # the kernel's do-while macros.
 InheritParentConfig: true
 Checks: >

@@ -18,16 +18,17 @@ import argparse
 import json
 import os
 import struct
-import subprocess
 import sys
 import tempfile
 
-TIMEOUT_SECONDS = 60
+from kymo_testlib import run
+from kymo_testlib.elf import addresses
+from kymo_testlib.registers import CYCEVTENA, CYCTAP
 
 # DWT_DEVARCH of an ARMv8-M DWT; DWT_CTRL's CYCEVTENA and CYCTAP: a tick
 # every 1024 cycles.
 DEVARCH = 0x4770_1A02
-TICKING = 1 << 22 | 1 << 9
+TICKING = CYCEVTENA | CYCTAP
 PERIOD = 1024
 # DWT_FUNCTIONn on ARMv8-M: a data value on each write, of 2^log2 bytes.
 WRITE_VALUE = 0b1101
@@ -48,20 +49,6 @@ CAPTURES = [
         (12, 4, 0x0000_0003, "members::axis+0xc", 3),
     ],
 ]
-
-
-def run(args: list[str]) -> subprocess.CompletedProcess:
-    return subprocess.run(args, capture_output=True, text=True, encoding="utf-8", timeout=TIMEOUT_SECONDS)
-
-
-def address_of(nm: str, image: str, name: str) -> int:
-    """The address of the object `name`, demangled, in the image."""
-    symbols = run([nm, "-C", image])
-    for line in symbols.stdout.splitlines():
-        words = line.split(maxsplit=2)
-        if len(words) == 3 and words[2] == name:
-            return int(words[0], 16)
-    raise SystemExit(f"{image}: no symbol {name}")
 
 
 def stamp(cycles: int) -> bytes:
@@ -119,14 +106,14 @@ def main() -> int:
 
     with open(args.image, "rb") as file:
         elf = file.read()
-    base = address_of(args.nm, args.image, "members::axis")
+    base = addresses(args.nm, args.image)["members::axis"]
     errors = []
     with tempfile.TemporaryDirectory() as directory:
         for n, watches in enumerate(CAPTURES):
             path = os.path.join(directory, f"members-{n}.kymo")
             with open(path, "wb") as file:
                 file.write(capture(elf, base, watches))
-            stats = run([args.host, "stats", path, "--json"])
+            stats = run(args.host, "stats", path, "--json")
             if stats.returncode != 0:
                 errors.append(f"kymo stats --json failed: {stats.stderr.strip()}")
                 continue

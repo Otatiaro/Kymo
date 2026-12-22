@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Record the FreeRTOS test application through QEMU's monitor, and check the trace.
 
-    trace.py --qemu Q --machine M --image I --host KYMO
+    freertos_trace.py --qemu Q --machine M --image I --host KYMO
 
 Runs the application (application.cpp) under QEMU, recorded by `kymo record
 --probe qemu` from its first event to its end, application_end, where the
@@ -40,15 +40,13 @@ Then reads the capture with `kymo decode --meaning`, and checks that:
 - control waits for the contested mutex.
 """
 
-import argparse
 import os
 import re
-import subprocess
 import sys
 import tempfile
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "tests", "record"))
-from record import record_to_exit  # noqa: E402
+from kymo_testlib import report, run
+from kymo_testlib.qemu import parser, record_to_exit
 
 END = "application_end"
 PREFIX = "kymo::freertos::"
@@ -353,20 +351,14 @@ def check_meaning(output: str) -> list[str]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--qemu", required=True)
-    parser.add_argument("--machine", required=True)
-    parser.add_argument("--image", required=True)
-    parser.add_argument("--host", required=True)
-    args = parser.parse_args()
+    args = parser().parse_args()
 
     with tempfile.TemporaryDirectory() as directory:
         capture = os.path.join(directory, "application.kcap")
         recording = record_to_exit(args.qemu, args.machine, args.image, args.host, capture, END)
         decoded = None
         if recording.returncode == 0 and recording.exit_status is not None:
-            decoded = subprocess.run([args.host, "decode", capture, "--meaning"],
-                                     capture_output=True, text=True, check=False)
+            decoded = run(args.host, "decode", capture, "--meaning")
     print(recording.stderr.strip())
     if decoded is None:
         print(recording.stdout[-2000:])
@@ -378,10 +370,7 @@ def main() -> int:
         errors.append(f"kymo decode --meaning failed: {decoded.stderr.strip()}")
     else:
         errors += check_meaning(decoded.stdout)
-    for error in errors[:20]:
-        print(error)
-    print("RESULT:", "FAIL" if errors else "PASS")
-    return 1 if errors else 0
+    return report(errors)
 
 
 if __name__ == "__main__":

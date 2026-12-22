@@ -15,24 +15,15 @@ capture:
   cycle below, and bound the contradictions.
 """
 
-import argparse
 import json
 import os
-import subprocess
 import sys
 import tempfile
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "record"))
-from record import record_to_exit  # noqa: E402
-from run_qemu import passed_output  # noqa: E402
+from kymo_testlib import run
+from kymo_testlib.qemu import parser, passed_output, record_to_exit
 
-TIMEOUT_SECONDS = 60
 WORST = 20
-
-
-def run(args: list[str]) -> subprocess.CompletedProcess:
-    return subprocess.run(args, capture_output=True, text=True, encoding="utf-8", timeout=TIMEOUT_SECONDS)
 
 
 def expected_of(stdout: str) -> tuple[list[str], dict[str, list[tuple[int, int]]], dict[str, list[int]], int]:
@@ -98,7 +89,7 @@ def compare_check(host: str, image: str, capture: str, durations: dict, contradi
             path = os.path.join(folder, "rules.json")
             with open(path, "w", encoding="utf-8") as file:
                 json.dump({"rules": rules}, file)
-            done = run([host, "check", capture, path])
+            done = run(host, "check", capture, path)
         if done.returncode != code:
             errors.append(f"check {label}: exit {done.returncode}, not {code}\n{done.stdout}{done.stderr}")
 
@@ -113,12 +104,7 @@ def compare_check(host: str, image: str, capture: str, durations: dict, contradi
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--qemu", required=True)
-    parser.add_argument("--machine", required=True)
-    parser.add_argument("--image", required=True)
-    parser.add_argument("--host", required=True)
-    args = parser.parse_args()
+    args = parser().parse_args()
 
     output = passed_output(args.qemu, args.machine, args.image)
     lines, durations, cut, contradictions = expected_of(output)
@@ -136,12 +122,12 @@ def main() -> int:
             print(recording.stderr)
             print("the recording did not reach the image's end")
             return 1
-        decode = run([args.host, "decode", capture])
+        decode = run(args.host, "decode", capture)
         found = decoded_lines(decode.stdout)
         if decode.returncode != 0 or found != lines:
             errors.append("the image says:\n" + "\n".join(lines) + "\nkymo decode says:\n" + "\n".join(found)
                           + decode.stderr)
-        stats = run([args.host, "stats", capture, "--json", "--worst", str(WORST)])
+        stats = run(args.host, "stats", capture, "--json", "--worst", str(WORST))
         if stats.returncode != 0:
             errors.append(f"kymo stats failed: {stats.stderr.strip()}")
         else:

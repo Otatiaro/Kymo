@@ -4,13 +4,10 @@ stretch, an exit that is not the innermost one, a return to thread mode with
 handlers open, a packet dated by a delayed timestamp, an event whose cycles
 step back, an adapter's span outside the SWO's span that would give its
 costs; and the causes the SWO gives the wakes."""
-import os
-import sys
+
 import unittest
 
-sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
-
-import oracle  # noqa: E402
+import opsy_oracle as oracle
 
 
 class Nest(unittest.TestCase):

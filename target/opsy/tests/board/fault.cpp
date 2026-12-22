@@ -1,7 +1,7 @@
 /**
  * @file    fault.cpp
  * @brief   An OpSy program on a NUCLEO-H563ZI that faults in a task, freezes
- *          the trace and holds, for fault.py to record through the probe and
+ *          the trace and holds, for opsy_board_fault.py to record through the probe and
  *          check.
  *
  * The core runs on the HSE, bypassed: the 8 MHz the ST-Link gives on MCO.

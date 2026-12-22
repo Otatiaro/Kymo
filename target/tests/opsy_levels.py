@@ -2,10 +2,10 @@
 """Record the call levels image through QEMU's monitor, and check what the
 host makes of its faults.
 
-    levels.py --qemu Q --machine M --image I --host KYMO
+    opsy_levels.py --qemu Q --machine M --image I --host KYMO
 
 Runs kymo_opsy_levels (levels.cpp) under QEMU, recorded by `kymo record`
-from its first event to its exit, as trace.py records OpSy's suite. Then
+from its first event to its exit, as opsy_trace.py records OpSy's suite. Then
 checks that the image passed, and that `kymo decode --meaning` gives each
 fault its place and its probable callers, nearest first:
 
@@ -19,15 +19,13 @@ fault its place and its probable callers, nearest first:
   with_a_floating_point_frame, the decoy not among them.
 """
 
-import argparse
 import os
 import re
-import subprocess
 import sys
 import tempfile
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "tests", "record"))
-from record import TIMEOUT_SECONDS, record_to_exit  # noqa: E402
+from kymo_testlib import run
+from kymo_testlib.qemu import parser, record_to_exit
 
 # Each case's place, then the functions of its probable callers in order:
 # None for those lr alone gives.
@@ -75,12 +73,7 @@ def check(decoded: str) -> list[str]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--qemu", required=True)
-    parser.add_argument("--machine", required=True)
-    parser.add_argument("--image", required=True)
-    parser.add_argument("--host", required=True)
-    args = parser.parse_args()
+    args = parser().parse_args()
 
     with tempfile.TemporaryDirectory() as directory:
         capture = os.path.join(directory, "levels.kymo")
@@ -91,8 +84,7 @@ def main() -> int:
         if recording.exit_status != 0:
             print(f"the image did not pass: exit status {recording.exit_status}")
             return 1
-        decoded = subprocess.run([args.host, "decode", capture, "--meaning"], capture_output=True, text=True,
-                                 encoding="utf-8", timeout=TIMEOUT_SECONDS)
+        decoded = run(args.host, "decode", capture, "--meaning")
     if decoded.returncode != 0:
         print(f"kymo decode --meaning failed: {decoded.stderr.strip()}")
         return 1

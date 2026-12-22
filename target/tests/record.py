@@ -42,49 +42,27 @@ hold all it printed, and end on a whole record.
 
 Which indexes are lost depends on how QEMU and the host interleave, so the
 check does not predict them: it checks that the output accounts for each.
-
-The adapters' trace checks import record_to_exit from here: an image
-recorded under QEMU from its first event to its exit.
 """
 
-import argparse
 import json
 import os
 import re
 import socket
-import struct
 import subprocess
 import sys
 import tempfile
 import threading
 import time
 
+from kymo_testlib import TIMEOUT_SECONDS, report, run
+from kymo_testlib.elf import ring_slots
+from kymo_testlib.qemu import SETTLE_SECONDS, command, free_port, monitor, parser, wait_for
+
 RECORD_SECONDS = "2"
 LAP_RECORD_SECONDS = "4"
-PAUSED_SECONDS = 0.1  # the host makes a few passes over the stopped target
 CLOCK_HZ = "64000000"  # given, so that the capture carries it to kymo decode
-TIMEOUT_SECONDS = 60
-SLOTS = 16  # ring_slots of the test images (test_trace.hpp)
 TYPES = {"one": 1, "two": 2, "four": 4}  # slots each type takes
 LAP_TYPES = {**TYPES, "held": 1}
-
-
-def free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
-
-
-def wait_for(port: int) -> None:
-    deadline = time.monotonic() + TIMEOUT_SECONDS
-    while True:
-        try:
-            socket.create_connection(("127.0.0.1", port), timeout=1).close()
-            return
-        except OSError:
-            if time.monotonic() > deadline:
-                raise
-            time.sleep(0.05)
 
 
 def resume(port: int, command: str = "cont") -> None:
@@ -99,146 +77,6 @@ def resume(port: int, command: str = "cont") -> None:
                 reply = json.loads(replies.readline())  # an event
             if "error" in reply:
                 raise RuntimeError(f"QEMU refused {command}: {reply['error']}")
-
-
-def symbol(image: str, name: str) -> int:
-    """The address of a function of an ELF32 little-endian image, from its symbol table.
-
-    A mangled nested name with no parameters, ending in E (_ZN4qemu4exitE,
-    qemu::exit's), stands for the function whatever its parameters' types:
-    one function of that name, else a LookupError.
-    """
-    any_parameters = name.startswith("_ZN") and name.endswith("E")
-    with open(image, "rb") as file:
-        elf = file.read()
-    shoff, = struct.unpack_from("<I", elf, 0x20)
-    shentsize, shnum = struct.unpack_from("<HH", elf, 0x2E)
-    sections = [struct.unpack_from("<IIIIIIIIII", elf, shoff + i * shentsize) for i in range(shnum)]
-    found = set()
-    for _, kind, _, _, offset, size, link, _, _, entsize in sections:
-        if kind != 2:  # SHT_SYMTAB
-            continue
-        strings = sections[link][4]
-        for at in range(offset, offset + size, entsize):
-            name_at, value = struct.unpack_from("<II", elf, at)
-            end = elf.index(b"\0", strings + name_at)
-            candidate = elf[strings + name_at:end].decode()
-            if candidate == name or (any_parameters and candidate.startswith(name)):
-                found.add(value & ~1)
-    if len(found) != 1:
-        raise LookupError(f"{image} has {len(found)} functions {name}, not one")
-    return found.pop()
-
-
-class Gdb:
-    """Just enough of GDB's remote protocol to break on an address, run to it
-    and read a register."""
-
-    def __init__(self, port: int):
-        self.stream = socket.create_connection(("127.0.0.1", port), timeout=TIMEOUT_SECONDS)
-
-    def send(self, packet: str) -> str:
-        self.stream.sendall(f"${packet}#{sum(packet.encode()) % 256:02x}".encode())
-        reply = b""
-        while not re.fullmatch(rb"\+*\$[^#]*#[0-9a-f]{2}", reply):
-            chunk = self.stream.recv(4096)
-            if not chunk:
-                raise OSError("QEMU closed the GDB stub")
-            reply += chunk
-        self.stream.sendall(b"+")
-        return reply.decode().lstrip("+")[1:-3]
-
-    def run_to(self, address: int, timeout: float) -> str:
-        if self.send(f"Z0,{address:x},2") != "OK":
-            raise OSError("the GDB stub set no breakpoint")
-        self.stream.settimeout(timeout)
-        return self.send("c")
-
-    def register(self, number: int) -> int:
-        """A core register, r0 to r15, of the stopped target."""
-        self.stream.settimeout(TIMEOUT_SECONDS)
-        return int.from_bytes(bytes.fromhex(self.send(f"p{number:x}")), "little")
-
-
-# Where a test image ends the emulation: qemu::exit(, Kymo's or OpSy's,
-# whatever its parameter's type, out of line at every optimisation level.
-EXIT = "_ZN4qemu4exitE"
-
-
-class Recording:
-    """What record_to_exit gives: kymo record's output and status, and the
-    status the image ends with, None if it did not reach its end."""
-
-    def __init__(self, stdout: str, stderr: str, returncode: int, exit_status: int | None):
-        self.stdout, self.stderr, self.returncode, self.exit_status = stdout, stderr, returncode, exit_status
-
-
-def record_to_exit(qemu: str, machine: str, image: str, host: str, capture: str, end: str = EXIT) -> Recording:
-    """Records an image through QEMU's monitor, from its first event to its exit.
-
-    QEMU starts paused until kymo record has started, so that the recording
-    holds the image from its first event; the guest runs at the pace of the
-    host's clock, so that the passes keep up with it. The guest halts on a
-    breakpoint at the function `end`, qemu::exit by default (QEMU would leave
-    there), set through QEMU's GDB stub: kymo record reads it all, then it is
-    stopped. The status is r0 there, end's first argument.
-    """
-    end_address = symbol(image, end)
-    record_port, gdb_port = free_port(), free_port()
-    # -S: paused until kymo record runs. align=on: the guest's clock does not
-    # run ahead of the host's.
-    target = subprocess.Popen(
-        [qemu, "-machine", machine, "-kernel", image, "-nographic", "-S",
-         "-icount", "shift=5,align=on,sleep=on",
-         "-semihosting-config", "enable=on,target=native", "-monitor", "none", "-serial", "none",
-         "-qmp", f"tcp:127.0.0.1:{record_port},server=on,wait=off",
-         "-gdb", f"tcp:127.0.0.1:{gdb_port}"],
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    lines = []
-    started = threading.Event()
-
-    def read(stream) -> None:
-        for line in stream:
-            lines.append(line)
-            if line.startswith("record "):
-                started.set()
-        started.set()
-
-    exit_status = None
-    try:
-        wait_for(record_port)
-        wait_for(gdb_port)
-        gdb = Gdb(gdb_port)
-        record = subprocess.Popen(
-            [host, "record", "--probe", "qemu", "--probe-id", f"127.0.0.1:{record_port}",
-             "--elf", image, "--out", capture],
-            stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
-        reader = threading.Thread(target=read, args=(record.stdout,))
-        reader.start()
-        if started.wait(TIMEOUT_SECONDS) and record.poll() is None:
-            try:
-                gdb.run_to(end_address, TIMEOUT_SECONDS)
-                exit_status = gdb.register(0)
-                # kymo record stops on what it last read: passes over the
-                # halted guest until one prints nothing new.
-                printed = -1
-                while printed != len(lines):
-                    printed = len(lines)
-                    time.sleep(PAUSED_SECONDS)
-            except (OSError, TimeoutError) as error:
-                print(f"the image did not reach {end}: {error}")
-        try:
-            record.stdin.write("\n")
-            record.stdin.close()
-        except OSError:
-            pass  # kymo record has stopped already: QEMU left
-        record.wait(TIMEOUT_SECONDS)
-        reader.join(TIMEOUT_SECONDS)
-        stderr = record.stderr.read()
-    finally:
-        target.kill()
-        target.wait()
-    return Recording("".join(lines), stderr, record.returncode, exit_status)
 
 
 def expected_fields(name: str, index: int) -> dict[str, str]:
@@ -256,9 +94,10 @@ def holds_its_values(name: str, index: int, values: dict[str, str]) -> bool:
     return values == expected_fields(name, index)
 
 
-def check(output: str, lap: str | None, board: bool = False) -> list[str]:
-    """The checks above. On a board (board/board.py), the timestamps are the
-    cycle counter's: they never go back, instead of all reading 0."""
+def check(output: str, slots: int, lap: str | None, board: bool = False) -> list[str]:
+    """The checks above, on a ring of `slots`. On a board (board_record.py), the
+    timestamps are the cycle counter's: they never go back, instead of all
+    reading 0."""
     errors = []
     cycles = 0
     types = LAP_TYPES if lap else TYPES
@@ -311,7 +150,7 @@ def check(output: str, lap: str | None, board: bool = False) -> list[str]:
         elif name == "held":
             lapped.append(int(values["lapped"]))
         events[name] += 1
-        across += index % SLOTS + types[name] > SLOTS
+        across += index % slots + types[name] > slots
         expected = index + types[name]
     end = int(lines[-1].split()[1])
     if expected != end:
@@ -327,7 +166,7 @@ def check(output: str, lap: str | None, board: bool = False) -> list[str]:
         errors.append("no writer was reported suspect")
     if lap:
         wrong = [(index, line) for index, line in wrong
-                 if not any(start - SLOTS <= index < stop for start, stop in suspects)]
+                 if not any(start - slots <= index < stop for start, stop in suspects)]
     elif suspects:
         errors.append(f"{len(suspects)} suspect lines, the first: from {suspects[0][0]} to {suspects[0][1]}")
     errors += [f"{line}: does not hold the values written for its index" for _, line in wrong]
@@ -354,15 +193,14 @@ def killed(args, port: int, control: int, capture: str) -> int:
     time.sleep(float(RECORD_SECONDS))
     if args.killed == "paused":
         resume(control, "stop")
-        time.sleep(PAUSED_SECONDS)
+        time.sleep(SETTLE_SECONDS)
     record.kill()
     record.wait()
     reader.join()
     record.stdin.close()
 
     errors = []
-    replay = subprocess.run([args.host, "decode", capture],
-                            capture_output=True, text=True, timeout=TIMEOUT_SECONDS)
+    replay = run(args.host, "decode", capture)
     cut = re.search(r"cut short at byte (\d+), after index (\d+)", replay.stderr)
     if replay.returncode != 0:
         errors.append(f"kymo decode of the capture failed: {replay.stderr.strip()}")
@@ -378,31 +216,21 @@ def killed(args, port: int, control: int, capture: str) -> int:
             errors.append(f"the capture lacks the last {len(lines) - len(decoded)} lines kymo record printed")
         if args.killed == "paused" and int(cut[1]) != os.path.getsize(capture):
             errors.append("the capture of a stopped target ends inside a record")
-        errors += check(replay.stdout + f"end {cut[2]}\n", None)
-    for error in errors[:20]:
-        print(error)
-    print("RESULT:", "FAIL" if errors else "PASS")
-    return 1 if errors else 0
+        errors += check(replay.stdout + f"end {cut[2]}\n", ring_slots(args.image), None)
+    return report(errors)
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--qemu", required=True)
-    parser.add_argument("--machine", required=True)
-    parser.add_argument("--image", required=True)
-    parser.add_argument("--host", required=True)
-    parser.add_argument("--lap", choices=["follows", "behind"])
-    parser.add_argument("--icount-shift", type=int)
-    parser.add_argument("--killed", choices=["running", "paused"], help="kill the host while it records")
-    args = parser.parse_args()
+    options = parser()
+    options.add_argument("--lap", choices=["follows", "behind"])
+    options.add_argument("--icount-shift", type=int)
+    options.add_argument("--killed", choices=["running", "paused"], help="kill the host while it records")
+    args = options.parse_args()
 
     port, control = free_port(), free_port()
     target = subprocess.Popen(
-        [args.qemu, "-machine", args.machine, "-kernel", args.image, "-nographic", "-S",
-         "-semihosting-config", "enable=on,target=native", "-monitor", "none", "-serial", "none",
-         "-qmp", f"tcp:127.0.0.1:{port},server=on,wait=off",
-         "-qmp", f"tcp:127.0.0.1:{control},server=on,wait=off"]
-        + (["-icount", f"shift={args.icount_shift},sleep=off"] if args.icount_shift is not None else []),
+        command(args.qemu, args.machine, args.image, "-S", *monitor(port), *monitor(control),
+                *(["-icount", f"shift={args.icount_shift},sleep=off"] if args.icount_shift is not None else [])),
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     with tempfile.TemporaryDirectory() as directory:
         capture = os.path.join(directory, "record.kcap")
@@ -428,17 +256,13 @@ def main() -> int:
             print(output[-2000:])
             print("kymo record failed")
             return 1
-        errors = check(output, args.lap)
-        replay = subprocess.run([args.host, "decode", capture],
-                                capture_output=True, text=True, timeout=TIMEOUT_SECONDS)
+        errors = check(output, ring_slots(args.image), args.lap)
+        replay = run(args.host, "decode", capture)
         if replay.returncode != 0:
             errors.append(f"kymo decode of the capture failed: {replay.stderr.strip()}")
         elif replay.stdout != output:
             errors.append("kymo decode of the capture differs from what kymo record printed")
-    for error in errors[:20]:
-        print(error)
-    print("RESULT:", "FAIL" if errors else "PASS")
-    return 1 if errors else 0
+    return report(errors)
 
 
 if __name__ == "__main__":

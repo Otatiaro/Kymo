@@ -9,15 +9,11 @@ same image. Both must list the same events, each with the same id, size and
 fields, in the same order, and at least one event.
 """
 
-import argparse
-import os
 import subprocess
 import sys
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from run_qemu import passed_output  # noqa: E402
-
-TIMEOUT_SECONDS = 60
+from kymo_testlib import TIMEOUT_SECONDS
+from kymo_testlib.qemu import parser, passed_output
 
 
 def catalogue(text: str) -> list[str]:
@@ -25,12 +21,7 @@ def catalogue(text: str) -> list[str]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--qemu", required=True)
-    parser.add_argument("--machine", required=True)
-    parser.add_argument("--image", required=True)
-    parser.add_argument("--host", required=True)
-    args = parser.parse_args()
+    args = parser().parse_args()
 
     output = passed_output(args.qemu, args.machine, args.image)
 

@@ -1,5 +1,7 @@
 """kymo stats recomputed from the event lines of kymo decode, apart from the host.
 
+    import opsy_oracle as oracle
+
     names = oracle.interrupt_names(events)  # what `kymo events <elf>` prints
     expected = oracle.report(decoded, low, high, worst, names, oracle.vectors(elf))
     errors = oracle.compare(expected, json.loads(stats_json))
@@ -74,6 +76,8 @@ import math
 import re
 import struct
 
+from kymo_testlib import elf
+
 PREFIX = "kymo::opsy::"
 ENDS = {"task_sleep", "task_wait", "task_wait_timeout"}
 ELAPSED = {"timed_out", "sleep_elapsed"}
@@ -121,22 +125,13 @@ def vectors(image: str) -> dict[int, str]:
     section that is a stack pointer, non-zero and word-aligned, followed by
     the entry with its Thumb bit; a vector names the function that starts
     at it."""
-    with open(image, "rb") as file:
-        data = file.read()
-    entry, shoff = struct.unpack_from("<I", data, 0x18)[0], struct.unpack_from("<I", data, 0x20)[0]
-    shentsize, shnum = struct.unpack_from("<HH", data, 0x2E)
-    # name, type, flags, addr, offset, size, link, info, addralign, entsize
-    sections = [struct.unpack_from("<10I", data, shoff + n * shentsize) for n in range(shnum)]
+    data = elf.read(image)
+    entry, = struct.unpack_from("<I", data, 0x18)
     functions = {}
-    for _, kind, _, _, offset, size, link, _, _, _ in sections:
-        if kind == 2:  # SHT_SYMTAB
-            strings = sections[link][4]
-            for at in range(offset, offset + size, 16):
-                name, value, _, info = struct.unpack_from("<IIIB", data, at)
-                if info & 0xF == 2:  # STT_FUNC
-                    start = strings + name
-                    functions.setdefault(value & ~1, data[start:data.index(b"\0", start)].decode())
-    for _, kind, flags, address, offset, size, _, _, _, _ in sections:
+    for name, value, _, info in elf.symbols(data):
+        if info & 0xF == 2:  # STT_FUNC
+            functions.setdefault(value & ~1, name)
+    for _, kind, flags, address, offset, size, _, _, _, _ in elf.sections(data):
         if kind != 1 or not flags & 2:  # SHT_PROGBITS, SHF_ALLOC
             continue
         for at in range(-address % 128, size - 7, 128):

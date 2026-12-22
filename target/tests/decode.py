@@ -13,17 +13,14 @@ slot was copied before a later event took it. `kymo decode` on each copy must
 print exactly those, oldest first, and the write index of the copy.
 """
 
-import argparse
 import os
 import subprocess
 import sys
 import tempfile
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from run_qemu import passed_output  # noqa: E402
-
-TIMEOUT_SECONDS = 60
-SLOTS = 16  # ring_slots of the test images (test_trace.hpp)
+from kymo_testlib import TIMEOUT_SECONDS
+from kymo_testlib.elf import ring_slots
+from kymo_testlib.qemu import parser, passed_output
 
 
 class Copy:
@@ -34,12 +31,8 @@ class Copy:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--qemu", required=True)
-    parser.add_argument("--machine", required=True)
-    parser.add_argument("--image", required=True)
-    parser.add_argument("--host", required=True)
-    args = parser.parse_args()
+    args = parser().parse_args()
+    slots = ring_slots(args.image)
 
     output = passed_output(args.qemu, args.machine, args.image)
 
@@ -54,7 +47,7 @@ def main() -> int:
             _, index, count, expected = line.split(" ", 3)
             index, count = int(index), int(count)
             for slot in range(count):
-                owner[(index + slot) % SLOTS] = index
+                owner[(index + slot) % slots] = index
             lines[index] = expected
             counts[index] = count
             write_index = index + count
@@ -76,9 +69,9 @@ def main() -> int:
 
     held = {}
     for name, copy in copies.items():
-        window = [index for index in sorted(lines) if index < copy.write_index and copy.write_index - index <= SLOTS]
+        window = [index for index in sorted(lines) if index < copy.write_index and copy.write_index - index <= slots]
         held[name] = [index for index in window
-                      if all(copy.owner_when_copied.get((index + slot) % SLOTS) == index
+                      if all(copy.owner_when_copied.get((index + slot) % slots) == index
                              for slot in range(counts[index]))]
         if name == "stopped" and held[name] != window:
             print(f"events within a ring of the write index, yet overwritten: {sorted(set(window) - set(held[name]))}")
@@ -86,18 +79,18 @@ def main() -> int:
 
     # What the copies must hold for the comparison to mean something.
     live = copies["live"]
-    window = [index for index in lines if index < live.write_index and live.write_index - index <= SLOTS]
+    window = [index for index in lines if index < live.write_index and live.write_index - index <= slots]
     kept = held["stopped"] + held["live"]
     coverage = {
-        "an event across the end of the ring": any(index % SLOTS + counts[index] > SLOTS for index in kept),
+        "an event across the end of the ring": any(index % slots + counts[index] > slots for index in kept),
         "an overwritten event": len(held["stopped"]) < len(lines),
         "an enumeration value by name": any(" grade=low" in lines[index] or " grade=high" in lines[index]
                                             or " grade=mid" in lines[index] for index in kept),
         "an enumeration value no enumerator names": any(" grade=5 " in lines[index] for index in kept),
         "a live copy with an event whose first slot was taken before it was copied":
-            any(live.owner_when_copied[index % SLOTS] != index for index in window),
+            any(live.owner_when_copied[index % slots] != index for index in window),
         "a live copy with an event whose later slot was taken after its first was copied":
-            any(live.owner_when_copied[index % SLOTS] == index and index not in held["live"] for index in window),
+            any(live.owner_when_copied[index % slots] == index and index not in held["live"] for index in window),
     }
     for what, covered in coverage.items():
         if not covered:

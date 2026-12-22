@@ -1,7 +1,7 @@
 /**
  * @file    member.cpp
  * @brief   An OpSy program on a NUCLEO-H563ZI watching one member of a static
- *          object, for member.py to record through the probe and check.
+ *          object, for opsy_board_member.py to record through the probe and check.
  *
  * The core runs on the HSE, bypassed: the 8 MHz the ST-Link gives on MCO.
  * The DWT session anchors the trace ring, watches g_obj.x — a member of a
@@ -9,7 +9,7 @@
  * dates the samples. The program then cycles g_obj.x through eight known
  * values, a while apart, forever.
  *
- * member.py records it and checks that the member got its comparator and
+ * opsy_board_member.py records it and checks that the member got its comparator and
  * fires: a value curve of g_obj.x in `kymo stats`, its samples the written
  * values, and `kymo check` bounding them.
  */
@@ -82,10 +82,10 @@ struct watched_object
 	std::int32_t prefix = 0;
 	std::int32_t x = 0;
 };
-static_assert(offsetof(watched_object, x) == 4); // member.py checks this address, not the object's
+static_assert(offsetof(watched_object, x) != 0); // its address, which opsy_board_member.py checks, not the object's
 
 watched_object g_obj;
-std::uint32_t volatile g_dwt_started = 0; ///< 1 once the DWT watches g_obj.x, for member.py
+std::uint32_t volatile g_dwt_started = 0; ///< 1 once the DWT watches g_obj.x, for opsy_board_member.py
 
 /** @brief The values x cycles through, a while apart: each one a sample. */
 constexpr std::int32_t values[] = {11, 22, 33, 44, 55, 66, 77, 88};

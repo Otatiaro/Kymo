@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.25)
 
 # The FreeRTOS adapter, on a test application (application.cpp) run under
 # QEMU on the Cortex-M4 (port ARM_CM4F) and the Cortex-M33 (port
-# ARM_CM33_NTZ), recorded by the host and checked (trace/trace.py):
+# ARM_CM33_NTZ), recorded by the host and checked (target/tests/freertos_trace.py):
 #   cmake -S target/freertos/tests -B build/freertos -G Ninja \
 #         -DCMAKE_TOOLCHAIN_FILE=$PWD/target/cmake/arm-none-eabi.cmake \
 #         -DKYMO_FREERTOS_DIR=<FreeRTOS-Kernel's sources> -DKYMO_OPSY_DIR=<OpSy's>
@@ -116,7 +116,7 @@ foreach(cpu cortex-m4 cortex-m33)
 		--qemu ${KYMO_QEMU} --machine ${machine_${cpu}} --image $<TARGET_FILE:freertos-fault-${cpu}>)
 	set_tests_properties(freertos-fault-${cpu} PROPERTIES TIMEOUT 60)
 
-	kymo_test(${image} ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/trace/trace.py
+	kymo_test(${image} ${Python3_EXECUTABLE} ${target_dir}/tests/freertos_trace.py
 		--qemu ${KYMO_QEMU} --machine ${machine_${cpu}} --image $<TARGET_FILE:${image}> --host ${KYMO_HOST})
 endforeach()
 
@@ -142,7 +142,8 @@ kymo_freertos_bench(freertos-bench-h563 cortex-m33 ${CMAKE_CURRENT_SOURCE_DIR}/b
 
 # The same application on a NUCLEO-H563ZI (KYMO_BOARD). Built always, for the
 # same reason; recorded through the board's ST-Link and checked
-# (board/board.py) with -DKYMO_FREERTOS_BOARD=<VID:PID:SERIAL>. Needs
+# (target/tests/board_application.py) with
+# -DKYMO_FREERTOS_BOARD=<VID:PID:SERIAL of its ST-Link>. Needs
 # probe-rs to flash it, and arm-none-eabi-nm to find the verdict. Out of the
 # CI: it needs the board.
 kymo_freertos_kernel(freertos-h563 cortex-m33 OFF)
@@ -152,7 +153,7 @@ kymo_freertos_image(freertos-h563-Os cortex-m33 ${CMAKE_CURRENT_SOURCE_DIR}/boar
 set(KYMO_FREERTOS_BOARD "" CACHE STRING "The VID:PID:SERIAL of the NUCLEO-H563ZI's ST-Link, to record board/")
 if(KYMO_FREERTOS_BOARD)
 	find_program(KYMO_PROBE_RS probe-rs)
-	kymo_test(freertos_board_h563 ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/board/board.py
+	kymo_test(freertos_board_h563 ${Python3_EXECUTABLE} ${target_dir}/tests/board_application.py --adapter freertos
 		--image $<TARGET_FILE:freertos-h563-Os> --host ${KYMO_HOST}
 		--probe-rs ${KYMO_PROBE_RS} --probe-id ${KYMO_FREERTOS_BOARD} --nm ${CMAKE_NM})
 	set_tests_properties(freertos_board_h563 PROPERTIES TIMEOUT 120)

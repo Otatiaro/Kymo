@@ -35,7 +35,7 @@ import sys
 import tempfile
 from pathlib import Path
 
-from run_qemu import passed_output
+from kymo_testlib.qemu import passed_output
 
 EXEC = re.compile(r"^Trace \d+: \S+ \[[0-9a-f]+/([0-9a-f]+)/")
 # A block logged, then left before it ran, as the main loop asks the CPU to

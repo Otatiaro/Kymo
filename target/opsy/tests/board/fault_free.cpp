@@ -1,7 +1,7 @@
 /**
  * @file    fault_free.cpp
  * @brief   An OpSy program on a NUCLEO-H563ZI that faults before any task has
- *          started, freezes the trace and holds, for fault_free.py to record
+ *          started, freezes the trace and holds, for opsy_board_fault.py to record
  *          through the probe and check: a real fault without a task, captured
  *          and decoded by the host.
  *

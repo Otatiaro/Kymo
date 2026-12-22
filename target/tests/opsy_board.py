@@ -1,14 +1,15 @@
 #!/usr/bin/env python3
 """Record board.cpp on a NUCLEO-H563ZI through its ST-Link, and check the trace.
 
-    board.py --image I --host KYMO --probe-rs P --probe-id VID:PID:SERIAL [--seconds 30] [--interrupts-on-swo]
+    opsy_board.py --image I --host KYMO --probe-rs P --probe-id VID:PID:SERIAL --nm NM
+                  [--seconds 30] [--interrupts-on-swo]
 
 Flashes the image with probe-rs, records it with `kymo record` for the given
 time through probe-rs, the cycle counter's frequency measured, and decodes the
 capture. Not through the stlink backend: STM32CubeProgrammer, attaching to an
 STM32H5 even in hot-plug mode, halts the core and disables every interrupt.
-Then checks, besides trace.py's checks of the events and of `kymo stats`
-against oracle.py, here with real durations and the middle half cutting
+Then checks, besides opsy_trace.py's checks of the events and of `kymo stats`
+against opsy_oracle.py, here with real durations and the middle half cutting
 instances, the application's `sampling` durations among them, bounded by
 `kymo check` rules:
 
@@ -46,27 +47,26 @@ no more than the ones `decode --meaning` says a delayed timestamp leaves
 uncertain.
 """
 
-import argparse
 import bisect
 import json
 import os
 import re
-import subprocess
 import sys
 import tempfile
 
-try:
-    from elftools.elf.elffile import ELFFile
-except ImportError as error:
-    requirements = os.path.join(os.path.dirname(os.path.abspath(__file__)), "requirements.txt")
-    sys.exit(f'Cannot load pyelftools ({error}). Run: "{sys.executable}" -m pip install -r "{requirements}"')
+from kymo_testlib import board, dwarf, report, run
+from kymo_testlib.board import comparators, control, read_words, sends_writes
+from kymo_testlib.elf import addresses
+from kymo_testlib.registers import (COMPARATORS, CYCEVTENA, CYCTAP, DWT_CTRL, ITM_TCR, TPIU_ACPR, TPIU_FFCR, TPIU_SPPR,
+                                    dwt_comp)
+from opsy_oracle import interrupt_name, nest, swo
+from opsy_trace import DEFAULT_FAMILIES, SAMPLING, check, check_rules, check_stats, interrupt_names, parse
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "trace"))
-from trace import DEFAULT_FAMILIES, SAMPLING, parse, check, check_rules, check_stats, interrupt_names  # noqa: E402
-from oracle import interrupt_name, nest, swo  # noqa: E402
-
-CHIP = "STM32H563ZITx"
-TICK_FIELDS = (1 << 22) | (1 << 9) | (0xF << 1)  # DWT_CTRL's CYCEVTENA, CYCTAP, POSTPRESET
+# DWT_CTRL's fields: the exceptions traced, the tick (its POSTPRESET 15), the
+# value its counter starts from.
+EXCTRCENA = 1 << 16
+TICK_FIELDS = CYCEVTENA | CYCTAP | (0xF << 1)
+POSTINIT = 0xF << 5
 PERIOD = 1e-3  # seconds
 PERIOD_CYCLES = 8000  # of the core's 8 MHz
 TIMER = "app::(anonymous namespace)::timer_isr"
@@ -85,8 +85,7 @@ PEAK = 10000  # micrometres
 WATCHPOINT_COMPARATOR = 3
 WATCHPOINT_ADDRESS = 0x081FFFFC
 WATCHPOINT_FUNCTION = 0x815
-WATCHPOINT = ["b32", hex(0xE0001020 + 16 * WATCHPOINT_COMPARATOR),
-              hex(WATCHPOINT_ADDRESS), "0", hex(WATCHPOINT_FUNCTION)]
+WATCHPOINT = ["b32", hex(dwt_comp(WATCHPOINT_COMPARATOR)), hex(WATCHPOINT_ADDRESS), "0", hex(WATCHPOINT_FUNCTION)]
 
 
 def check_board(output: str) -> list[str]:
@@ -246,33 +245,10 @@ def check_setpoints(host: str, capture: str, output: str) -> list[str]:
             path = os.path.join(folder, "rules.json")
             with open(path, "w", encoding="utf-8") as file:
                 json.dump({"rules": rules}, file)
-            done = subprocess.run([host, "check", capture, path], capture_output=True, text=True, encoding="utf-8")
+            done = run(host, "check", capture, path)
         if done.returncode != code:
             errors.append(f"check {label}: exit {done.returncode}, not {code}\n{done.stdout}{done.stderr}")
     return errors
-
-
-def read_words(probe_rs: str, probe: str, address: int, count: int) -> list[int]:
-    """count words from the running board, through the debug port."""
-    done = subprocess.run([probe_rs, "read", "--chip", CHIP, "--probe", probe, "b32", hex(address), str(count)],
-                          capture_output=True, text=True, encoding="utf-8", check=True)
-    return [int(word, 16) for line in done.stdout.splitlines() if ":" in line for word in line.split(":")[1].split()]
-
-
-def die_name(die) -> str:
-    """The DWARF name of a DIE, empty if it has none."""
-    attribute = die.attributes.get("DW_AT_name")
-    if attribute is None:
-        return ""
-    return attribute.value.decode() if isinstance(attribute.value, bytes) else str(attribute.value)
-
-
-def member_offset(die) -> int:
-    """The offset of a DWARF data member."""
-    location = die.attributes.get("DW_AT_data_member_location")
-    if location is None:
-        raise ValueError(f"{die_name(die)} has no offset")
-    return location.value
 
 
 def ring_anchor_offset(image: str) -> int:
@@ -281,43 +257,33 @@ def ring_anchor_offset(image: str) -> int:
     `words` member — read from the image's DWARF, so the check follows the
     ring's layout as built. The sizes and the slot count are read with them,
     and must fit the ring's size, a misread then fails here and nowhere else."""
-    with open(image, "rb") as file:
-        dwarf = ELFFile(file).get_dwarf_info()
-        for unit in dwarf.iter_CUs():
-            ring = slot = None
-            for die in unit.iter_DIEs():
-                name = die_name(die)
-                if die.tag == "DW_TAG_class_type" and name.startswith("ring<"):
-                    ring = die
-                elif die.tag == "DW_TAG_structure_type" and name == "slot":
-                    slot = die
-            if ring is None or slot is None:
-                continue
-            members = {die_name(child): member_offset(child) for child in ring.iter_children()
-                       if child.tag == "DW_TAG_member"}
-            words = next(member_offset(child) for child in slot.iter_children()
-                         if child.tag == "DW_TAG_member" and die_name(child) == "words")
-            size = ring.attributes.get("DW_AT_byte_size")
-            slot_size = slot.attributes.get("DW_AT_byte_size")
-            count = next((child.attributes.get("DW_AT_const_value").value
-                          for child in ring.iter_children()
-                          if child.tag == "DW_TAG_template_value_param" and die_name(child) == "Slots"), None)
-            if size is None or slot_size is None or count is None:
-                raise ValueError("the ring's DWARF lacks a size, the slot's size, or the slot count")
-            if members["slots"] + count * slot_size.value != size.value:
-                raise ValueError(f"the ring's DWARF does not fit: {members['slots']} + {count} * "
-                                 f"{slot_size.value} != {size.value}")
-            return members["slots"] + words
+    for dies in dwarf.units(image):
+        ring = slot = None
+        for die in dies:
+            name = dwarf.name_of(die)
+            if die.tag == "DW_TAG_class_type" and name.startswith("ring<"):
+                ring = die
+            elif die.tag == "DW_TAG_structure_type" and name == "slot":
+                slot = die
+        if ring is None or slot is None:
+            continue
+        slots, words = dwarf.member_offsets(ring)["slots"], dwarf.member_offsets(slot)["words"]
+        size = ring.attributes.get("DW_AT_byte_size")
+        slot_size = slot.attributes.get("DW_AT_byte_size")
+        count = next((child.attributes.get("DW_AT_const_value").value
+                      for child in ring.iter_children()
+                      if child.tag == "DW_TAG_template_value_param" and dwarf.name_of(child) == "Slots"), None)
+        if size is None or slot_size is None or count is None:
+            raise ValueError("the ring's DWARF lacks a size, the slot's size, or the slot count")
+        if slots + count * slot_size.value != size.value:
+            raise ValueError(f"the ring's DWARF does not fit: {slots} + {count} * {slot_size.value} != {size.value}")
+        return slots + words
     raise ValueError(f"no kymo::ring in {image}")
 
 
 def check_dwt(probe_rs: str, probe: str, nm: str, image: str) -> list[str]:
     """What the kymo::dwt session configured, read from the registers."""
-    symbols = {}
-    for line in subprocess.run([nm, "-C", image], capture_output=True, text=True, encoding="utf-8",
-                               check=True).stdout.splitlines():
-        address, _, name = line.split(" ", 2)
-        symbols[name] = int(address, 16)
+    symbols = addresses(nm, image)
     try:
         anchor = symbols["trace_ring"] + ring_anchor_offset(image)
     except (KeyError, OSError, ValueError) as error:
@@ -325,34 +291,32 @@ def check_dwt(probe_rs: str, probe: str, nm: str, image: str) -> list[str]:
     position = symbols["app::(anonymous namespace)::g_position"]
     if read_words(probe_rs, probe, symbols["app::(anonymous namespace)::g_dwt_started"], 1) != [1]:
         return ["the board's kymo::dwt session: start() gave none, or anchor() or watch() found no comparator"]
-    words = read_words(probe_rs, probe, 0xE0001020, 16)
-    comparators = [(words[4 * n], words[4 * n + 2]) for n in range(4)]
-    # A data value on write (MATCH 0b1101, ACTION 0b10) of 4 bytes (DATAVSIZE 2).
-    sent = {comp: n for n, (comp, function) in enumerate(comparators) if function & 0xC3F == 0x82D}
+    configured = comparators(probe_rs, probe)
+    sent = {comp: n for n, (comp, function) in enumerate(configured) if sends_writes(function)}
     errors = [f"no comparator sends writes to {name} at {address:#x}"
               for name, address in (("the anchor", anchor), ("g_position", position)) if address not in sent]
-    watchpoint = comparators[WATCHPOINT_COMPARATOR]
+    watchpoint = configured[WATCHPOINT_COMPARATOR]
     if (watchpoint[0], watchpoint[1] & 0xFFF) != (WATCHPOINT_ADDRESS, WATCHPOINT_FUNCTION):
         errors.append(f"the debugger's watchpoint is gone: {watchpoint[0]:#x}, {watchpoint[1]:#x}")
     if not errors:
         # start() freed what the run before the reset left, and kept the
         # watchpoint: the anchor took, of the others, the one with the fewest
         # capabilities, the highest of those.
-        ones = [bin(function >> 27).count("1") for _, function in comparators]
-        free = [n for n in range(4) if n != WATCHPOINT_COMPARATOR]
+        ones = [bin(function >> 27).count("1") for _, function in configured]
+        free = [n for n in range(COMPARATORS) if n != WATCHPOINT_COMPARATOR]
         least = max(n for n in free if ones[n] == min(ones[m] for m in free))
         print(f"DWT: anchor on comparator {sent[anchor]}, g_position on {sent[position]}; capabilities {ones}")
         if sent[anchor] != least:
             errors.append(f"the anchor is on comparator {sent[anchor]}, not {least}, the least capable")
-    itm_tcr = read_words(probe_rs, probe, 0xE0000E80, 1)[0]
-    acpr, = read_words(probe_rs, probe, 0xE0040010, 1)
-    sppr, = read_words(probe_rs, probe, 0xE00400F0, 1)
-    ffcr, = read_words(probe_rs, probe, 0xE0040304, 1)
+    itm_tcr, = read_words(probe_rs, probe, ITM_TCR, 1)
+    acpr, = read_words(probe_rs, probe, TPIU_ACPR, 1)
+    sppr, = read_words(probe_rs, probe, TPIU_SPPR, 1)
+    ffcr, = read_words(probe_rs, probe, TPIU_FFCR, 1)
     # ITMENA, TSENA, TXENA; 8 MHz / 8 MBd; NRZ; the formatter off.
     if (itm_tcr & 0xB, acpr, sppr, ffcr) != (0xB, 0, 2, 0x100):
         errors.append(f"ITM_TCR {itm_tcr:#x}, ACPR {acpr}, SPPR {sppr}, FFCR {ffcr:#x}: not SWO at 8 MBd")
-    dwt_ctrl, = read_words(probe_rs, probe, 0xE0001000, 1)
-    if dwt_ctrl & (1 << 16) == 0:
+    dwt_ctrl, = read_words(probe_rs, probe, DWT_CTRL, 1)
+    if dwt_ctrl & EXCTRCENA == 0:
         errors.append(f"DWT_CTRL {dwt_ctrl:#x}: the board's kymo::dwt session: exceptions() left EXCTRCENA clear")
     # CYCEVTENA, CYCTAP on bit 10, POSTPRESET 15: a tick every 1024 x 16 cycles.
     if dwt_ctrl & TICK_FIELDS != TICK_FIELDS:
@@ -371,82 +335,59 @@ def slope(x: list[int], y: list[float]) -> float:
 def flash(probe_rs: str, probe: str, image: str) -> bool:
     """Flashes image, writes the debugger's watchpoint, clears DWT_CTRL and
     resets: the state check_dwt reads after. False, a probe-rs command failed."""
-    for command in ("download", "write", "clear", "reset"):
-        if command == "clear":
-            # DWT_CTRL keeps EXCTRCENA and the tick across the reset: cleared,
-            # so that only the image's exceptions() and ticks() set them.
-            dwt_ctrl, = read_words(probe_rs, probe, 0xE0001000, 1)
-            cleared = dwt_ctrl & ~((1 << 16) | TICK_FIELDS | (0xF << 5))
-            arguments = ["write", "--probe", probe, "--chip", CHIP, "b32", "0xE0001000", hex(cleared)]
-        else:
-            arguments = [command, "--probe", probe, "--chip", CHIP] + {
-                "download": [image], "write": WATCHPOINT, "reset": []}[command]
-        flashed = subprocess.run([probe_rs] + arguments, capture_output=True, text=True, encoding="utf-8")
-        if flashed.returncode != 0:
-            print(flashed.stderr)
-            print(f"probe-rs {command} failed")
-            return False
-    return True
+    def done(command: str, *arguments: str) -> bool:
+        return control(probe_rs, command, probe, *arguments).returncode == 0
+
+    if not (done("download", image) and done("write", *WATCHPOINT)):
+        return False
+    # DWT_CTRL keeps EXCTRCENA and the tick across the reset: cleared, so that
+    # only the image's exceptions() and ticks() set them.
+    dwt_ctrl, = read_words(probe_rs, probe, DWT_CTRL, 1)
+    cleared = dwt_ctrl & ~(EXCTRCENA | TICK_FIELDS | POSTINIT)
+    return done("write", "b32", f"0x{DWT_CTRL:X}", hex(cleared)) and done("reset")
 
 
 def main() -> int:
     # The host's report holds ≤ and µ, which a Windows console's code page,
     # where only a board runs this, cannot write.
     sys.stdout.reconfigure(encoding="utf-8")
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--image", required=True)
-    parser.add_argument("--host", required=True)
-    parser.add_argument("--probe-rs", required=True)
-    parser.add_argument("--probe-id", required=True)
+    parser = board.recording_parser(seconds=30)
     parser.add_argument("--nm", required=True)
-    parser.add_argument("--seconds", type=int, default=30)
     parser.add_argument("--interrupts-on-swo", action="store_true",
                         help="the image disables the interrupts family: SWO alone traces the handlers")
     args = parser.parse_args()
 
-    probe = args.probe_id
-    if not flash(args.probe_rs, probe, args.image):
+    if not flash(args.probe_rs, args.probe_id, args.image):
         return 1
-    dwt_errors = check_dwt(args.probe_rs, probe, args.nm, args.image)
+    dwt_errors = check_dwt(args.probe_rs, args.probe_id, args.nm, args.image)
     with tempfile.TemporaryDirectory() as directory:
         capture = os.path.join(directory, "board.kcap")
-        record = subprocess.run(
-            [args.host, "record", "--probe", "probe-rs", "--probe-id", probe, "--chip", CHIP,
-             "--elf", args.image, "--duration", str(args.seconds), "--out", capture],
-            stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8")
-        print(record.stderr.strip())
-        if record.returncode != 0:
-            print("kymo record failed")
-            return 1
-        decode = subprocess.run([args.host, "decode", capture], capture_output=True, text=True, encoding="utf-8")
+        record = board.record(args.host, args.probe_id, args.image, args.seconds, capture)
+        decode = run(args.host, "decode", capture)
         if decode.returncode != 0:
             print(decode.stderr)
             print("kymo decode failed")
             return 1
         if args.interrupts_on_swo:
-            meaning = subprocess.run([args.host, "decode", capture, "--meaning"], capture_output=True, text=True,
-                                     encoding="utf-8")
+            meaning = run(args.host, "decode", capture, "--meaning")
             if meaning.returncode != 0:
                 print(meaning.stderr)
                 print("kymo decode --meaning failed")
                 return 1
             timer_name = interrupt_name(TIMER_EXCEPTION, interrupt_names(args.host, args.image))
             left = re.search(r"leaves uncertain: (\d+)", meaning.stderr)
-            board = (check(decode.stdout, DEFAULT_FAMILIES - {"interrupts"})
-                     + check_board_swo(decode.stdout, meaning.stdout, int(left[1]) if left else 0, timer_name))
+            traced = (check(decode.stdout, DEFAULT_FAMILIES - {"interrupts"})
+                      + check_board_swo(decode.stdout, meaning.stdout, int(left[1]) if left else 0, timer_name))
         else:
-            board = check(decode.stdout) + check_board(decode.stdout)
-        errors = (dwt_errors + board
+            traced = check(decode.stdout) + check_board(decode.stdout)
+        errors = (dwt_errors + traced
                   + check_setpoints(args.host, capture, decode.stdout)
                   + check_stats(args.host, args.image, capture, {SAMPLING: None})
                   + check_rules(args.host, args.image, capture))
         lost = re.search(r"(\d+) slots lost", record.stderr)
         if lost is None or int(lost.group(1)) != 0:
             errors.append(f"slots lost while recording: {lost.group(1) if lost else 'no summary'}")
-    for error in errors[:20]:
-        print(error)
-    print("RESULT:", "FAIL" if errors else "PASS")
-    return 1 if errors else 0
+    return report(errors)
 
 
 if __name__ == "__main__":

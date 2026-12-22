@@ -11,13 +11,11 @@ its task, a member mutex by its object and offset, a handler by its function,
 and an address in no symbol in hexadecimal; and that every value was seen.
 """
 
-import argparse
-import os
 import subprocess
 import sys
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "record"))
-from record import TIMEOUT_SECONDS, free_port, wait_for  # noqa: E402
+from kymo_testlib import report, run
+from kymo_testlib.qemu import command, free_port, monitor, parser, wait_for
 
 RECORD_SECONDS = "2"
 
@@ -58,25 +56,16 @@ def check(output: str) -> list[str]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--qemu", required=True)
-    parser.add_argument("--machine", required=True)
-    parser.add_argument("--image", required=True)
-    parser.add_argument("--host", required=True)
-    args = parser.parse_args()
+    args = parser().parse_args()
 
     port = free_port()
     target = subprocess.Popen(
-        [args.qemu, "-machine", args.machine, "-kernel", args.image, "-nographic",
-         "-semihosting-config", "enable=on,target=native", "-monitor", "none", "-serial", "none",
-         "-qmp", f"tcp:127.0.0.1:{port},server=on,wait=off"],
+        command(args.qemu, args.machine, args.image, *monitor(port)),
         stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
     try:
         wait_for(port)
-        record = subprocess.run(
-            [args.host, "record", "--probe", "qemu", "--probe-id", f"127.0.0.1:{port}",
-             "--elf", args.image, "--duration", RECORD_SECONDS],
-            stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=TIMEOUT_SECONDS)
+        record = run(args.host, "record", "--probe", "qemu", "--probe-id", f"127.0.0.1:{port}",
+                     "--elf", args.image, "--duration", RECORD_SECONDS)
     finally:
         target.kill()
         target.wait()
@@ -85,11 +74,7 @@ def main() -> int:
         print(record.stdout[-2000:])
         print("kymo record failed")
         return 1
-    errors = check(record.stdout)
-    for error in errors[:20]:
-        print(error)
-    print("RESULT:", "FAIL" if errors else "PASS")
-    return 1 if errors else 0
+    return report(check(record.stdout))
 
 
 if __name__ == "__main__":

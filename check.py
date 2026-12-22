@@ -289,7 +289,7 @@ def trace_zephyr(name, core):
     """The adapter's test application, recorded by the host with its trace checked."""
     board, machine = ZEPHYR_BOARDS[core]
     tree = build_zephyr(name, board, "target/zephyr/tests")
-    run(sys.executable, "target/zephyr/tests/trace/trace.py", "--qemu", qemu(), "--machine", machine,
+    run(sys.executable, "target/tests/zephyr_trace.py", "--qemu", qemu(), "--machine", machine,
         "--image", tree / "zephyr/zephyr.elf", "--host", host())
     return tree
 

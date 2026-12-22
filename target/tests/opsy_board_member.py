@@ -2,7 +2,8 @@
 """Record member.cpp on a NUCLEO-H563ZI through its ST-Link, and check that a
 watched member gets its comparator and fires.
 
-    member.py --image I --host KYMO --probe-rs P --probe-id VID:PID:SERIAL --nm NM [--seconds 10]
+    opsy_board_member.py --image I --host KYMO --probe-rs P --probe-id VID:PID:SERIAL --nm NM
+                         [--seconds 10]
 
 Flashes the image with probe-rs, resets it, and waits for the program to have
 its DWT session. Then checks, through the probe and `kymo record --swo-only`:
@@ -19,45 +20,33 @@ the DWT's tick dates it (the program calls ticks()): a reference that needs
 neither the anchor nor the debug port.
 """
 
-import argparse
 import json
 import os
 import subprocess
 import sys
 import tempfile
-import time
 
-from board import CHIP, read_words
+from kymo_testlib import board, dwarf, report, run
+from kymo_testlib.elf import addresses
 
-X_OFFSET = 4  # checked by static_assert in member.cpp, independent of watch()
 VALUES = (11, 22, 33, 44, 55, 66, 77, 88)
 OBJECT = "app::(anonymous namespace)::g_obj"
-# A data value on write (MATCH 0b1101, ACTION 0b10) of 4 bytes (DATAVSIZE 2).
-SENT_FUNCTION = 0x82D
-SENT_MASK = 0xC3F
 
 
-def run(*arguments: str) -> subprocess.CompletedProcess:
-    return subprocess.run(list(arguments), capture_output=True, text=True, encoding="utf-8")
-
-
-def symbols_of(nm: str, image: str) -> dict:
-    result = {}
-    for line in run(nm, "-C", image).stdout.splitlines():
-        address, _, name = line.split(" ", 2)
-        result[name] = int(address, 16)
-    return result
+def x_offset(image: str) -> int:
+    """The offset of x in g_obj, from the image's DWARF, independent of watch()."""
+    for dies in dwarf.units(image):
+        for die in dies:
+            if die.tag == "DW_TAG_structure_type" and dwarf.name_of(die) == "watched_object":
+                return dwarf.member_offsets(die)["x"]
+    raise KeyError("watched_object")
 
 
 def comparator_of(probe_rs: str, probe: str, address: int) -> int | None:
     """The comparator whose DWT_COMPn matches @p address and sends its writes
     as data values, none if no comparator does."""
-    words = read_words(probe_rs, probe, 0xE0001020, 16)
-    for n in range(4):
-        comp, function = words[4 * n], words[4 * n + 2]
-        if comp == address and function & SENT_MASK == SENT_FUNCTION:
-            return n
-    return None
+    return next((n for n, (comp, function) in enumerate(board.comparators(probe_rs, probe))
+                 if comp == address and board.sends_writes(function)), None)
 
 
 def check_rules(host: str, capture: str, subject: str, directory: str) -> list[str]:
@@ -82,44 +71,26 @@ def check_rules(host: str, capture: str, subject: str, directory: str) -> list[s
 
 def main() -> int:
     sys.stdout.reconfigure(encoding="utf-8")
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--image", required=True)
-    parser.add_argument("--host", required=True)
-    parser.add_argument("--probe-rs", required=True)
-    parser.add_argument("--probe-id", required=True)
+    parser = board.recording_parser(seconds=10)
     parser.add_argument("--nm", required=True)
-    parser.add_argument("--seconds", type=int, default=10)
     args = parser.parse_args()
 
-    probe = args.probe_id
-    for command in ("download", "reset"):
-        flashed = run(args.probe_rs, command, "--probe", probe, "--chip", CHIP,
-                      *([args.image] if command == "download" else []))
-        if flashed.returncode != 0:
-            print(flashed.stderr)
-            print(f"probe-rs {command} failed")
-            return 1
+    board.flash_and_reset(args.probe_rs, args.probe_id, args.image)
     try:
-        symbols = symbols_of(args.nm, args.image)
-        watched_at = symbols[OBJECT] + X_OFFSET
+        symbols = addresses(args.nm, args.image)
+        watched_at = symbols[OBJECT] + x_offset(args.image)
         started_at = symbols["app::(anonymous namespace)::g_dwt_started"]
-    except (KeyError, ValueError) as error:
+    except (KeyError, ValueError, subprocess.CalledProcessError) as error:
         print(f"the program's symbols could not be read from the image: {error}")
         return 1
 
     # The program runs right after the reset: wait for its DWT session.
-    started = False
-    for _ in range(100):
-        if read_words(args.probe_rs, probe, started_at, 1) == [1]:
-            started = True
-            break
-        time.sleep(0.1)
-    if not started:
+    if not board.wait_for_flag(args.probe_rs, args.probe_id, started_at):
         print("the program's DWT session never started")
         return 1
 
     errors = []
-    comparator = comparator_of(args.probe_rs, probe, watched_at)
+    comparator = comparator_of(args.probe_rs, args.probe_id, watched_at)
     if comparator is None:
         errors.append(f"no comparator sends writes to {OBJECT}.x at {watched_at:#x}")
     else:
@@ -127,14 +98,7 @@ def main() -> int:
 
     with tempfile.TemporaryDirectory() as directory:
         capture = os.path.join(directory, "member.kcap")
-        record = subprocess.run(
-            [args.host, "record", "--probe", "probe-rs", "--probe-id", probe, "--chip", CHIP,
-             "--elf", args.image, "--duration", str(args.seconds), "--swo-only", "--out", capture],
-            stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8")
-        print(record.stderr.strip())
-        if record.returncode != 0:
-            print("kymo record failed")
-            return 1
+        board.record(args.host, args.probe_id, args.image, args.seconds, capture, "--swo-only")
         stats = run(args.host, "stats", capture, "--json")
         if stats.returncode != 0:
             print(stats.stderr)
@@ -157,10 +121,7 @@ def main() -> int:
                 errors.append(f"the samples run from {spread['min']['value']} to {spread['max']['value']}, "
                               f"not {min(VALUES)} to {max(VALUES)}")
             errors += check_rules(args.host, capture, group["subject"], directory)
-    for error in errors:
-        print(error)
-    print("RESULT:", "FAIL" if errors else "PASS")
-    return 1 if errors else 0
+    return report(errors)
 
 
 if __name__ == "__main__":

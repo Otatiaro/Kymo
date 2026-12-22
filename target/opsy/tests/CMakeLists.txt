@@ -81,18 +81,19 @@ set_property(SOURCE levels/levels.cpp ${KYMO_OPSY_DIR}/scheduler.cpp ${KYMO_OPSY
 target_sources(opsy_qemu_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/durations_check.cpp)
 
 # OpSy's suite recorded by the host through QEMU's monitor, and the trace
-# checked against what the scheduler does (trace/trace.py).
+# checked against what the scheduler does (target/tests/opsy_trace.py).
+set(scripts ${CMAKE_CURRENT_SOURCE_DIR}/../../tests)
 get_directory_property(machine DIRECTORY ${KYMO_OPSY_DIR}/tests/qemu DEFINITION OPSY_QEMU_MACHINE)
-kymo_test(opsy_trace_${OPSY_TARGET} ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/trace/trace.py
+kymo_test(opsy_trace_${OPSY_TARGET} ${Python3_EXECUTABLE} ${scripts}/opsy_trace.py
 	--qemu ${KYMO_QEMU} --machine ${machine}
 	--image $<TARGET_FILE:opsy_qemu_tests> --host ${KYMO_HOST})
 
 # The traced suite never sleeps (the adapter's idle_wait): no WFI in its code.
-kymo_test(opsy_awake_${OPSY_TARGET} ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/awake/awake.py
+kymo_test(opsy_awake_${OPSY_TARGET} ${Python3_EXECUTABLE} ${scripts}/opsy_awake.py
 	--objdump ${CMAKE_OBJDUMP} --image $<TARGET_FILE:opsy_qemu_tests>)
 
 # The trace oracle's handling of the SWO on packets no clean capture holds.
-kymo_test(opsy_oracle_${OPSY_TARGET} ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/trace/oracle_test.py)
+kymo_test(opsy_oracle_${OPSY_TARGET} ${Python3_EXECUTABLE} ${scripts}/opsy_oracle_test.py)
 
 # The host's warning on an image that runs OpSy without Kymo's hooks: one
 # with an event of its own decodes and warns; one with no event at all
@@ -109,12 +110,12 @@ set_tests_properties(opsy_hooked_${OPSY_TARGET} PROPERTIES FAIL_REGULAR_EXPRESSI
 
 # The call levels image's own verdict, at the pace OpSy's suite runs; then
 # the image recorded by the host, each fault's probable callers named by
-# kymo decode --meaning (levels/levels.py).
-kymo_test(kymo_opsy_levels_${OPSY_TARGET} ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../../tests/run_qemu.py
+# kymo decode --meaning (target/tests/opsy_levels.py).
+kymo_test(kymo_opsy_levels_${OPSY_TARGET} ${Python3_EXECUTABLE} ${scripts}/run_qemu.py
 	--qemu ${KYMO_QEMU} --machine ${machine}
 	--image $<TARGET_FILE:kymo_opsy_levels> --icount-shift 5)
 set_tests_properties(kymo_opsy_levels_${OPSY_TARGET} PROPERTIES TIMEOUT 120)
-kymo_test(kymo_opsy_levels_host_${OPSY_TARGET} ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/levels/levels.py
+kymo_test(kymo_opsy_levels_host_${OPSY_TARGET} ${Python3_EXECUTABLE} ${scripts}/opsy_levels.py
 	--qemu ${KYMO_QEMU} --machine ${machine}
 	--image $<TARGET_FILE:kymo_opsy_levels> --host ${KYMO_HOST})
 
@@ -126,7 +127,7 @@ kymo_opsy_image(opsy_bench_plain ${KYMO_OPSY_DIR}/tests/qemu/bench
 	${KYMO_OPSY_DIR}/tests/qemu/startup.cpp
 	${KYMO_OPSY_DIR}/tests/qemu/bench/bench.cpp)
 if(OPSY_OPTIMISATION STREQUAL "-Os;-DNDEBUG")
-	kymo_test(opsy_overhead_${OPSY_TARGET} ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../../tests/overhead.py
+	kymo_test(opsy_overhead_${OPSY_TARGET} ${Python3_EXECUTABLE} ${scripts}/overhead.py
 		--profile ${KYMO_OPSY_DIR}/tests/qemu/bench/profile.py
 		--qemu ${KYMO_QEMU} --machine ${machine} --nm ${CMAKE_NM}
 		--plain $<TARGET_FILE:opsy_bench_plain> --traced $<TARGET_FILE:opsy_qemu_bench>
@@ -137,7 +138,7 @@ endif()
 
 # The programs of a NUCLEO-H563ZI, a Cortex-M33 (board/). Built in every m33
 # tree, so that they keep compiling; recorded through the board's ST-Link and
-# checked with -DKYMO_OPSY_BOARD=<VID:PID:SERIAL>, on a build with -Os
+# checked with -DKYMO_OPSY_BOARD=<VID:PID:SERIAL of it>, on a build with -Os
 # and NDEBUG, as an image ships. Needs probe-rs to flash them.
 set(KYMO_OPSY_BOARD "" CACHE STRING "The VID:PID:SERIAL of the NUCLEO-H563ZI's ST-Link, to record board/")
 if(OPSY_TARGET STREQUAL "m33")
@@ -181,14 +182,14 @@ if(OPSY_TARGET STREQUAL "m33")
 		# One board and one probe: the tests take them one at a time, even under ctest -j.
 		#   kymo_opsy_board_test(<name> <script> <arguments>...)
 		function(kymo_opsy_board_test name script)
-			kymo_test(${name} ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/board/${script} ${ARGN}
+			kymo_test(${name} ${Python3_EXECUTABLE} ${scripts}/${script} ${ARGN}
 				--probe-rs ${KYMO_PROBE_RS} --probe-id ${KYMO_OPSY_BOARD})
 			set_tests_properties(${name} PROPERTIES TIMEOUT 120 RESOURCE_LOCK nucleo_h563)
 		endfunction()
 
-		kymo_opsy_board_test(opsy_board_h563 board.py
+		kymo_opsy_board_test(opsy_board_h563 opsy_board.py
 			--image $<TARGET_FILE:opsy_board> --host ${KYMO_HOST} --nm ${CMAKE_NM})
-		kymo_opsy_board_test(opsy_board_swo_h563 board.py --interrupts-on-swo
+		kymo_opsy_board_test(opsy_board_swo_h563 opsy_board.py --interrupts-on-swo
 			--image $<TARGET_FILE:opsy_board_swo> --host ${KYMO_HOST} --nm ${CMAKE_NM})
 		# The adapter keeps the idle awake: the host never reads the target as zeros.
 		set_tests_properties(opsy_board_h563 opsy_board_swo_h563 PROPERTIES
@@ -196,34 +197,34 @@ if(OPSY_TARGET STREQUAL "m33")
 
 		# A fault in a task: the trace frozen and the core held, the fault recorded
 		# and checked.
-		kymo_opsy_board_test(opsy_board_fault_h563 fault.py
+		kymo_opsy_board_test(opsy_board_fault_h563 opsy_board_fault.py
 			--image $<TARGET_FILE:opsy_board_fault> --host ${KYMO_HOST})
 
 		# An alarm now and then: recorded, and each alarm traced to its cause.
-		kymo_opsy_board_test(opsy_board_controller_h563 controller.py
+		kymo_opsy_board_test(opsy_board_controller_h563 opsy_board_controller.py
 			--image $<TARGET_FILE:opsy_board_controller> --host ${KYMO_HOST})
 
 		# The anchor on the least capable comparator, in both orders of start_swo().
 		# No recording: the registers and the session's flag are all it checks.
-		kymo_opsy_board_test(opsy_board_order_h563 order.py
+		kymo_opsy_board_test(opsy_board_order_h563 opsy_board_order.py
 			--anchor-first $<TARGET_FILE:opsy_board_order_anchor_first>
 			--watch-first $<TARGET_FILE:opsy_board> --nm ${CMAKE_NM})
 
 		# A second start() writes nothing, its registers read back: the call's
 		# result, configure's calls and the registers it could have set read by the
 		# program and by the probe.
-		kymo_opsy_board_test(opsy_board_second_start_h563 second_start.py
+		kymo_opsy_board_test(opsy_board_second_start_h563 opsy_board_second_start.py
 			--image $<TARGET_FILE:opsy_board_second_start> --nm ${CMAKE_NM})
 
 		# A watched member gets its comparator and fires: a value curve of g_obj.x in
 		# `kymo stats`, its samples the written values, and `kymo check` bounding them.
-		kymo_opsy_board_test(opsy_board_member_h563 member.py
+		kymo_opsy_board_test(opsy_board_member_h563 opsy_board_member.py
 			--image $<TARGET_FILE:opsy_board_member> --host ${KYMO_HOST} --nm ${CMAKE_NM})
 
 		# A real fault without a task: the fault of a program where nothing has
 		# started a task, captured and decoded by the host: the core's context,
 		# unknown, not a task's.
-		kymo_opsy_board_test(opsy_board_fault_free_h563 fault_free.py
+		kymo_opsy_board_test(opsy_board_fault_free_h563 opsy_board_fault.py --without-task
 			--image $<TARGET_FILE:opsy_board_fault_free> --host ${KYMO_HOST})
 	endif()
 elseif(KYMO_OPSY_BOARD)

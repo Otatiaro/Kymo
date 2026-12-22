@@ -13,27 +13,21 @@ With --bad, the image holds a type whose text names a field it does not
 have: `kymo events` must refuse it, and say which type and which field.
 """
 
-import argparse
 import os
 import subprocess
 import sys
 import tempfile
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from run_qemu import passed_output  # noqa: E402
+from kymo_testlib import TIMEOUT_SECONDS
+from kymo_testlib.qemu import parser, passed_output
 
-TIMEOUT_SECONDS = 60
 BAD_TEXT = "wrong: kymo_text: {y}: the event has no field y"
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--qemu", required=True)
-    parser.add_argument("--machine", required=True)
-    parser.add_argument("--image", required=True)
-    parser.add_argument("--host", required=True)
-    parser.add_argument("--bad", action="store_true")
-    args = parser.parse_args()
+    options = parser()
+    options.add_argument("--bad", action="store_true")
+    args = options.parse_args()
 
     if args.bad:
         host = subprocess.run([args.host, "events", args.image], stdout=subprocess.PIPE,

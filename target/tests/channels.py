@@ -19,19 +19,17 @@ routed to, then copies of both rings. Then:
   --channel on a capture is refused.
 """
 
-import argparse
 import os
 import struct
 import subprocess
 import sys
 import tempfile
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
-from run_qemu import passed_output  # noqa: E402
+from kymo_testlib import report, run
+from kymo_testlib.elf import SLOT_BYTES, ring_slots
+from kymo_testlib.qemu import parser, passed_output
 
-TIMEOUT_SECONDS = 60
-RINGS = {"os::ring": 16, "app::ring": 32}
-SLOT_BYTES = 16
+RINGS = {"os::ring": "_ZN2os4ringE", "app::ring": "_ZN3app4ringE"}  # their names in the image
 
 
 def capture(image: str, channel: str, index: int, slots: bytes, write_index: int) -> bytes:
@@ -48,12 +46,8 @@ def capture(image: str, channel: str, index: int, slots: bytes, write_index: int
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--qemu", required=True)
-    parser.add_argument("--machine", required=True)
-    parser.add_argument("--image", required=True)
-    parser.add_argument("--host", required=True)
-    args = parser.parse_args()
+    args = parser().parse_args()
+    slots_of = {ring: ring_slots(args.image, name) for ring, name in RINGS.items()}
 
     output = passed_output(args.qemu, args.machine, args.image)
 
@@ -79,7 +73,7 @@ def main() -> int:
     errors = []
 
     def host(*arguments: str) -> subprocess.CompletedProcess:
-        return subprocess.run([args.host, *arguments], capture_output=True, text=True, timeout=TIMEOUT_SECONDS)
+        return run(args.host, *arguments)
 
     def fails_with(what: str, result: subprocess.CompletedProcess, *texts: str) -> None:
         if result.returncode == 0 or not all(text in result.stderr for text in texts):
@@ -117,9 +111,9 @@ def main() -> int:
         index, line = [entry for entry in lines["app::ring"] if " mark " in entry[1]][-1]
         app = copies["app::ring"]
         write_index = struct.unpack_from("<I", app)[0]
-        if index < RINGS["os::ring"] or index >= RINGS["app::ring"]:
+        if index < slots_of["os::ring"] or index >= slots_of["app::ring"]:
             errors.append(f"the last mark is at index {index}: change the sequence in channels.cpp")
-        start = slots_offset + (index % RINGS["app::ring"]) * SLOT_BYTES
+        start = slots_offset + (index % slots_of["app::ring"]) * SLOT_BYTES
         slots = app[start:start + SLOT_BYTES]
         replay = host("decode", file("app.kcap", capture(args.image, "app::ring", index, slots, write_index)))
         if replay.returncode != 0 or line not in replay.stdout.splitlines():
@@ -138,10 +132,7 @@ def main() -> int:
                         "--channel", "app::ring"),
                    "--channel names the ring of a copy")
 
-    for error in errors:
-        print(error)
-    print("RESULT:", "FAIL" if errors else "PASS")
-    return 1 if errors else 0
+    return report(errors)
 
 
 if __name__ == "__main__":

@@ -637,7 +637,7 @@ python check.py --list       # all of them: clang-tidy, Clang, Zephyr...
 python check.py target tidy  # some of them
 ```
 
-It takes Python 3.9, CMake 3.30, Ninja, QEMU, Rust through rustup and, from the
+It takes Python 3.10, CMake 3.30, Ninja, QEMU, Rust through rustup and, from the
 PATH or `ARM_GCC_ROOT`,
 [GCC 16.2.0](https://github.com/Otatiaro/arm-none-eabi-toolchain/releases);
 `check.py --help` says the rest. The tests that need a board are run by hand

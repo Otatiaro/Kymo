@@ -53,7 +53,7 @@ kymo_test(register-access ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/regi
 
 # Without Python the forgeries cannot be listed: friend-coverage fails in their
 # place.
-set(friends ${CMAKE_CURRENT_SOURCE_DIR}/friends/check.py)
+set(friends ${CMAKE_CURRENT_SOURCE_DIR}/friends.py)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${friends})
 kymo_test(friend-coverage ${Python3_EXECUTABLE} ${friends})
 if(Python3_EXECUTABLE)
@@ -221,7 +221,7 @@ foreach(test layout decode record symbols text text-bad durations values)
 		foreach(level Og Os Os-lto)
 			set(name ${test}-${cpu}-${level})
 			kymo_qemu_image(${name} ${cpu} ${level} SOURCES ${source}/${source}.cpp DEFINITIONS ${definitions})
-			kymo_test(${name} ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/${source}/${source}.py
+			kymo_test(${name} ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/${source}.py
 				--qemu ${KYMO_QEMU} --machine ${machine_${cpu}}
 				--image $<TARGET_FILE:${name}> --host ${KYMO_HOST} ${option})
 		endforeach()
@@ -263,7 +263,7 @@ foreach(convention svdgenerator cmsis both)
 					set(name ${image}-svd)
 					set(option --svd ${CMAKE_CURRENT_SOURCE_DIR}/interrupts/device.svd)
 				endif()
-				kymo_test(${name} ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/interrupts/interrupts.py
+				kymo_test(${name} ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/interrupts.py
 					--host ${KYMO_HOST} --image $<TARGET_FILE:${image}> --convention ${convention} ${option})
 			endforeach()
 		endforeach()
@@ -277,7 +277,7 @@ foreach(cpu ${KYMO_CPUS})
 	foreach(level Og Os Os-lto)
 		set(name members-${cpu}-${level})
 		kymo_qemu_image(${name} ${cpu} ${level} SOURCES members/members.cpp)
-		kymo_test(${name} ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/members/members.py
+		kymo_test(${name} ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/members.py
 			--host ${KYMO_HOST} --nm ${CMAKE_NM} --image $<TARGET_FILE:${name}>)
 	endforeach()
 endforeach()
@@ -287,7 +287,7 @@ endforeach()
 foreach(cpu ${KYMO_CPUS})
 	kymo_qemu_image(record-killed-${cpu}-Os ${cpu} Os SOURCES record/record.cpp)
 	foreach(when running paused)
-		kymo_test(record-killed-${when}-${cpu}-Os ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/record/record.py
+		kymo_test(record-killed-${when}-${cpu}-Os ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/record.py
 			--qemu ${KYMO_QEMU} --machine ${machine_${cpu}}
 			--image $<TARGET_FILE:record-killed-${cpu}-Os> --host ${KYMO_HOST} --killed ${when})
 	endforeach()
@@ -295,7 +295,7 @@ endforeach()
 
 # - board-h743: the record image on a NUCLEO-H743ZI (Cortex-M7), both caches
 #   on and the ring in cached SRAM, recorded through probe-rs and checked as
-#   record does (board/board.py). Built always, so that its board code keeps
+#   record does (board_record.py). Built always, so that its board code keeps
 #   compiling; recorded with -DKYMO_BOARD_H743=<VID:PID:SERIAL of its ST-Link>.
 #   Out of the CI: it needs the board.
 kymo_qemu_image(record-h743-Os cortex-m7 Os SOURCES record/record.cpp board/h743.cpp
@@ -303,7 +303,7 @@ kymo_qemu_image(record-h743-Os cortex-m7 Os SOURCES record/record.cpp board/h743
 set(KYMO_BOARD_H743 "" CACHE STRING "The VID:PID:SERIAL of the NUCLEO-H743ZI's ST-Link, to record board/")
 if(KYMO_BOARD_H743)
 	find_program(KYMO_PROBE_RS probe-rs)
-	kymo_test(board-h743 ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/board/board.py
+	kymo_test(board-h743 ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/board_record.py
 		--image $<TARGET_FILE:record-h743-Os> --host ${KYMO_HOST}
 		--probe-rs ${KYMO_PROBE_RS} --probe-id ${KYMO_BOARD_H743})
 	set_tests_properties(board-h743 PROPERTIES TIMEOUT 180)
@@ -316,7 +316,7 @@ endif()
 foreach(cpu ${KYMO_CPUS})
 	set(name channels-${cpu}-Os)
 	kymo_qemu_image(${name} ${cpu} Os SOURCES channels/channels.cpp)
-	kymo_test(${name} ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/channels/channels.py
+	kymo_test(${name} ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/channels.py
 		--qemu ${KYMO_QEMU} --machine ${machine_${cpu}} --image $<TARGET_FILE:${name}> --host ${KYMO_HOST})
 endforeach()
 
@@ -463,7 +463,7 @@ foreach(cpu ${KYMO_CPUS})
 		set(name record-lap-${lap}-${cpu}-Os)
 		kymo_qemu_image(${name} ${cpu} Os SOURCES record/lap.cpp qemu/preempt.cpp
 			DEFINITIONS KYMO_TEST_HOLD_PAUSE=${hold_pause})
-		kymo_test(${name} ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/record/record.py
+		kymo_test(${name} ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/record.py
 			--qemu ${KYMO_QEMU} --machine ${machine_${cpu}}
 			--image $<TARGET_FILE:${name}> --host ${KYMO_HOST} --lap ${lap} --icount-shift ${icount_shift})
 		# Whether the host follows depends on how fast it reads: alone, not

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Record OpSy's own suite through QEMU's monitor, and check the trace.
 
-    trace.py --qemu Q --machine M --image I --host KYMO
+    opsy_trace.py --qemu Q --machine M --image I --host KYMO
 
 Runs OpSy's suite traced by the adapter (opsy_qemu_tests) under QEMU, paused
 until `kymo record --probe qemu` has started, so that the recording holds the
@@ -33,7 +33,7 @@ that:
   is ready; and the suite wakes a task from a handler, from a task, by a
   delay and by a mutex released;
 - `kymo stats --json`, on the whole capture and on its middle half, gives
-  what oracle.py computes from the event lines `kymo decode` prints: every
+  what opsy_oracle.py computes from the event lines `kymo decode` prints: every
   group, its counts, percentiles, histogram and worst instances, the
   durations included; and the handover a task begins and a handler ends
   after the task's end is one duration, with no contradiction;
@@ -45,7 +45,6 @@ priorities are unknown until seen again: a check that needs them is skipped
 meanwhile.
 """
 
-import argparse
 import bisect
 import json
 import math
@@ -55,10 +54,9 @@ import subprocess
 import sys
 import tempfile
 
-sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..", "tests", "record"))
-from record import EXIT, TIMEOUT_SECONDS, record_to_exit  # noqa: E402
-
-import oracle  # noqa: E402
+import opsy_oracle as oracle
+from kymo_testlib import TIMEOUT_SECONDS, report, run
+from kymo_testlib.qemu import EXIT, parser, record_to_exit
 
 # The worst instances kymo stats keeps for each group, in the comparison.
 WORST = 5
@@ -92,7 +90,7 @@ EVENTS = {
     "mutex_blocked": ("exclusion", ["mutex", "waiter"]),
 }
 # The application's events, of durations_check.cpp and of the board's
-# program (board/board.cpp): their fields, in order.
+# program (opsy/tests/board/board.cpp): their fields, in order.
 SAMPLING = "app::(anonymous namespace)::sampling"
 APPLICATION = {
     "kymo::begin_of<handover>": ["item"],
@@ -437,7 +435,7 @@ def check_spans(output: str, decoded: str, names: dict[int, str]) -> list[str]:
 
 
 def check_stats(host: str, image: str, capture: str, durations: dict[str, int | None] = DURATIONS) -> list[str]:
-    """kymo stats --json against oracle.py, on the whole capture and on its
+    """kymo stats --json against opsy_oracle.py, on the whole capture and on its
     middle half, every kind of instance seen and some cut by the range; the
     durations those of @p durations, each its count, none cut (None: some,
     the last one perhaps cut by the end of the recording), no contradiction."""
@@ -497,7 +495,7 @@ def check_stats(host: str, image: str, capture: str, durations: dict[str, int | 
 
 
 def check_rules(host: str, image: str, capture: str) -> list[str]:
-    """kymo check against oracle.py: for each group, a bound at the oracle's
+    """kymo check against opsy_oracle.py: for each group, a bound at the oracle's
     extreme passes and one cycle past it fails; a group with excluded
     instances is unknown; the range's losses are bounded the same way; and
     every group holds within 0 % of a baseline of the same capture."""
@@ -572,12 +570,7 @@ def check_rules(host: str, image: str, capture: str) -> list[str]:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser()
-    parser.add_argument("--qemu", required=True)
-    parser.add_argument("--machine", required=True)
-    parser.add_argument("--image", required=True)
-    parser.add_argument("--host", required=True)
-    args = parser.parse_args()
+    args = parser().parse_args()
 
     directory = tempfile.TemporaryDirectory()
     capture = os.path.join(directory.name, "suite.kcap")
@@ -589,8 +582,7 @@ def main() -> int:
         print("kymo record failed" if recording.returncode != 0 else f"stopped short of {EXIT}")
         return 1
     errors = check(stdout)
-    decoded = subprocess.run([args.host, "decode", capture, "--meaning"],
-                             capture_output=True, text=True, encoding="utf-8", timeout=TIMEOUT_SECONDS)
+    decoded = run(args.host, "decode", capture, "--meaning")
     if decoded.returncode != 0:
         errors.append(f"kymo decode --meaning failed: {decoded.stderr.strip()}")
     else:
@@ -598,10 +590,7 @@ def main() -> int:
     errors += check_stats(args.host, args.image, capture)
     errors += check_rules(args.host, args.image, capture)
     directory.cleanup()
-    for error in errors[:20]:
-        print(error)
-    print("RESULT:", "FAIL" if errors else "PASS")
-    return 1 if errors else 0
+    return report(errors)
 
 
 if __name__ == "__main__":

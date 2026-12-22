@@ -1,7 +1,7 @@
 /**
  * @file    controller.cpp
  * @brief   An OpSy program on a NUCLEO-H563ZI whose alarm comes now and then,
- *          for controller.py to record through the probe and check why.
+ *          for opsy_board_controller.py to record through the probe and check why.
  *
  * The core runs on the HSE, bypassed: the 8 MHz the ST-Link gives on MCO.
  * TIM2 interrupts once a millisecond: its handler wakes `controller`, which
