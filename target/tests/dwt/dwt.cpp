@@ -4,17 +4,16 @@
  *          one that sends data values for the anchor, the next ones for the
  *          variables, the same whatever the order of anchor() and watch(),
  *          checked at compile time against the registers of real chips; and,
- *          under QEMU, which models no DWT comparator, every call before
- *          start() refused, start() giving its session once, anchor() and
- *          both forms of watch() refusing, the address a member's comparator
- *          watches, and what start(), exceptions(), ticks() and retune()
- *          publish.
+ *          under QEMU, which models no DWT comparator, start() returning what
+ *          configure returns, anchor() and both forms of watch() refusing, the
+ *          address a member's comparator watches, and what start(),
+ *          exceptions(), ticks() and retune() publish. second_start.cpp calls
+ *          start() again.
  *
  * The data trace itself runs on hardware only: the NUCLEO-H563ZI's board
  * test (target/opsy/tests/board).
  */
 #include "../qemu/qemu.hpp"
-#include "../qemu/register_inspector.hpp"
 
 #include <kymo/dwt.hpp>
 #include <kymo/registers.hpp>
@@ -270,15 +269,18 @@ motor watched_motor;
 
 using inspect = kymo::dwt::detail::session_inspector;
 
-/// The session start<8'000'000, 2'000'000>() gives.
 using session = kymo::dwt::session<2'000'000>;
+
+std::uint32_t configure_calls = 0; ///< how many times a start() called its configure
 
 } // namespace
 
+bool configure(session swo);
+
 /// What each function costs, out of line for cost measures: their sizes in the image.
-[[gnu::noinline]] std::optional<session> dwt_start()
+[[gnu::noinline]] bool dwt_start()
 {
-	return kymo::dwt::start<8'000'000, 2'000'000>();
+	return kymo::dwt::start<8'000'000>(configure);
 }
 
 [[gnu::noinline]] bool dwt_anchor(session const& swo)
@@ -311,6 +313,33 @@ using session = kymo::dwt::session<2'000'000>;
 	return swo.retune<16'000'000>();
 }
 
+/** @brief What start() gives the session to: each of its calls checked. */
+[[gnu::noinline]] bool configure(session swo)
+{
+	++configure_calls;
+	if (inspect::swo_baud() != 2'000'000)
+		fail("start() did not publish its baud rate");
+	if (dwt_anchor(swo))
+		fail("anchor() took a comparator QEMU does not model");
+	if (dwt_watch(swo))
+		fail("watch() took a comparator QEMU does not model");
+	if (dwt_watch_member(swo))
+		fail("watch() of a member took a comparator QEMU does not model");
+	// What each call sets, published whatever QEMU's DWT_CTRL reads back.
+	if (!dwt_exceptions(swo) || (inspect::ctrl_set() & 0x10000U) == 0)
+		fail("ctrl_set misses the exceptions' trace");
+	if (!dwt_ticks(swo) || (inspect::ctrl_set() & 0x4003FEU) != 0x4003FEU)
+		fail("ctrl_set misses the tick");
+	std::uint32_t const ctrl = inspect::ctrl_set();
+	if (!dwt_retune(swo))
+		fail("retune() returned false");
+	if (inspect::swo_baud() != 2'000'000)
+		fail("retune() changed the baud rate start() set");
+	if (inspect::ctrl_set() != ctrl)
+		fail("retune() changed DWT_CTRL");
+	return true;
+}
+
 void test_main()
 {
 	// The address a member's comparator watches: the member's, not the
@@ -324,46 +353,12 @@ void test_main()
 	// NOLINTEND(cppcoreguidelines-pro-type-reinterpret-cast)
 	if (inspect::swo_baud() != 0 || inspect::ctrl_set() != 0)
 		fail("a baud rate or DWT_CTRL published before start()");
-	// A call before start(), through a session start() did not give (as `->`
-	// on an empty one): false, the DWT untouched.
-	using registers = kymo::detail::register_inspector;
-	std::uint32_t const ctrl_before = registers::word_at(kymo::detail::dwt_ctrl);
-	std::uint32_t const tcr_before = registers::word_at(kymo::detail::itm_tcr);
-	std::uint32_t const acpr_before = registers::word_at(kymo::detail::tpiu_acpr);
-	session const unstarted = inspect::unstarted<2'000'000>();
-	if (dwt_anchor(unstarted) || dwt_watch(unstarted) || dwt_watch_member(unstarted) || dwt_exceptions(unstarted) ||
-	    dwt_ticks(unstarted) || dwt_retune(unstarted))
-		fail("a call before start() did not return false");
-	if (registers::word_at(kymo::detail::dwt_ctrl) != ctrl_before || inspect::ctrl_set() != 0 || inspect::swo_baud() != 0)
-		fail("a call before start() wrote DWT_CTRL or a baud rate");
-	if (registers::word_at(kymo::detail::itm_tcr) != tcr_before || registers::word_at(kymo::detail::tpiu_acpr) != acpr_before)
-		fail("a call before start() wrote ITM_TCR or TPIU_ACPR");
-	auto const swo = dwt_start();
-	if (!swo)
-		fail("start() gave no session");
-	if (inspect::swo_baud() != 2'000'000)
-		fail("start() did not publish its baud rate");
-	if (kymo::dwt::start<8'000'000, 4'000'000>())
-		fail("a second start() gave a session");
-	if (inspect::swo_baud() != 2'000'000)
-		fail("a second start() changed the baud rate");
-	if (dwt_anchor(*swo))
-		fail("anchor() took a comparator QEMU does not model");
-	if (dwt_watch(*swo))
-		fail("watch() took a comparator QEMU does not model");
-	if (dwt_watch_member(*swo))
-		fail("watch() of a member took a comparator QEMU does not model");
-	// What each call sets, published whatever QEMU's DWT_CTRL reads back.
-	if (!dwt_exceptions(*swo) || (inspect::ctrl_set() & 0x10000U) == 0)
-		fail("ctrl_set misses the exceptions' trace");
-	if (!dwt_ticks(*swo) || (inspect::ctrl_set() & 0x4003FEU) != 0x4003FEU)
-		fail("ctrl_set misses the tick");
-	std::uint32_t const ctrl = inspect::ctrl_set();
-	if (!dwt_retune(*swo))
-		fail("retune() after start() returned false");
-	if (inspect::swo_baud() != 2'000'000)
-		fail("retune() changed the baud rate start() set");
-	if (inspect::ctrl_set() != ctrl)
-		fail("retune() changed DWT_CTRL");
+	if (!dwt_start())
+		fail("start() did not return what configure returned, true");
+	if (configure_calls != 1)
+		fail("start() did not call configure once");
+	inspect::forget_start();
+	if (kymo::dwt::start<8'000'000>([](session) { ++configure_calls; return false; }) || configure_calls != 2)
+		fail("start() did not return what configure returned, false");
 	qemu::finish(true);
 }

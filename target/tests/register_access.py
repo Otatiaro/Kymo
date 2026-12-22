@@ -1,4 +1,4 @@
-"""Keep memory-mapped register accesses on the path counted by the retune board test."""
+"""Keep memory-mapped register accesses on the path counted by the second-start tests."""
 
 import re
 import sys
@@ -10,6 +10,8 @@ TARGET = Path(__file__).resolve().parents[1]
 exceptions = {
     # Forward the accessor's reference, without dereferencing an address.
     ("include/kymo/detail/session_state.hpp", "[[nodiscard, gnu::always_inline]] static std::uint32_t volatile& writable(std::uintptr_t address) noexcept"),
+    # Name the type of a lambda's call operator.
+    ("include/kymo/detail/session_state.hpp", "std::integral_constant<std::uint32_t, Baud> baud_of(bool (Lambda::*)(session<Baud>) const);"),
     # Read a word of the faulting thread's stack.
     ("include/kymo/fault.hpp", "std::uint32_t const word = *reinterpret_cast<std::uint32_t const volatile*>(start + (n * 4));"),
     # Locate the record's first byte.

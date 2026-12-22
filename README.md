@@ -86,7 +86,7 @@ and gives up what a check gave:
   writes them to channels without the control word or the checks;
 - specialising `kymo::dwt::session<Baud>`: a friend of the session's state,
   it reads and writes it, the guard of `start()` and what the host reads;
-- specialising `kymo::dwt::start<TraceClock, Baud>()`: it gives a session
+- specialising `kymo::dwt::start<TraceClock>(configure)`: it gives a session
   again, or none of the checks;
 - a channel's generic `write()` made private, `kymo::tracer` its friend: it
   is given the record in place of the event ([Channels](#channels));
@@ -425,22 +425,24 @@ std::int32_t position;   // a static variable of 1, 2 or 4 bytes, aligned on its
 struct motor { std::int16_t current; std::uint16_t steps; } axis;   // or a member of a static object
 
 // Trace clock and baud rate, checked at compile time: a whole divisor. The session is given once.
-auto const swo = kymo::dwt::start<8'000'000, 2'000'000>();
-bool const on = swo && swo->anchor<&trace_ring>() && swo->watch<&position>()   // in any order
-                && swo->watch<&axis, &motor::steps>()   // the object, then the member
-                && swo->exceptions()   // optional: every exception
-                && swo->ticks();       // optional: a tick every 16384 cycles
+bool const on = kymo::dwt::start<8'000'000>([](kymo::dwt::session<2'000'000> swo) {
+    return swo.anchor<&trace_ring>() && swo.watch<&position>()   // in any order
+           && swo.watch<&axis, &motor::steps>()   // the object, then the member
+           && swo.exceptions()   // optional: every exception
+           && swo.ticks();       // optional: a tick every 16384 cycles
+});
 ```
 
 SWO and SWD are two interfaces, used apart or together. `start()` configures
-the ITM and the TPIU (asynchronous NRZ, formatter off), and gives the session
-through which everything else is configured: nothing compiles without it.
-It gives it once; a later call touches nothing and gives none, so test the
-session before `->`. A call that runs before `start()` all the same returns
-false and sets nothing. Its baud rate divides the trace clock exactly, by 1 to
-8192, or it does not compile. The session's type carries that baud rate:
-after the trace clock changes, `swo->retune<64'000'000>()` sets the divisor
-again for it, checked the same way, and returns false before `start()`. The
+the ITM and the TPIU (asynchronous NRZ, formatter off), then passes the session,
+through which everything else is configured, to the function or lambda it is
+given, a `bool(kymo::dwt::session<Baud>)`, and returns what that returns:
+nothing compiles without the session. It passes it once; a later call touches
+nothing, calls nothing and returns false. The session's type carries the baud
+rate, which divides the trace clock exactly, by 1 to 8192, or it does not
+compile. After the trace clock changes, `swo.retune<64'000'000>()`, on a copy
+of the session kept for that, sets the divisor again for the same baud rate,
+checked the same way. The
 comparators stay, and so does the baud rate, which a host already recording
 read when it started; changing the baud rate takes a restart.
 `start()` needs no ring: a program with SWO alone calls the session's
@@ -464,12 +466,12 @@ sampling, the event counters and the synchronisation packets, for the program
 to turn on its own. On ARMv8-M only the first four
 comparators send data values; on ARMv7-M the anchor takes the last one. None
 is in the path of an emit: in -Os, `start()`, `anchor()` and `watch()`, with
-all they call, take 560 bytes of flash on a Cortex-M33 and 520 on a Cortex-M4;
+all they call but `configure`, take 524 bytes of flash on a Cortex-M33 and 488 on a Cortex-M4;
 `anchor()` or `watch()` takes 32 bytes of stack at most with all it calls,
 `start()` 24.
 
 The session's `exceptions()` also sends every
-exception's entry, exit and return on SWO, with no code in the handlers: 40
+exception's entry, exit and return on SWO, with no code in the handlers: 28
 bytes of flash, no stack. The DWT traces all exceptions or none, so SWO's load
 follows the program's interrupts, about 6 bytes per packet with its timestamp.
 **Size the baud rate to that load**, measured on OpSy's board image
@@ -496,7 +498,7 @@ cycles, the longest period, which keeps the load lowest; `ticks<Cycles>()`
 takes another, 64 or 1024 times 1 to 16.
 The local timestamps between two ticks add up to the period, a reference that
 needs neither the ring nor the debug port: the host is to date and check SWO
-by the ticks alone when the probe cannot read the target. 64 bytes of flash, no
+by the ticks alone when the probe cannot read the target. 52 bytes of flash, no
 stack. A tick is about 4 bytes, so the load follows the core clock: 2 KB/s at
 8 MHz, 60 KB/s at 250 MHz.
 
@@ -615,6 +617,10 @@ commits since the last release wins (`.github/version.sh`).
 
 ### Breaking in the next release
 
+- `kymo::dwt::start<TraceClock, Baud>()`, which returned the session in a
+  `std::optional`, is `kymo::dwt::start<TraceClock>(configure)`: it passes the
+  session to `configure`, a `bool(kymo::dwt::session<Baud>)`, once, and returns
+  what `configure` returns, false on a later call.
 - OpSy adapter: `task_added`, `task_priority_changed` and `task_ready` end
   with a `padding` field of three zero bytes, and `task_sleep` has a `padding`
   word between `task` and `until`, where the compiler left bytes of the stack:

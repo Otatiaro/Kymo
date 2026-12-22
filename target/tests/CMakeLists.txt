@@ -197,10 +197,12 @@ kymo_readme_block("/// Each family to its channel:" uart_routing.hpp)
 # Only these units inspect private state. In particular packets.cpp, which
 # compiles the README examples, keeps the application's access checks.
 set_property(SOURCE
-	channels/channels.cpp control/control.cpp decode/decode.cpp durations/durations.cpp dwt/dwt.cpp
+	channels/channels.cpp control/control.cpp decode/decode.cpp durations/durations.cpp dwt/dwt.cpp dwt/second_start.cpp
 	emit/empty.cpp emit/lap.cpp emit/padding.cpp emit/preemption.cpp packets/inspect.cpp
 	qemu/startup.cpp record/lap.cpp record/record.cpp text/text.cpp values/values.cpp
 	APPEND PROPERTY COMPILE_OPTIONS -fno-access-control)
+# Counts the register accesses, inlined ones too (access_counter.hpp).
+set_property(SOURCE dwt/second_start.cpp APPEND PROPERTY COMPILE_OPTIONS -finstrument-functions)
 
 foreach(cpu ${KYMO_CPUS})
 	foreach(level Og Os O2)
@@ -222,10 +224,12 @@ foreach(cpu ${KYMO_CPUS})
 		kymo_qemu_test(control-${cpu}-${level} ${cpu} ${level} ICOUNT
 			SOURCES control/control.cpp qemu/preempt.cpp)
 		# The DWT data trace: the comparator chosen against real chips' registers,
-		# whatever the order of anchor() and watch() (at compile time); every
-		# call before start() refused, start() giving its session once, and
-		# anchor() and watch() refusing under QEMU, which models no comparator.
+		# whatever the order of anchor() and watch() (at compile time); start()
+		# returning what configure returns, and anchor() and watch() refusing under QEMU,
+		# which models no comparator.
 		kymo_qemu_test(dwt-${cpu}-${level} ${cpu} ${level} SOURCES dwt/dwt.cpp)
+		# A second start(): false, its configure not called, no register accessed.
+		kymo_qemu_test(dwt-second-start-${cpu}-${level} ${cpu} ${level} SOURCES dwt/second_start.cpp)
 	endforeach()
 	# A channel that is not a ring, the README's uart_channel, beside a ring
 	# in one image: each event its packet, byte for byte, in its family's
@@ -442,7 +446,7 @@ while(channel_misuse_errors)
 	endif()
 endwhile()
 
-# The DWT is configured through the session start() gives, once, and only as
+# The DWT is configured through the session start() passes, once, and only as
 # its checks allow: the use the README shows compiles (started); each misuse,
 # with the error it must give, does not. retune() keeps start()'s baud rate
 # (retune-baud); a member is watched in a static object only (member-*); the
@@ -450,9 +454,10 @@ endwhile()
 set(dwt_session_errors
 	started ""
 	forged "error: [^\n]*session[^\n]* is private within this context"
-	forged-optional "error: no matching function for call to 'std::optional<kymo::dwt::session<2000000> >::optional\\("
 	static-call "error: cannot call member function[^\n]*without object"
 	started-written "error: [^\n]*started[^\n]* is private within this context"
+	no-configuration "error: no matching function for call to 'start<"
+	generic "static assertion failed: start<TraceClock>\\(configure\\): configure is a function or a lambda bool\\(kymo::dwt::session<Baud>\\)"
 	discarded "error: ignoring return value[^\n]*start"
 	unchecked "error: ignoring return value[^\n]*watch"
 	local "error: [^\n]*local[^\n]*(static storage duration|not a constant expression)"
@@ -489,6 +494,22 @@ while(dwt_session_errors)
 		set_tests_properties(dwt-session-${variant} PROPERTIES PASS_REGULAR_EXPRESSION "${expected}")
 	endif()
 endwhile()
+
+# On a core without the DWT's data trace, a Cortex-M23, kymo.hpp compiles as
+# long as start() is not called (without-start); start(), which it brings
+# (start), and dwt.hpp (header) do not compile.
+foreach(variant without-start start header)
+	string(TOUPPER "${variant}" macro)
+	string(REPLACE "-" "_" macro "${macro}")
+	add_test(NAME dwt-core-${variant}
+		COMMAND ${CMAKE_CXX_COMPILER} -std=c++17 -mcpu=cortex-m23 -mthumb -fsyntax-only
+			-Wall -Wextra -Werror -DKYMO_TEST_VARIANT_${macro}
+			-I ${CMAKE_CURRENT_SOURCE_DIR}/../include ${CMAKE_CURRENT_SOURCE_DIR}/dwt/core.cpp)
+	if(NOT variant STREQUAL without-start)
+		set_tests_properties(dwt-core-${variant} PROPERTIES PASS_REGULAR_EXPRESSION
+			"static assertion failed: kymo/dwt.hpp needs ARMv7-M or ARMv8-M Mainline: the DWT data trace")
+	endif()
+endforeach()
 
 # The fault capture the adapters share, and the check of their events'
 # padding: their use compiles (clean); each misuse, with the error it must

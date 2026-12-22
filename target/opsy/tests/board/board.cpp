@@ -371,27 +371,28 @@ void start_swo()
 	if constexpr (!swo_on)
 		return;
 	reg(dbgmcu_cr) |= (1u << 5) | (1u << 4); // TRACE_EN, TRACE_IOEN; TRACE_MODE 0: asynchronous
-	auto const swo = kymo::dwt::start<core_clock, swo_baud>();
-	// watch() before anchor() on purpose: the order has no effect, and board.py
-	// checks the anchor's comparator. order.py checks it in both orders, the
-	// anchor-first one built with -DKYMO_BOARD_ANCHOR_FIRST declaring anchor()
-	// first.
-	// retune() after them: the comparators kept, board.py finds them after it.
+	bool const started = kymo::dwt::start<core_clock>([](kymo::dwt::session<swo_baud> swo) {
+		// watch() before anchor() on purpose: the order has no effect, and board.py
+		// checks the anchor's comparator. order.py checks it in both orders, the
+		// anchor-first one built with -DKYMO_BOARD_ANCHOR_FIRST declaring anchor()
+		// first.
+		// retune() after them: the comparators kept, board.py finds them after it.
 #ifdef KYMO_BOARD_ANCHOR_FIRST
-	if (swo && swo->anchor<&trace_ring>() && swo->watch<&g_position>() && swo->retune<core_clock>())
+		if (!swo.anchor<&trace_ring>() || !swo.watch<&g_position>() || !swo.retune<core_clock>())
 #else
-	if (swo && swo->watch<&g_position>() && swo->anchor<&trace_ring>() && swo->retune<core_clock>())
+		if (!swo.watch<&g_position>() || !swo.anchor<&trace_ring>() || !swo.retune<core_clock>())
 #endif
-	{
-		bool on = swo->exceptions();
+			return false;
+		bool on = swo.exceptions();
 #ifdef KYMO_BOARD_INTERRUPTS_ON_SWO
 		kymo::disable<kymo::family::interrupts>();
 #endif
 		if constexpr (ticks_on)
-			on = on && swo->ticks();
-		if (on)
-			g_dwt_started = 1;
-	}
+			on = on && swo.ticks();
+		return on;
+	});
+	if (started)
+		g_dwt_started = 1;
 }
 
 } // namespace

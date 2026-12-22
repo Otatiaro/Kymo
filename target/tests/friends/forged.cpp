@@ -86,8 +86,8 @@ struct impostor
 template<std::uint32_t Baud>
 class kymo::dwt::session {};
 #elif defined(START)
-template<std::uint32_t Clock, std::uint32_t Baud>
-std::optional<kymo::dwt::session<Baud>> kymo::dwt::start() { return {}; }
+template<std::uint32_t Clock, typename Configure>
+bool kymo::dwt::start(Configure const&) { return false; }
 #else
 #error "unknown friend"
 #endif

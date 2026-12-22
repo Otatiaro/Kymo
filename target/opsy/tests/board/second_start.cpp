@@ -1,52 +1,32 @@
 /**
- * @file    retune.cpp
- * @brief   An OpSy program on a NUCLEO-H563ZI whose kymo::dwt session start()
- *          never gave, calling retune() on it and holding, for retune.py to
- *          read through the probe.
+ * @file    second_start.cpp
+ * @brief   An OpSy program on a NUCLEO-H563ZI calling kymo::dwt::start() twice
+ *          and holding, for second_start.py to read through the probe.
  *
- * retune() before start() must set nothing: the call's result, false, rests
- * in g_result, and the registers it could have set — DWT_CTRL, the four
- * comparators' addresses and functions, DEMCR, ITM_TCR and TPIU's divisor - are read by the
- * program before and after the call, into g_before and g_after, and by the
- * probe into the same registers. The core then holds, so the probe reads a
- * still target.
+ * The second start() must set nothing: its result, false, rests in g_result,
+ * how many times configure was called, once, in g_configure_calls, and the
+ * registers it could have set - DWT_CTRL, the four comparators' addresses and
+ * functions, DEMCR, ITM_TCR and TPIU's divisor - are read by the program before
+ * and after the call, into g_before and g_after, and by the probe into the same
+ * registers. The core then holds, so the probe reads a still target.
  *
- * The program first powers the trace (DEMCR's TRCENA) and clears what a
- * session before it could have left — DWT_CTRL, the comparators' registers
- * and functions, ITM_TCR — to their reset values, so that the call's effect
- * is read against a clean state. The clearing is setup, before the first
- * snapshot; the call sits between the two snapshots. Count entries into
- * Kymo's register accessor too: even writing back the same word must fail.
+ * Between the two, the program clears what the first start(), or a session of
+ * the program before, left - DWT_CTRL, the comparators' registers and
+ * functions, ITM_TCR - to their reset values: a second start() that set them
+ * would show. The clearing is setup, before the first snapshot; the call sits
+ * between the two snapshots. The entries into Kymo's register accessor are
+ * counted too: even writing back the same word must fail.
  */
 
 #include "qemu_test.hpp"
 
+#include <access_counter.hpp>
 #include <kymo/dwt.hpp>
 #include <kymo/registers.hpp>
-#include <session_inspector.hpp>
-
-namespace kymo::detail
-{
-struct register_inspector
-{
-	static constexpr auto access = &registers::writable;
-};
-} // namespace kymo::detail
 
 extern "C"
 {
-std::uint32_t volatile g_accesses = 0;
 std::uint32_t volatile g_call_accesses = 0;
-
-[[gnu::no_instrument_function]] void __cyg_profile_func_enter(void* function, void*)
-{
-	if (function == reinterpret_cast<void*>(kymo::detail::register_inspector::access))
-		g_accesses = g_accesses + 1;
-}
-
-[[gnu::no_instrument_function]] void __cyg_profile_func_exit(void*, void*)
-{
-}
 
 extern std::uint32_t _estack;
 extern std::uint32_t SystemCoreClock;
@@ -60,9 +40,10 @@ namespace
 
 constexpr std::uint32_t core_clock = 8'000'000;
 constexpr std::uint32_t swo_baud = 8'000'000;
+constexpr std::uint32_t dbgmcu_cr = 0x44024004;
 
 /**
- * @brief The registers retune() could set, read by the program before and
+ * @brief The registers start() could set, read by the program before and
  *        after the call and by the probe into the same ones: DWT_CTRL, the
  *        four comparators' functions and addresses, DEMCR, ITM_TCR and TPIU's divisor.
  *        Volatile, for the probe reads them and no write may be dropped.
@@ -70,8 +51,9 @@ constexpr std::uint32_t swo_baud = 8'000'000;
 constexpr std::size_t watched = 12;
 std::uint32_t volatile g_before[watched];
 std::uint32_t volatile g_after[watched];
-std::uint32_t volatile g_result = 0; ///< retune()'s result, false: nothing set before start()
-std::uint32_t volatile g_done = 0;   ///< 1 once both snapshots are taken, for the probe
+std::uint32_t volatile g_result = 0;          ///< the second start()'s result: false
+std::uint32_t volatile g_configure_calls = 0; ///< how many times start() called configure: once
+std::uint32_t volatile g_done = 0;            ///< 1 once both snapshots are taken, for the probe
 
 std::uint32_t volatile& reg(std::uint32_t address)
 {
@@ -95,8 +77,8 @@ void snapshot(std::uint32_t volatile (&into)[watched])
 }
 
 /**
- * @brief Powers the trace and clears what a session before this one could
- *        have left, to its reset values: DWT_CTRL, the four comparators'
+ * @brief Clears what the first start(), or a session of the program before,
+ *        left, to its reset values: DWT_CTRL, the four comparators'
  *        registers and functions, ITM_TCR. The core writes these itself; the
  *        read-only fields (DWT_CTRL's comparator count, each function's
  *        comparator id) keep their reset values. Setup, before the first
@@ -114,7 +96,6 @@ void snapshot(std::uint32_t volatile (&into)[watched])
 void clear_session_state()
 {
 	using namespace kymo::detail;
-	reg(demcr) |= demcr_trcena; // the DWT and the ITM write only with the trace powered
 	reg(dwt_ctrl) &= ~kymo::dwt::detail::dwt_cycevtena; // the tick off: POSTINIT takes only then
 	reg(dwt_ctrl) = 0;
 	reg(itm_tcr) = 0;
@@ -130,21 +111,26 @@ void clear_session_state()
 	}
 }
 
+/** @brief Both start()s' configure. */
+bool configure(kymo::dwt::session<swo_baud>)
+{
+	g_configure_calls = g_configure_calls + 1;
+	return true;
+}
+
 } // namespace
 } // namespace app
 
 int opsy_test_main() // external: OpSy's qemu_test entry point
 {
-	// A clean state, so the call's effect reads against the reset values: the
-	// trace powered, the session's registers cleared.
+	app::reg(app::dbgmcu_cr) |= (1u << 5) | (1u << 4); // TRACE_EN, TRACE_IOEN: the TPIU's clock, as in board.cpp
+	(void)kymo::dwt::start<app::core_clock>(app::configure); // g_configure_calls tells it ran
+	// A clean state, so the second call's effect reads against the reset values.
 	app::clear_session_state();
-	// A session start() never gave: what reaches a call before start() is its
-	// result, false, and nothing written to the hardware.
-	auto const session = kymo::dwt::detail::session_inspector::unstarted<app::swo_baud>();
 	g_accesses = 0;
 	app::snapshot(app::g_before);
 	std::uint32_t const before = g_accesses;
-	app::g_result = session.retune<app::core_clock>() ? 1 : 0;
+	app::g_result = kymo::dwt::start<app::core_clock>(app::configure) ? 1 : 0;
 	g_call_accesses = g_accesses - before;
 	app::snapshot(app::g_after);
 	app::g_done = 1;
