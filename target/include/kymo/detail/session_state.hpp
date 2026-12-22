@@ -357,25 +357,13 @@ std::integral_constant<std::uint32_t, Baud> baud_of(bool (*)(session<Baud>));
 template<typename Lambda, std::uint32_t Baud>
 std::integral_constant<std::uint32_t, Baud> baud_of(bool (Lambda::*)(session<Baud>) const);
 
-/// The baud rate in the type of start()'s @p Configure: its value; void when
-/// it is not a bool(session<Baud>).
-template<typename Configure, typename = void>
-struct configured
-{
-	using baud = void;
-};
-
-template<typename Configure>
-struct configured<Configure, std::void_t<decltype(baud_of(std::declval<Configure const&>()))>>
-{
-	using baud = decltype(baud_of(std::declval<Configure const&>()));
-};
-
-template<typename Configure>
-struct configured<Configure, std::void_t<decltype(baud_of(&Configure::operator()))>>
-{
-	using baud = decltype(baud_of(&Configure::operator()));
-};
+// The same for start()'s argument, a function or a lambda; void when it is
+// neither, or not a bool(session<Baud>).
+template<typename Function>
+decltype(baud_of(std::declval<Function const&>())) configured_baud(Function const&);
+template<typename Lambda>
+decltype(baud_of(&Lambda::operator())) configured_baud(Lambda const&);
+void configured_baud(...);
 
 } // namespace detail
 
@@ -626,7 +614,7 @@ bool start(Configure const& configure)
 {
 	static_assert(detail::needs_data_trace<Configure>());
 	using state = detail::session_state;
-	using baud = typename detail::configured<Configure>::baud;
+	using baud = decltype(detail::configured_baud(configure));
 	static_assert(!std::is_void_v<baud>,
 	              "start<TraceClock>(configure): configure is a function or a lambda bool(kymo::dwt::session<Baud>)");
 	if constexpr (!std::is_void_v<baud>)
