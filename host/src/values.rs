@@ -70,7 +70,7 @@ pub(crate) enum Reading {
 impl Reading {
     /// The reading of a field of type `ty`, none when it is not numeric.
     pub(crate) fn of(ty: &Type) -> Option<Self> {
-        let size = usize::try_from(ty.size?).ok()?;
+        let size = ty.size? as usize;
         let integer = matches!(size, 1 | 2 | 4 | 8) && !crate::text::is_char(ty);
         match ty.kind {
             Kind::Base(gimli::DW_ATE_float) if size == 4 || size == 8 => Some(Reading::Float(size)),
@@ -96,11 +96,11 @@ impl Reading {
             .iter()
             .rev()
             .fold(0u64, |value, byte| value << 8 | u64::from(*byte));
-        let shift = 64 - 8 * self.size() as u32;
+        let shift = 64 - 8 * self.size();
         Some(match self {
             Reading::Signed(_) => Number::Integer(i128::from(((unsigned << shift) as i64) >> shift)),
             Reading::Unsigned(_) => Number::Integer(i128::from(unsigned)),
-            Reading::Float(4) => Number::Float(f64::from(f32::from_bits(unsigned as u32))),
+            Reading::Float(4) => Number::Float(f64::from(f32::from_le_bytes(bytes.try_into().ok()?))),
             Reading::Float(_) => Number::Float(f64::from_bits(unsigned)),
         })
     }
@@ -138,12 +138,11 @@ fn fields(event: &Event) -> impl Iterator<Item = (Curve, usize, Reading)> + '_ {
         .filter(|_| is_application(event))
         .filter_map(move |field| {
             let reading = Reading::of(&field.ty)?;
-            let offset = usize::try_from(field.offset).ok()?;
             let curve = Curve {
                 subject: event.name.clone(),
                 field: Some(field.name.clone()),
             };
-            Some((curve, offset, reading))
+            Some((curve, field.offset as usize, reading))
         })
 }
 

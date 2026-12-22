@@ -2,7 +2,7 @@ use super::*;
 use crate::events::Event;
 use crate::symbols::Symbols;
 
-fn event(id: u16, size: u64) -> Event {
+fn event(id: u16, size: u32) -> Event {
     Event {
         id,
         name: format!("app::e{size}"),

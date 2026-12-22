@@ -108,7 +108,7 @@ impl Levels {
     /// them can be empty.
     pub(crate) fn columns(&self, view: &View) -> Vec<(f32, f32)> {
         let low = view.cycles(view.left);
-        let high = view.origin + (view.start + view.span).ceil() as i64;
+        let high = view.end();
         let per_pixel = view.span / view.width;
         let coarsest = self
             .levels
@@ -203,7 +203,7 @@ mod tests {
             {
                 coarse += 1;
             }
-            let right = view.left + view.width as f32;
+            let right = view.right();
             let mut expected: Vec<f32> = cycles
                 .iter()
                 .map(|&at| view.x((at - view.origin) as f64).floor())

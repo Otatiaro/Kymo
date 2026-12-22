@@ -64,7 +64,7 @@ fn main() -> Result<()> {
     }
     // Each copy starts on a whole lap, so its events keep their positions.
     let period = (end - header.first).div_ceil(ring.slots()) * ring.slots();
-    let copies = wanted.div_ceil(events.len()) as u32;
+    let copies = u32::try_from(wanted.div_ceil(events.len()))?;
     let mut out = Writer::create(
         &PathBuf::from(output),
         &Header {
@@ -74,7 +74,7 @@ fn main() -> Result<()> {
             elf: header.elf,
         },
     )?;
-    let mut written = 0usize;
+    let mut written = 0u32;
     let mut cycles = 0u32;
     for copy in 0..copies {
         let shift = copy * period;
@@ -104,7 +104,7 @@ fn main() -> Result<()> {
             }
             // Bursts of 500 events 100 to 200 cycles apart, then 500 events
             // 5,000 to 10,000 apart: QEMU's cycle counter stays at zero.
-            let spread = (written as u32).wrapping_mul(2_654_435_761) >> 8;
+            let spread = written.wrapping_mul(2_654_435_761) >> 8;
             let gap = if (written / 500).is_multiple_of(2) {
                 100 + spread % 100
             } else {

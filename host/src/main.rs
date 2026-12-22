@@ -1,6 +1,6 @@
 //! Kymo command line.
 
-use kymo::model::{Element, Trace};
+use kymo::model::{Element, Trace, cycles_at};
 use kymo::target::{self, Backend, Connection, Result};
 use kymo::{capture, check, decode, events, meaning, record, snapshot, stats, swo};
 use std::path::{Path, PathBuf};
@@ -450,7 +450,7 @@ fn report(copy: &str, window: &Window, worst: usize) -> Result<stats::Report> {
         let hz = trace
             .frequency
             .ok_or("--from and --to are in seconds: give the capture's frequency with --clock")?;
-        Ok(Some(origin.unwrap_or(0) + (seconds * hz).round() as i64))
+        Ok(Some(cycles_at(origin.unwrap_or(0), seconds, hz)?))
     };
     let range = stats::Range {
         from: cycles(from)?,

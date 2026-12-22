@@ -9,7 +9,7 @@ use gimli::DwAte;
 use std::collections::BTreeMap;
 
 /// The length of a task's name, configMAX_TASK_NAME_LEN.
-const NAME: u64 = 16;
+const NAME: u32 = 16;
 
 /// The adapter's events, their fields 4-byte words but `name`.
 const HOOKS: [(&str, &[&str]); 23] = [
@@ -47,7 +47,7 @@ fn catalogue() -> Catalogue {
             .enumerate()
             .map(|(n, &name)| EventField {
                 name: name.to_owned(),
-                offset: 4 * n as u64,
+                offset: 4 * n as u32,
                 ty: Type {
                     name: name.to_owned(),
                     size: Some(if name == "name" { NAME } else { 4 }),

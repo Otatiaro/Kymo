@@ -89,7 +89,8 @@ impl Layout {
         }
         let returns = field("returns")?;
         match &returns.ty.kind {
-            Kind::Array(element, lengths) if element.size == Some(4) && lengths[..] == [RETURNS as u64] => {}
+            Kind::Array(element, lengths)
+                if element.size == Some(4) && lengths.iter().map(|&length| length as usize).eq([RETURNS]) => {}
             _ => return Err(format!("{}: returns is not {RETURNS} words", event.name).into()),
         }
         Ok(Self {

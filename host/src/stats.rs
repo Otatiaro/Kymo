@@ -31,7 +31,7 @@
 
 use crate::events::{self, Catalogue};
 use crate::load::Covered;
-use crate::model::{Edge, Element, Trace};
+use crate::model::{Edge, Element, Trace, nearest};
 use crate::target::Result;
 use crate::values::{self, Curve, Number, Values};
 use crate::{durations, meaning};
@@ -223,9 +223,10 @@ fn histogram(sorted: &[i64]) -> Histogram {
         }
     }
     let first = min.div_euclid(width) * width;
-    let mut counts = vec![0; (max.div_euclid(width) - min.div_euclid(width) + 1) as usize];
-    for value in sorted {
-        counts[(value.div_euclid(width) - min.div_euclid(width)) as usize] += 1;
+    let bin = |value: i64| usize::try_from(value.div_euclid(width) - min.div_euclid(width)).expect("sorted values");
+    let mut counts = vec![0; bin(max) + 1];
+    for &value in sorted {
+        counts[bin(value)] += 1;
     }
     Histogram { width, first, counts }
 }
@@ -682,7 +683,7 @@ pub fn text(report: &Report) -> Vec<String> {
                 value(distribution.p99),
                 value(distribution.max.value),
                 at(&distribution.max),
-                value(distribution.mean.round() as i64),
+                value(nearest(distribution.mean)),
             );
         }
         if let Some(jitter) = group.jitter() {

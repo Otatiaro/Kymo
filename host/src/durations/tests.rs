@@ -36,7 +36,7 @@ fn catalogue() -> Catalogue {
             let event = Event {
                 id,
                 name: name.to_owned(),
-                size: 4 * fields.len() as u64,
+                size: 4 * fields.len() as u32,
                 fields,
                 text: None,
             };

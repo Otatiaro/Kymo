@@ -8,7 +8,7 @@
 //! highest value the column shows: the step that enters it and the samples
 //! in it. A peak of a single sample stays visible at any zoom.
 
-use crate::timeline::View;
+use crate::timeline::{View, position};
 use kymo::events::Catalogue;
 use kymo::model::Element;
 use kymo::swo::Watched;
@@ -220,7 +220,7 @@ pub(crate) struct Drawn {
 pub(crate) fn drawn(samples: &[Sample], end: i64, view: &View) -> Drawn {
     let column = |cycles: i64| view.column(cycles);
     let left = view.left.floor();
-    let right = view.left + view.width as f32;
+    let right = view.right();
     let first = samples.partition_point(|sample| column(sample.cycles) < left);
     let stop = samples.partition_point(|sample| column(sample.cycles) < right);
     // The step a sample starts: its value and the last column it reaches.
@@ -273,7 +273,7 @@ pub(crate) fn edge(value: f64) -> String {
     if value.fract() == 0.0 && value.abs() < 1e15 {
         return format!("{value:.0}");
     }
-    let digits = (5 - value.abs().log10().floor() as i32).clamp(0, 12) as usize;
+    let digits = position((5.0 - value.abs().log10().floor()).min(12.0));
     let text = format!("{value:.digits$}");
     let text = text.trim_end_matches('0').trim_end_matches('.');
     text.to_owned()

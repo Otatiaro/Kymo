@@ -287,7 +287,7 @@ fn each_column_spans_the_step_entering_it_and_its_samples() {
             .flat_map(|bar| (bar.from as i32..bar.to as i32).map(|x| (x as f32, bar.low, bar.high)))
             .collect();
         let mut expected = Vec::new();
-        let right = view.left + view.width as f32;
+        let right = view.right();
         let mut x = view.left;
         while x < right {
             let held = samples

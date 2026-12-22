@@ -427,7 +427,7 @@ fn the_pointer_reads_the_piece_drawn_on_top() {
             .layers()
             .map(|(layer, spans)| (layer, spans.bands(&view)))
             .collect();
-        let right = view.left + view.width as f32;
+        let right = view.right();
         let mut x = view.left;
         while x < right {
             let top = drawn

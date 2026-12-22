@@ -30,6 +30,31 @@ impl Edge {
     }
 }
 
+/// `value` rounded to the nearest integer; past 64 bits, the furthest one.
+pub fn nearest(value: f64) -> i64 {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "no conversion but `as` goes from f64 to i64; it saturates"
+    )]
+    let nearest = value.round() as i64;
+    nearest
+}
+
+/// The most cycles a time given in seconds may be from the first event:
+/// decades at any clock, and far enough from 64 bits for ranges to be counted.
+const FURTHEST: f64 = (1u64 << 60) as f64;
+
+/// The cycles of the instant `seconds` after `origin`, the first event's, at
+/// `hz`.
+pub fn cycles_at(origin: i64, seconds: f64, hz: f64) -> std::result::Result<i64, String> {
+    let cycles = seconds * hz;
+    if cycles.abs() < FURTHEST {
+        Ok(origin + nearest(cycles))
+    } else {
+        Err(format!("{seconds} s is past what a capture holds"))
+    }
+}
+
 /// A capture, read back.
 pub struct Trace<'a> {
     /// The first index recorded.
@@ -158,7 +183,7 @@ impl<'a> Trace<'a> {
         self.elements
             .iter()
             .fold((0, 0), |(taken, lost), element| match element {
-                Element::Event { event, .. } => (taken + decode::slots_for(event.event.size), lost),
+                Element::Event { event, .. } => (taken + u64::from(decode::slots_for(event.event.size)), lost),
                 Element::Lost { from, to } => (taken, lost + u64::from(to.wrapping_sub(*from))),
                 Element::Suspect { .. } => (taken, lost),
             })

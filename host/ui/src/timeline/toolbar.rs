@@ -5,6 +5,7 @@ use super::view::widest;
 use super::{Timeline, times};
 use crate::values::Values;
 use eframe::egui;
+use kymo::model::nearest;
 
 impl Timeline {
     /// The toolbar's controls in a row, wrapped onto a second one in a
@@ -89,13 +90,13 @@ impl Timeline {
         } else {
             0
         };
-        let long = times::short(widest.ceil() as i64, self.frequency())
+        let long = times::short(nearest(widest.ceil()), self.frequency())
             .chars()
             .count()
             .max(finer);
         (
             move |cycles: f64| format!("{:>width$}", self.time(cycles)),
-            move |cycles: f64| format!("{:>long$}", times::short(cycles.round() as i64, self.frequency())),
+            move |cycles: f64| format!("{:>long$}", times::short(nearest(cycles), self.frequency())),
         )
     }
 

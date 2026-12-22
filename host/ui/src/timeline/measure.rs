@@ -1,4 +1,4 @@
-use super::{NARROWEST, Timeline};
+use super::{NARROWEST, Timeline, position};
 use eframe::egui;
 use std::time::Instant;
 
@@ -50,7 +50,7 @@ impl Timeline {
                 let column = |n: usize| {
                     let mut sorted: Vec<f64> = samples.iter().map(|sample| sample[n]).collect();
                     sorted.sort_by(f64::total_cmp);
-                    let at = |q: f64| sorted[((sorted.len() - 1) as f64 * q).round() as usize];
+                    let at = |q: f64| sorted[position(((sorted.len() - 1) as f64 * q).round())];
                     format!("median {:.2} p99 {:.2} max {:.2}", at(0.5), at(0.99), at(1.0))
                 };
                 println!(

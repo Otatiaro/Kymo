@@ -265,7 +265,7 @@ impl Target for StLinkTarget {
     }
 
     fn read_words(&mut self, address: u32, words: &mut [u32]) -> Result<()> {
-        let size = (words.len() * 4) as c_uint;
+        let size = c_uint::try_from(words.len() * 4)?;
         let mut data: *mut u8 = std::ptr::null_mut();
         // SAFETY: on success the library allocates `size` bytes at `data`,
         // released with its own free.

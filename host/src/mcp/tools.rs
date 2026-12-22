@@ -2,7 +2,7 @@
 
 use super::{Captures, Instant, Loaded, Options};
 use crate::meaning::{Edge, Meaning, Span};
-use crate::model::Element;
+use crate::model::{Element, nearest};
 use crate::words::Words;
 use crate::{check, durations, events, intervals, meaning, record, stats};
 use serde_json::{Map, Value, json};
@@ -1303,7 +1303,7 @@ fn intervals(captures: &mut Captures, arguments: &Arguments) -> Result<String, S
         distribution.mean,
         loaded.trace.frequency.map_or_else(String::new, |_| format!(
             " ({})",
-            stats::duration(distribution.mean.round() as i64, loaded.trace.frequency)
+            stats::duration(nearest(distribution.mean), loaded.trace.frequency)
         ))
     ));
     lines.push("worst:".to_owned());

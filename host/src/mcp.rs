@@ -18,8 +18,9 @@ mod tools;
 
 use crate::capture;
 use crate::events::{self, Catalogue};
-use crate::model::{Element, Trace};
+use crate::model::{Element, Trace, cycles_at};
 use crate::target;
+use crate::wire::index_after;
 use serde_json::{Map, Value, json};
 use std::collections::VecDeque;
 use std::io::{BufRead, Write};
@@ -415,7 +416,7 @@ impl Loaded {
             .trace
             .frequency
             .ok_or("a time needs the capture's frequency: give the clock, in hertz")?;
-        Ok(self.origin.unwrap_or(0) + (seconds * hz).round() as i64)
+        cycles_at(self.origin.unwrap_or(0), seconds, hz)
     }
 
     /// The position of the first element at or after `at`.
@@ -459,7 +460,7 @@ impl Loaded {
 
     /// The index an element is given by, to go on from it.
     fn index(&self, position: usize) -> u32 {
-        self.trace.first.wrapping_add(self.places[position] as u32)
+        index_after(self.trace.first, self.places[position])
     }
 
     /// Whether the elements at `left` and `right` share their place.

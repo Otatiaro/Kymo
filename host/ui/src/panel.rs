@@ -8,7 +8,7 @@ use crate::timeline::{counted, grouped};
 use eframe::egui;
 use egui_extras::{Column as Size, TableBuilder};
 use kymo::load::Covered;
-use kymo::model::Trace;
+use kymo::model::{Trace, nearest};
 use kymo::stats::{self, Group, Instance, Point, Range, Report};
 use std::collections::HashMap;
 
@@ -399,7 +399,7 @@ fn sorted(group: &Group, column: Column) -> Option<i64> {
         Column::Excluded => Some((group.excluded_loss + group.excluded_suspect) as i64),
         Column::Min => distribution.map(|distribution| distribution.min.value),
         Column::P50 => distribution.map(|distribution| distribution.p50),
-        Column::Mean => distribution.map(|distribution| distribution.mean.round() as i64),
+        Column::Mean => distribution.map(|distribution| nearest(distribution.mean)),
         Column::P99 => distribution.map(|distribution| distribution.p99),
         Column::Max => distribution.map(|distribution| distribution.max.value),
         Column::Total | Column::Share => distribution

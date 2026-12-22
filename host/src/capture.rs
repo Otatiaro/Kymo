@@ -34,6 +34,7 @@
 //! it reads back up to its last whole record, and says where it was cut.
 
 use crate::target::Result;
+use crate::wire::index_after;
 use std::fs::File;
 use std::io::{BufWriter, Write};
 use std::path::Path;
@@ -346,7 +347,7 @@ pub fn read(bytes: &[u8]) -> Result<Capture<'_>> {
                 return Err(format!("event {index} has no slot in the capture").into());
             }
             Record::Event { index, slots } => {
-                next = index.wrapping_add((slots.len() / SLOT_BYTES) as u32);
+                next = index_after(index, (slots.len() / SLOT_BYTES) as u64);
             }
             Record::Lost { to, .. } => next = to,
             Record::End { .. } => {

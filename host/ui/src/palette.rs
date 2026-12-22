@@ -71,7 +71,7 @@ impl Shade {
     }
 
     fn from(hash: u64) -> Self {
-        Self((hash % Self::COUNT as u64) as usize)
+        Self(usize::try_from(hash % Self::COUNT as u64).expect("below COUNT"))
     }
 }
 

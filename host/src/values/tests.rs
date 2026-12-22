@@ -6,7 +6,7 @@ use crate::stats::{self, Range};
 use crate::symbols::Symbols;
 use gimli::DwAte;
 
-fn base(name: &str, size: u64, encoding: DwAte) -> Type {
+fn base(name: &str, size: u32, encoding: DwAte) -> Type {
     Type {
         name: name.to_owned(),
         size: Some(size),
@@ -14,7 +14,7 @@ fn base(name: &str, size: u64, encoding: DwAte) -> Type {
     }
 }
 
-fn field(name: &str, offset: u64, ty: Type) -> Field {
+fn field(name: &str, offset: u32, ty: Type) -> Field {
     Field {
         name: name.to_owned(),
         offset,

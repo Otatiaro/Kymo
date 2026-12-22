@@ -40,7 +40,8 @@ pub(crate) struct Spec {
     pub alternate: bool,
     pub zero: bool,
     pub width: usize,
-    pub precision: Option<usize>,
+    /// Rust formats no more digits than a `u16` counts.
+    pub precision: Option<u16>,
     pub ty: Option<char>,
 }
 
@@ -166,7 +167,9 @@ impl Spec {
                 return Err("a precision from another field is not supported".to_owned());
             }
             let (precision, after) = number(after)?;
-            spec.precision = Some(precision.ok_or("a precision without digits")?);
+            let precision = precision.ok_or("a precision without digits")?;
+            let precision = u16::try_from(precision).map_err(|_| format!("{precision} is too large"))?;
+            spec.precision = Some(precision);
             rest = after;
         }
         if rest.starts_with('L') {
@@ -243,11 +246,11 @@ impl Spec {
             Value::Bool(b) if self.integral() => self.integer(out, i128::from(b)),
             Value::Bool(b) if self.ty == Some('c') => self.pad(out, &char::from(u8::from(b)).to_string(), Align::Left),
             Value::Bool(b) => self.pad(out, if b { "true" } else { "false" }, Align::Left),
-            Value::F32(x) => self.float(out, f64::from(x), true),
-            Value::F64(x) => self.float(out, x, false),
+            Value::F32(x) => self.float(out, f64::from(x), Some(x)),
+            Value::F64(x) => self.float(out, x, None),
             Value::Str(text) => {
                 let text = match self.precision {
-                    Some(limit) => text.chars().take(limit).collect(),
+                    Some(limit) => text.chars().take(usize::from(limit)).collect(),
                     None => text.to_owned(),
                 };
                 self.pad(out, &text, Align::Left);
@@ -280,7 +283,7 @@ impl Spec {
         self.number(out, &text, lead, true);
     }
 
-    fn float(&self, out: &mut String, x: f64, single: bool) {
+    fn float(&self, out: &mut String, x: f64, single: Option<f32>) {
         let upper = matches!(self.ty, Some('E' | 'F' | 'G'));
         let sign = self.sign_of(x.is_sign_negative());
         let magnitude = x.abs();
@@ -290,7 +293,7 @@ impl Spec {
             "inf".to_owned()
         } else {
             match (self.ty, self.precision) {
-                (None, None) => shortest(magnitude, single, self.alternate),
+                (None, None) => shortest(magnitude, single.map(f32::abs), self.alternate),
                 (None, Some(p)) => general(magnitude, p, self.alternate),
                 (Some('e' | 'E'), p) => scientific(magnitude, p.unwrap_or(6), self.alternate),
                 (Some('f' | 'F'), p) => fixed(magnitude, p.unwrap_or(6), self.alternate),
@@ -387,8 +390,8 @@ fn with_point(mantissa: &str, alternate: bool) -> String {
 
 /// `x` in scientific notation with `precision` digits after the point,
 /// rounded correctly: `std::to_chars` with `chars_format::scientific`.
-fn scientific(x: f64, precision: usize, alternate: bool) -> String {
-    let text = format!("{x:.precision$e}");
+fn scientific(x: f64, precision: u16, alternate: bool) -> String {
+    let text = format!("{x:.*e}", usize::from(precision));
     let (mantissa, exponent) = split_exponent(&text);
     let mut out = with_point(mantissa, alternate);
     c_exponent(&mut out, exponent);
@@ -396,18 +399,19 @@ fn scientific(x: f64, precision: usize, alternate: bool) -> String {
 }
 
 /// `x` with `precision` digits after the point: `chars_format::fixed`.
-fn fixed(x: f64, precision: usize, alternate: bool) -> String {
-    with_point(&format!("{x:.precision$}"), alternate)
+fn fixed(x: f64, precision: u16, alternate: bool) -> String {
+    with_point(&format!("{x:.*}", usize::from(precision)), alternate)
 }
 
 /// `x` with `precision` significant digits, in fixed or scientific notation
 /// as its exponent decides, trailing zeros removed unless `alternate`:
 /// `chars_format::general`, which is C's `%g`.
-fn general(x: f64, precision: usize, alternate: bool) -> String {
+fn general(x: f64, precision: u16, alternate: bool) -> String {
     let precision = precision.max(1);
-    let (_, exponent) = split_exponent(&format!("{x:.*e}", precision - 1));
-    let text = if exponent < precision as i32 && exponent >= -4 {
-        fixed(x, (precision as i32 - 1 - exponent) as usize, alternate)
+    let (_, exponent) = split_exponent(&format!("{x:.*e}", usize::from(precision - 1)));
+    let after = i32::from(precision) - 1 - exponent;
+    let text = if after >= 0 && exponent >= -4 {
+        fixed(x, u16::try_from(after).unwrap_or(u16::MAX), alternate)
     } else {
         scientific(x, precision - 1, alternate)
     };
@@ -429,14 +433,14 @@ fn general(x: f64, precision: usize, alternate: bool) -> String {
     }
 }
 
-/// The shortest text that reads back as `x` (as a `float` when `single`), in
-/// fixed notation unless scientific is shorter: `std::to_chars` without a
-/// format, what `std::format` writes with neither type nor precision.
-fn shortest(x: f64, single: bool, alternate: bool) -> String {
-    let text = if single {
-        format!("{:e}", x as f32)
-    } else {
-        format!("{x:e}")
+/// The shortest text that reads back as `x`, as the `float` it was when
+/// `single` gives it, in fixed notation unless scientific is shorter:
+/// `std::to_chars` without a format, what `std::format` writes with neither
+/// type nor precision.
+fn shortest(x: f64, single: Option<f32>, alternate: bool) -> String {
+    let text = match single {
+        Some(single) => format!("{single:e}"),
+        None => format!("{x:e}"),
     };
     let (mantissa, exponent) = split_exponent(&text);
     let digits: String = mantissa.chars().filter(char::is_ascii_digit).collect();

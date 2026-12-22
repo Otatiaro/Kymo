@@ -19,6 +19,9 @@ license = "MIT"
 [workspace.lints.rust]
 unreachable_pub = "warn"
 
+[workspace.lints.clippy]
+cast_possible_truncation = "warn"
+
 [lints]
 workspace = true
 

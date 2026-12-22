@@ -109,7 +109,8 @@ fn packet(bytes: &[u8]) -> Option<(Packet, usize)> {
     }
     let size = header & 0b11;
     if size != 0 {
-        let length = usize::from(1u8 << (size - 1));
+        let size = 1u8 << (size - 1);
+        let length = usize::from(size);
         let payload = bytes.get(1..=length)?;
         let value = payload
             .iter()
@@ -122,7 +123,7 @@ fn packet(bytes: &[u8]) -> Option<(Packet, usize)> {
                 comparator: (id >> 1) & 0b11,
                 write: id & 1 != 0,
                 value,
-                size: length as u8,
+                size,
             }
         } else if header & 0b100 != 0 && id == EXCEPTION_TRACE && length == EXCEPTION_SIZE {
             // The number's low eight bits, then its ninth in bit 0 and the
@@ -144,7 +145,7 @@ fn packet(bytes: &[u8]) -> Option<(Packet, usize)> {
                 _ => Packet::Malformed,
             }
         } else if header & 0b100 != 0 && id == EVENT_COUNTER && length == 1 {
-            Packet::Counter { wrapped: value as u8 }
+            Packet::Counter { wrapped: payload[0] }
         } else {
             Packet::Source
         };

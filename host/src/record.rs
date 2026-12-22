@@ -651,7 +651,7 @@ impl<'a> Recorder<'a> {
             .events
             .get(&type_id)
             .ok_or_else(|| format!("event {index}: type id {type_id} is not in the image"))?;
-        Ok(decode::slots_for(event.size) as u32)
+        Ok(decode::slots_for(event.size))
     }
 
     /// Whether a writer may still write to a slot of the `count`-slot event at `index`.
@@ -703,7 +703,7 @@ impl<'a> Recorder<'a> {
             danger.credit -= taken;
             writers -= taken;
         }
-        let taken = writers.min(self.late.len() as u32);
+        let taken = u32::try_from(self.late.len()).map_or(writers, |late| writers.min(late));
         self.late.drain(..taken as usize);
         writers -= taken;
         if writers > 0 {
@@ -874,7 +874,7 @@ fn put_back_dwt_ctrl(target: &mut dyn Target, address: u32) -> Result<()> {
 fn now_ns() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |time| time.as_nanos() as u64)
+        .map_or(0, |time| u64::try_from(time.as_nanos()).unwrap_or(u64::MAX))
 }
 
 /// `kymo record --swo-only`: reads SWO alone, not the ring, until Enter is

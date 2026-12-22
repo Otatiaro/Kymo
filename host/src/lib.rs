@@ -2,6 +2,9 @@
 //! the trace ring of a running target through a debug probe, keeps captures,
 //! and decodes them. The `kymo` command line is built on it.
 
+// Tests cast small values of their own; the build without them checks the rest.
+#![cfg_attr(test, allow(clippy::cast_possible_truncation))]
+
 pub mod capture;
 pub mod check;
 mod code;

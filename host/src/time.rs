@@ -17,6 +17,7 @@
 //! slope over 20 ms counts the turns: a silence longer than half a turn
 //! before the events span 20 ms is not told from a shorter one.
 
+use crate::model::nearest;
 use std::collections::VecDeque;
 
 /// One turn of the 32-bit counter.
@@ -159,7 +160,7 @@ impl Timeline {
                     (Some(hz), Some(now), Some(then)) => ((now - then) * hz / 1e9 - delta as f64) / TURN,
                     _ => 0.0,
                 };
-                last.cycles + delta + ((turns.round() as i64) << 32)
+                last.cycles + delta + (nearest(turns) << 32)
             }
         };
         if let Some(host) = host {

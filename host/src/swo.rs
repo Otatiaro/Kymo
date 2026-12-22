@@ -44,7 +44,7 @@ use crate::capture::Dwt;
 use crate::events::{Catalogue, Pointee, Ring};
 use crate::itm::{self, Function, Packet};
 use crate::load::Covered;
-use crate::model::{Edge, Element};
+use crate::model::{Edge, Element, nearest};
 use crate::values::{Curve, Reading, Sampled};
 use std::collections::HashMap;
 
@@ -83,10 +83,8 @@ fn watches(dwt: &Dwt) -> Vec<Watch> {
     }
     let armv8m = dwt.devarch & 0xffff == ARMV8M;
     let count = ((dwt.ctrl >> 28) as usize).min(NAMED);
-    dwt.comparators
-        .iter()
-        .take(count)
-        .enumerate()
+    (0u8..)
+        .zip(dwt.comparators.iter().take(count))
         .filter_map(|(n, comparator)| {
             let function = comparator.function;
             let log2 = if armv8m {
@@ -96,7 +94,7 @@ fn watches(dwt: &Dwt) -> Vec<Watch> {
                 (function & 0xf == WRITE_VALUE).then_some(comparator.mask)
             }?;
             (log2 <= 2).then(|| Watch {
-                comparator: n as u8,
+                comparator: n,
                 address: comparator.comp,
                 size: 1 << log2,
             })
@@ -718,9 +716,9 @@ fn place(ticked: &mut Ticked, period: i64, points: &[Vec<(i64, u64)>], clock: Op
             (Some(slope), Some(intercepts)) => {
                 let estimate = (intercepts[n] - intercepts[0]) / slope;
                 if ticked.counted {
-                    (estimate / period as f64).round() as i64 * period
+                    nearest(estimate / period as f64) * period
                 } else {
-                    estimate.round() as i64
+                    nearest(estimate)
                 }
             }
             _ => least,

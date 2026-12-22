@@ -155,19 +155,21 @@ fn integers(bytes: &[u8]) -> (u64, i64) {
         .iter()
         .rev()
         .fold(0u64, |value, byte| value << 8 | u64::from(*byte));
-    let shift = 64 - 8 * bytes.len() as u32;
+    let shift = 64 - 8 * bytes.len();
     (unsigned, ((unsigned << shift) as i64) >> shift)
 }
 
 /// The value of a base type at the start of `bytes`.
 fn scalar<'a>(ty: &Type, bytes: &[u8]) -> Value<'a> {
-    let size = ty.size.unwrap_or_default() as usize;
-    let (unsigned, signed) = integers(&bytes[..size]);
+    let bytes = &bytes[..ty.size.unwrap_or_default() as usize];
+    let (unsigned, signed) = integers(bytes);
     match ty.kind {
         Kind::Base(gimli::DW_ATE_boolean) => Value::Bool(unsigned != 0),
-        Kind::Base(gimli::DW_ATE_float) if size == 4 => Value::F32(f32::from_bits(unsigned as u32)),
-        Kind::Base(gimli::DW_ATE_float) => Value::F64(f64::from_bits(unsigned)),
-        _ if is_char(ty) => Value::Char(unsigned as u8),
+        Kind::Base(gimli::DW_ATE_float) => match bytes.try_into() {
+            Ok(bytes) => Value::F32(f32::from_le_bytes(bytes)),
+            Err(_) => Value::F64(f64::from_bits(unsigned)),
+        },
+        _ if is_char(ty) => Value::Char(bytes[0]),
         Kind::Base(gimli::DW_ATE_signed | gimli::DW_ATE_signed_char) => Value::Integer(i128::from(signed)),
         _ => Value::Integer(i128::from(unsigned)),
     }

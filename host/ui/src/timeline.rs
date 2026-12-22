@@ -30,7 +30,7 @@ mod words;
 pub(crate) use status::counted;
 pub(crate) use times::grouped;
 pub(crate) use toolbar::theme_menu;
-pub(crate) use view::View;
+pub(crate) use view::{View, position};
 
 use crate::durations::Durations;
 use crate::filter::Filter;
@@ -43,7 +43,7 @@ use crate::values::Values;
 use eframe::egui;
 use kymo::events::{Catalogue, Kind};
 pub(crate) use kymo::mcp::Instant;
-use kymo::model::Trace;
+use kymo::model::{Trace, cycles_at, nearest};
 use kymo::stats;
 use kymo::target::Result;
 use list::Tab;
@@ -682,7 +682,7 @@ impl Timeline {
                 let hz = self
                     .frequency()
                     .ok_or("a time needs the capture's frequency: give --clock, or an event's index (#1234)")?;
-                Ok(self.origin() + (seconds * hz).round() as i64)
+                Ok(cycles_at(self.origin(), seconds, hz)?)
             }
         }
     }
@@ -728,10 +728,7 @@ impl Timeline {
     fn range(&self) -> stats::Range {
         let (from, to) = self.selection.unwrap_or_else(|| {
             let origin = self.origin() as f64;
-            (
-                (origin + self.start).round() as i64,
-                (origin + self.start + self.span).round() as i64,
-            )
+            (nearest(origin + self.start), nearest(origin + self.start + self.span))
         });
         stats::Range {
             from: Some(from),

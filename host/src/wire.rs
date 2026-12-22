@@ -18,9 +18,9 @@ pub(crate) const SLOTS_OFFSET: u32 = 8;
 /// Bytes in a slot.
 pub(crate) const SLOT_BYTES: u32 = 16;
 /// Payload bytes in an event's first slot, after its timestamp.
-pub(crate) const HEAD_PAYLOAD: u64 = 8;
+pub(crate) const HEAD_PAYLOAD: u32 = 8;
 /// Payload bytes in each following slot.
-pub(crate) const TAIL_PAYLOAD: u64 = 12;
+pub(crate) const TAIL_PAYLOAD: u32 = 12;
 /// A header's type id.
 pub(crate) const TYPE_MASK: u32 = 0xffff;
 /// A header's bit marking an event's first slot.
@@ -37,6 +37,11 @@ pub(crate) fn type_id(header: u32) -> u16 {
 /// The lap a header holds.
 pub(crate) fn lap_of(header: u32) -> u32 {
     header >> LAP_SHIFT
+}
+
+/// The index `slots` slots after `index`: indexes wrap at 2^32.
+pub(crate) fn index_after(index: u32, slots: u64) -> u32 {
+    index.wrapping_add((slots & 0xffff_ffff) as u32)
 }
 
 impl Ring {
@@ -57,7 +62,7 @@ impl Ring {
 
     /// The slots of `bytes`, a copy of the whole ring.
     pub(crate) fn slots_of<'a>(&self, bytes: &'a [u8]) -> &'a [u8] {
-        &bytes[SLOTS_OFFSET as usize..self.size() as usize]
+        &bytes[SLOTS_OFFSET as usize..][..(self.slots() * SLOT_BYTES) as usize]
     }
 
     /// The first index of the last lap below `write_index`: 0 while the ring

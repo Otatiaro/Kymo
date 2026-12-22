@@ -42,7 +42,7 @@ impl Spans {
     /// columns of its start to that of its end.
     pub(crate) fn bands(&self, view: &View) -> Vec<Band> {
         let column = |cycles: i64| view.column(cycles);
-        let right = view.left + view.width as f32;
+        let right = view.right();
         // The spans in view: ending in a column of the view or past it, and
         // starting in one or before it.
         let mut n = self.to.partition_point(|&to| column(to) < view.left);
@@ -88,7 +88,7 @@ impl Spans {
 
     /// How many spans `view` shows, as `bands` finds them.
     pub(crate) fn count(&self, view: &View) -> usize {
-        let right = view.left + view.width as f32;
+        let right = view.right();
         let n = self.to.partition_point(|&to| view.column(to) < view.left);
         self.from
             .partition_point(|&from| view.column(from) < right)
@@ -194,7 +194,7 @@ mod tests {
                 left: 260.0,
                 width: 100.0 + (random(&mut state) % 1500) as f64,
             };
-            let right = view.left + view.width as f32;
+            let right = view.right();
             let column = |cycles: i64| view.x((cycles - view.origin) as f64).floor();
             let place = |which: usize| (which - 1) / 3;
             let mut expected: Vec<f32> = placed

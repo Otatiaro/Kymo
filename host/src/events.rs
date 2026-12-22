@@ -33,7 +33,7 @@ const RING_PREFIX: &str = "kymo::ring<";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Type {
     pub name: String,
-    pub size: Option<u64>,
+    pub size: Option<u32>,
     pub kind: Kind,
 }
 
@@ -45,7 +45,7 @@ pub enum Kind {
     Enum(Vec<(i64, String)>),
     Pointer(Pointee),
     /// An array, by the length of each dimension.
-    Array(Box<Type>, Vec<u64>),
+    Array(Box<Type>, Vec<u32>),
     /// A `std::chrono::duration`, or a `time_point` by its duration since its
     /// clock's epoch: the count's type, and the seconds one count lasts as a
     /// ratio, numerator then denominator.
@@ -68,7 +68,7 @@ pub enum Pointee {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Field {
     pub name: String,
-    pub offset: u64,
+    pub offset: u32,
     pub ty: Type,
 }
 
@@ -76,7 +76,7 @@ pub struct Field {
 pub struct Event {
     pub id: u16,
     pub name: String,
-    pub size: u64,
+    pub size: u32,
     pub fields: Vec<Field>,
     /// The text the type declares, `kymo_text` (text.rs).
     pub text: Option<Text>,
@@ -134,10 +134,10 @@ impl Ring {
         if slots < 2 || !slots.is_power_of_two() {
             return Err(format!("{name}: a ring of {slots} slots, not a power of two from 2 up").into());
         }
-        // An address past 32 bits is cut here, and refused below.
+        // An address past 32 bits is refused below.
         let ring = Self {
             name,
-            address: address as u32,
+            address: u32::try_from(address).unwrap_or(u32::MAX),
             slots,
         };
         if address.saturating_add(ring.size()) > 1 << 32 {
@@ -266,10 +266,12 @@ pub fn parse(data: &[u8], image: &str) -> Result<Catalogue> {
                     .ok_or_else(|| format!("{name}: no member {DURATION_EVENT}"))?;
                 let (_, inner, text) = layout(&duration.of, id)?;
                 fields.retain(|field| field.name != DURATION_EVENT);
-                fields.extend(inner.into_iter().map(|field| Field {
-                    offset: event + field.offset,
-                    ..field
-                }));
+                for field in inner {
+                    let offset = event
+                        .checked_add(field.offset)
+                        .ok_or_else(|| format!("{name}: {} lies past 32 bits", field.name))?;
+                    fields.push(Field { offset, ..field });
+                }
                 template = text;
             }
             // A text that does not suit the fields is warned of, and the event
@@ -381,7 +383,7 @@ fn type_ids(file: &object::File) -> Result<BTreeMap<u16, String>> {
 
 type Slice<'a> = EndianSlice<'a, RunTimeEndian>;
 /// A structure's size, its data members, and the text it declares.
-type Layout = (u64, Vec<Field>, Option<String>);
+type Layout = (u32, Vec<Field>, Option<String>);
 
 type Unit<'a> = gimli::Unit<Slice<'a>>;
 type Names = HashMap<DebugInfoOffset, String>;
@@ -855,6 +857,18 @@ fn check_layout(ring: &Ring, offsets: [u64; 3], size: u64) -> Result<()> {
     Ok(())
 }
 
+/// A size, an offset or a length the DWARF gives: the target's addresses are
+/// 32 bits, and so are these.
+fn word(value: u64) -> Result<u32> {
+    u32::try_from(value).map_err(|_| format!("{value:#x} in the DWARF: past 32 bits").into())
+}
+
+/// The length of the array dimension whose last index is `upper`: GCC gives
+/// a pointed-to array of no element an `upper` of -1, unsigned in 32 bits.
+fn length(upper: u64) -> Result<u32> {
+    Ok(word(upper)?.wrapping_add(1))
+}
+
 /// The size, the data members and the text of the structure at `offset`.
 fn record(dwarf: &gimli::Dwarf<Slice>, unit: &Unit, names: &Names, offset: UnitOffset) -> Result<Layout> {
     let entry = unit.entry(offset)?;
@@ -862,6 +876,7 @@ fn record(dwarf: &gimli::Dwarf<Slice>, unit: &Unit, names: &Names, offset: UnitO
         .attr_value(gimli::DW_AT_byte_size)
         .and_then(|value| value.udata_value())
         .ok_or("a structure without a size")?;
+    let size = word(size)?;
     let mut fields = Vec::new();
     let mut template = None;
     let mut tree = unit.entries_tree(Some(offset))?;
@@ -887,9 +902,11 @@ fn record(dwarf: &gimli::Dwarf<Slice>, unit: &Unit, names: &Names, offset: UnitO
             return Err(format!("{name}: bit-fields are not supported").into());
         }
         let offset = match member.attr_value(gimli::DW_AT_data_member_location) {
-            Some(value) => value
-                .udata_value()
-                .ok_or_else(|| format!("{name}: offset is not a constant"))?,
+            Some(value) => word(
+                value
+                    .udata_value()
+                    .ok_or_else(|| format!("{name}: offset is not a constant"))?,
+            )?,
             None => 0,
         };
         let type_offset = type_of(member)?.ok_or_else(|| format!("{name}: no type"))?;
@@ -947,9 +964,11 @@ fn describe(
     };
     let own_size = entry
         .attr_value(gimli::DW_AT_byte_size)
-        .and_then(|value| value.udata_value());
+        .and_then(|value| value.udata_value())
+        .map(word)
+        .transpose()?;
     let inner = type_of(&entry)?;
-    let address_size = u64::from(unit.encoding().address_size);
+    let address_size = u32::from(unit.encoding().address_size);
     let unnamed = || name.clone().unwrap_or_else(|| "<unnamed>".to_owned());
     Ok(match entry.tag() {
         gimli::DW_TAG_const_type | gimli::DW_TAG_volatile_type => {
@@ -1014,8 +1033,8 @@ fn describe(
                         .attr_value(gimli::DW_AT_upper_bound)
                         .and_then(|value| value.udata_value()),
                 ) {
-                    (Some(count), _) => lengths.push(count),
-                    (None, Some(upper)) => lengths.push(upper + 1),
+                    (Some(count), _) => lengths.push(word(count)?),
+                    (None, Some(upper)) => lengths.push(length(upper)?),
                     (None, None) => {
                         known = false;
                         lengths.push(0);
@@ -1029,7 +1048,14 @@ fn describe(
             let size = element
                 .size
                 .filter(|_| known)
-                .map(|size| size * lengths.iter().product::<u64>());
+                .map(|size| {
+                    word(
+                        lengths
+                            .iter()
+                            .fold(u64::from(size), |size, &length| size.saturating_mul(u64::from(length))),
+                    )
+                })
+                .transpose()?;
             let kind = if known {
                 Kind::Array(Box::new(element.clone()), lengths)
             } else {
@@ -1115,7 +1141,7 @@ fn describe(
 /// one: a single member, `_M_elems` (libstdc++) or `__elems_` (libc++), a C
 /// array that fills it. An empty `std::array` holds no C array and stays a
 /// structure.
-fn standard_array(qualified: Option<&String>, size: u64, fields: &[Field]) -> Option<Kind> {
+fn standard_array(qualified: Option<&String>, size: u32, fields: &[Field]) -> Option<Kind> {
     if !standard(qualified?)?.starts_with("array<") {
         return None;
     }
@@ -1130,7 +1156,7 @@ fn standard_array(qualified: Option<&String>, size: u64, fields: &[Field]) -> Op
 /// the count, `__r` (libstdc++) or `__rep_` (libc++), an integer; the
 /// duration of a time point, `__d` or `__d_`. The period is read from the
 /// duration's name, `ratio<1, 1000>` and the like.
-fn standard_chrono(qualified: Option<&String>, size: u64, fields: &[Field]) -> Option<Kind> {
+fn standard_chrono(qualified: Option<&String>, size: u32, fields: &[Field]) -> Option<Kind> {
     let name = standard(qualified?)?.strip_prefix("chrono::")?;
     if name.starts_with("duration<") {
         let rep = match only_member(size, fields, &["__r", "__rep_"])? {
@@ -1174,7 +1200,7 @@ fn standard(qualified: &str) -> Option<&str> {
 
 /// The kind of the single member of a structure of `size` bytes, when it
 /// fills it and has one of the `names`.
-fn only_member<'a>(size: u64, fields: &'a [Field], names: &[&str]) -> Option<&'a Kind> {
+fn only_member<'a>(size: u32, fields: &'a [Field], names: &[&str]) -> Option<&'a Kind> {
     let [field] = fields else {
         return None;
     };
@@ -1232,7 +1258,7 @@ mod tests {
         }
     }
 
-    fn base(encoding: gimli::DwAte, size: u64) -> Type {
+    fn base(encoding: gimli::DwAte, size: u32) -> Type {
         Type {
             name: "long long int".to_owned(),
             size: Some(size),
@@ -1273,6 +1299,13 @@ mod tests {
                 "{refused}"
             );
         }
+    }
+
+    #[test]
+    fn an_array_bounded_by_minus_one_has_no_element() {
+        assert_eq!(length(7).unwrap(), 8);
+        assert_eq!(length(0xffff_ffff).unwrap(), 0);
+        assert!(length(1 << 32).is_err());
     }
 
     #[test]

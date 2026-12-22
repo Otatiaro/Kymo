@@ -320,7 +320,7 @@ fn catalogue() -> Catalogue {
                     Event {
                         id,
                         name: format!("type{id}"),
-                        size: u64::from(size),
+                        size,
                         fields: Vec::new(),
                         text: None,
                     },
@@ -1041,7 +1041,7 @@ fn a_capture_reads_back_as_the_recording_yielded_it() {
 /// The slots of an event of type `type_id`.
 fn slots(type_id: u16) -> u32 {
     let size = TYPES.iter().find(|t| t.0 == type_id).expect("a type").1;
-    super::decode::slots_for(u64::from(size)) as u32
+    super::decode::slots_for(size)
 }
 
 fn records_with(preempt: bool, bursts: bool, seeds: u64) {
@@ -1127,7 +1127,7 @@ fn records_with(preempt: bool, bursts: bool, seeds: u64) {
                     assert_eq!(event.index, expected, "seed {seed}: event");
                     previous_lost = false;
                     let written = &target.written[&event.index];
-                    let count = super::decode::slots_for(event.event.size) as u32;
+                    let count = super::decode::slots_for(event.event.size);
                     if event.event.id != written.type_id
                         || event.timestamp != written.timestamp
                         || event.payload != written.payload

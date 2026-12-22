@@ -168,6 +168,7 @@ mod platform {
     fn set(path: &str, name: &str, value: &str) -> Result<()> {
         let path = wide(&format!(r"{CLASSES}\{path}"));
         let (name, value) = (wide(name), wide(value));
+        let size = u32::try_from(size_of_val(&value[..]))?;
         let mut key: HKEY = std::ptr::null_mut();
         // SAFETY: the strings end with a NUL and outlive the calls; the key
         // made is closed before returning.
@@ -196,7 +197,7 @@ mod platform {
                 0,
                 REG_SZ,
                 value.as_ptr().cast(),
-                (value.len() * 2) as u32,
+                size,
             );
             RegCloseKey(key);
             if status != 0 {
@@ -210,7 +211,7 @@ mod platform {
     fn get(path: &str) -> Option<String> {
         let path = wide(&format!(r"{CLASSES}\{path}"));
         let mut buffer = [0u16; 256];
-        let mut size = (buffer.len() * 2) as u32;
+        let mut size = u32::try_from(size_of_val(&buffer)).ok()?;
         // SAFETY: the path ends with a NUL; the buffer is as large as said.
         let status = unsafe {
             RegGetValueW(

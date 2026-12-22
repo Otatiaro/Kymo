@@ -457,7 +457,7 @@ impl Field {
     fn priority(&self, payload: &[u8]) -> i32 {
         let value = self.read(payload);
         if self.signed {
-            let unused = 64 - 8 * self.size as u32;
+            let unused = 64 - 8 * self.size;
             let value = ((value << unused) as i64) >> unused;
             i32::try_from(value).unwrap_or(if value < 0 { i32::MIN } else { i32::MAX })
         } else {

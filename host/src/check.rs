@@ -15,6 +15,7 @@
 //! a min, a percentile, a max or a mean; its regression a percentage. Numbers
 //! compare as 64-bit floating-point.
 
+use crate::model::nearest;
 use crate::stats::{self, Group, Point, Report, Sampled};
 use crate::values::{self, Curve};
 use serde::Deserialize;
@@ -529,7 +530,7 @@ fn show(stat: Option<Stat>, value: f64, frequency: Option<f64>) -> String {
     match stat {
         Some(Stat::Share) => format!("{:.2} %", value * 100.0),
         Some(Stat::Count) | None => format!("{value}"),
-        Some(_) => stats::duration(value.round() as i64, frequency),
+        Some(_) => stats::duration(nearest(value), frequency),
     }
 }
 

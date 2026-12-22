@@ -1,7 +1,7 @@
 use super::*;
 use crate::events::{Event, Field, Kind, Type};
 
-fn base(name: &str, size: u64, encoding: gimli::DwAte) -> Type {
+fn base(name: &str, size: u32, encoding: gimli::DwAte) -> Type {
     Type {
         name: name.to_owned(),
         size: Some(size),

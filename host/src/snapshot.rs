@@ -68,7 +68,7 @@ pub fn of_copy<'a>(catalogue: &'a Catalogue, ring: &Ring, bytes: &[u8], after: A
         }
     };
     for event in events {
-        let count = decode::slots_for(event.event.size) as u32;
+        let count = decode::slots_for(event.event.size);
         // The ring's rule: intact if the write index read after the copy
         // has not gone past the event's first slot by a full ring.
         if after_index.wrapping_sub(event.index) > ring.slots() || (event.index.wrapping_sub(next) as i32) < 0 {

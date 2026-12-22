@@ -7,10 +7,11 @@
 //! takes in the whole bin, whatever the statistic, then the time unknown in
 //! the losses' colour; idle is the empty part above. The pointer reads the bin the frame drew.
 
-use super::view::View;
+use super::view::{View, single};
 use crate::meaning::Meaning;
 use eframe::egui::{self, Color32, Rect, pos2};
 use kymo::load::{self, Covered, Cpu};
+use kymo::model::nearest;
 
 /// How the rows of the kernel's meaning are drawn: their spans, their load, or
 /// whichever suits the view.
@@ -137,8 +138,8 @@ impl Drawn {
 fn range(view: &View, width: i64) -> (i64, i64) {
     let edge = |cycles: i64| view.origin + (cycles - view.origin).div_euclid(width) * width;
     (
-        edge(view.origin + view.start.floor() as i64),
-        edge(view.origin + (view.start + view.span).ceil() as i64) + width,
+        edge(view.origin + nearest(view.start.floor())),
+        edge(view.end()) + width,
     )
 }
 
@@ -361,7 +362,7 @@ pub(super) fn heights(bin: &Drawn, height: f32, whole: i64) -> Heights {
     let mut layer = |cycles: i64| {
         below += cycles;
         if cycles > 0 {
-            top = ((below as f64 * scale).round() as f32).max(top + 1.0).min(height);
+            top = single((below as f64 * scale).round()).max(top + 1.0).min(height);
         }
         top
     };
@@ -433,7 +434,7 @@ pub(super) fn paint(mesh: &mut egui::Mesh, bins: &[Drawn], area: Rect, bar: &Bar
         let whole = if unknown.is_some() {
             whole
         } else {
-            (whole as f64 * full).round() as i64
+            nearest(whole as f64 * full)
         };
         let heights = heights(bin, height, whole);
         let rect = |bottom: f32, top: f32| Rect::from_min_max(pos2(left, low - top), pos2(right, low - bottom));

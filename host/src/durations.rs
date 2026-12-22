@@ -55,9 +55,7 @@ type Begun = (Edge, usize);
 /// The key of a keyed begin or end, read from its payload.
 fn key(event: &Event, payload: &[u8]) -> Option<u64> {
     let field = event.fields.iter().find(|field| field.name == DURATION_KEY)?;
-    let size = usize::try_from(field.ty.size?).ok()?;
-    let offset = usize::try_from(field.offset).ok()?;
-    let bytes = payload.get(offset..offset + size)?;
+    let bytes = payload.get(field.offset as usize..)?.get(..field.ty.size? as usize)?;
     Some(bytes.iter().rev().fold(0, |value, byte| value << 8 | u64::from(*byte)))
 }
 
