@@ -13,8 +13,14 @@ name: Release
 # A pull request that changes the release's own files builds it all, at the
 # version it would take, and publishes nothing. Run by hand, on main it
 # releases main's head as a push would, CI's result aside; on another
-# branch it builds all, and publishes nothing. The actions are pinned by
-# commit: the publishing job may write to the repository.
+# branch it builds all, and publishes nothing.
+#
+# The Windows executables a release publishes are signed by Azure Artifact
+# Signing (Digital Consulting's certificate profile), through the release
+# environment, which only main may use and whose OpenID Connect identity
+# alone may sign. Run by hand with sign, a branch the environment allows
+# signs them without publishing. The actions are pinned by commit: the
+# publishing job may write to the repository.
 
 on:
   workflow_run:
@@ -30,6 +36,11 @@ on:
       - '.github/workflows/release.yml'
       - 'host/assets/**'
   workflow_dispatch:
+    inputs:
+      sign:
+        description: Sign the Windows executables (a branch the release environment allows)
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -55,6 +66,7 @@ jobs:
       commit: ${{ steps.version.outputs.commit }}
       build: ${{ steps.version.outputs.build }}
       publish: ${{ steps.version.outputs.publish }}
+      sign: ${{ steps.version.outputs.publish == 'true' || (github.event_name == 'workflow_dispatch' && inputs.sign) }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
@@ -122,7 +134,12 @@ jobs:
 
       - name: Test, build and pack
         shell: bash
-        run: .github/release.sh "${{ matrix.name }}" "" "${{ needs.version.outputs.version }}"
+        env:
+          PLATFORM: ${{ matrix.name }}
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          .github/release.sh build "$PLATFORM" "" "$VERSION"
+          .github/release.sh pack "$PLATFORM" "" "$VERSION"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
@@ -134,14 +151,65 @@ jobs:
     needs: version
     if: needs.version.outputs.build == 'true'
     runs-on: windows-latest
+    # The release environment, for the signing identity, only when signing:
+    # an empty name is no environment.
+    environment:
+      name: ${{ needs.version.outputs.sign == 'true' && 'release' || '' }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
     steps:
       - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
         with:
           ref: ${{ needs.version.outputs.commit }}
 
-      - name: Test, build and pack
+      - name: Test and build
         shell: bash
-        run: .github/release.sh windows-x86_64 .exe "${{ needs.version.outputs.version }}"
+        run: .github/release.sh build windows-x86_64 .exe "$VERSION"
+
+      - name: Sign in to Azure
+        if: needs.version.outputs.sign == 'true'
+        uses: azure/login@a641126d1b8aa4d1fa005f4f92df94a3a4c4c906 # v3.1.0
+        with:
+          client-id: ${{ vars.AZURE_CLIENT_ID }}
+          tenant-id: ${{ vars.AZURE_TENANT_ID }}
+          subscription-id: ${{ vars.AZURE_SUBSCRIPTION_ID }}
+
+      - name: Sign kymo.exe and kymo-ui.exe
+        if: needs.version.outputs.sign == 'true'
+        uses: azure/artifact-signing-action@c7ab2a863ab5f9a846ddb8265964877ef296ee82 # v2.0.0
+        with:
+          endpoint: https://weu.codesigning.azure.net/
+          signing-account-name: dcsigning
+          certificate-profile-name: kymo-public
+          files: |
+            ${{ github.workspace }}\host\target\release\kymo.exe
+            ${{ github.workspace }}\host\target\release\kymo-ui.exe
+          file-digest: SHA256
+          timestamp-rfc3161: http://timestamp.acs.microsoft.com
+          timestamp-digest: SHA256
+
+      # Signed by Digital Consulting, the signature valid and timestamped,
+      # and the executables still running.
+      - name: Check the signatures
+        if: needs.version.outputs.sign == 'true'
+        shell: pwsh
+        run: |
+          foreach ($exe in 'kymo.exe', 'kymo-ui.exe') {
+            $path = "host\target\release\$exe"
+            $signature = Get-AuthenticodeSignature $path
+            "$exe : $($signature.Status), $($signature.SignerCertificate.Subject), timestamp $($signature.TimeStamperCertificate.Subject)"
+            if ($signature.Status -ne 'Valid') { throw "$exe : signature $($signature.Status)" }
+            if ($signature.SignerCertificate.Subject -notmatch 'O=Digital Consulting') { throw "$exe : signed by $($signature.SignerCertificate.Subject)" }
+            if (-not $signature.TimeStamperCertificate) { throw "$exe : no timestamp" }
+          }
+          & host\target\release\kymo.exe --version
+
+      - name: Pack
+        shell: bash
+        run: .github/release.sh pack windows-x86_64 .exe "$VERSION"
 
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
