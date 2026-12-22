@@ -57,4 +57,5 @@ endfunction()
 # The tests' binutils: the GNU ones, which read Clang's objects too.
 set(CMAKE_OBJCOPY "${gcc_bin}/arm-none-eabi-objcopy${suffix}" CACHE FILEPATH "")
 set(CMAKE_NM "${gcc_bin}/arm-none-eabi-nm${suffix}" CACHE FILEPATH "")
+set(CMAKE_READELF "${gcc_bin}/arm-none-eabi-readelf${suffix}" CACHE FILEPATH "")
 set(CMAKE_SIZE "${gcc_bin}/arm-none-eabi-size${suffix}" CACHE FILEPATH "")

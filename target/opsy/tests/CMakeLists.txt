@@ -9,6 +9,7 @@ cmake_minimum_required(VERSION 3.25)
 #   cmake --build build/opsy-m33 && ctest --test-dir build/opsy-m33
 project(kymo_opsy_tests CXX ASM)
 enable_testing()
+include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/tests.cmake)
 
 set(KYMO_OPSY_DIR "" CACHE PATH "OpSy's sources, at the commit the CI pins")
 if(NOT EXISTS "${KYMO_OPSY_DIR}/hooks.hpp")
@@ -75,64 +76,42 @@ set_property(SOURCE levels/levels.cpp ${KYMO_OPSY_DIR}/scheduler.cpp ${KYMO_OPSY
 target_sources(opsy_qemu_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/durations_check.cpp)
 
 # OpSy's suite recorded by the host through QEMU's monitor, and the trace
-# checked against what the scheduler does (trace/trace.py). It needs the host
-# built (cargo build --release in host/), QEMU and Python, or fails saying
-# which is missing.
+# checked against what the scheduler does (trace/trace.py).
 get_directory_property(machine DIRECTORY ${KYMO_OPSY_DIR}/tests/qemu DEFINITION OPSY_QEMU_MACHINE)
-find_program(KYMO_QEMU qemu-system-arm HINTS "C:/Program Files/qemu")
-find_program(KYMO_HOST kymo HINTS ${CMAKE_CURRENT_SOURCE_DIR}/../../../host/target/release)
-find_package(Python3 COMPONENTS Interpreter)
-set(missing "")
+kymo_test(opsy_trace_${OPSY_TARGET} ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/trace/trace.py
+	--qemu ${KYMO_QEMU} --machine ${machine}
+	--image $<TARGET_FILE:opsy_qemu_tests> --host ${KYMO_HOST})
 
 # The traced suite never sleeps (the adapter's idle_wait): no WFI in its code.
-add_test(NAME opsy_awake_${OPSY_TARGET}
-	COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/awake/awake.py
-		--objdump ${CMAKE_OBJDUMP} --image $<TARGET_FILE:opsy_qemu_tests>)
+kymo_test(opsy_awake_${OPSY_TARGET} ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/awake/awake.py
+	--objdump ${CMAKE_OBJDUMP} --image $<TARGET_FILE:opsy_qemu_tests>)
 
 # The trace oracle's handling of the SWO on packets no clean capture holds.
-add_test(NAME opsy_oracle_${OPSY_TARGET}
-	COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/trace/oracle_test.py)
+kymo_test(opsy_oracle_${OPSY_TARGET} ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/trace/oracle_test.py)
 
-foreach(tool KYMO_QEMU KYMO_HOST Python3_EXECUTABLE)
-	if(NOT ${tool})
-		list(APPEND missing ${tool})
-	endif()
-endforeach()
-if(missing)
-	add_test(NAME opsy_trace_${OPSY_TARGET} COMMAND ${CMAKE_COMMAND} -E echo "missing: ${missing}")
-	set_tests_properties(opsy_trace_${OPSY_TARGET} PROPERTIES WILL_FAIL ON)
-else()
-	add_test(NAME opsy_trace_${OPSY_TARGET}
-		COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/trace/trace.py
-			--qemu ${KYMO_QEMU} --machine ${machine}
-			--image $<TARGET_FILE:opsy_qemu_tests> --host ${KYMO_HOST})
+# The host's warning on an image that runs OpSy without Kymo's hooks: one
+# with an event of its own decodes and warns; one with no event at all
+# fails saying why; the traced suite is not warned about.
+kymo_test(opsy_unhooked_${OPSY_TARGET} ${KYMO_HOST} events $<TARGET_FILE:opsy_untraced>)
+set_tests_properties(opsy_unhooked_${OPSY_TARGET} PROPERTIES
+	PASS_REGULAR_EXPRESSION "warning: the image runs OpSy without Kymo's hooks"
+	FAIL_REGULAR_EXPRESSION "error:")
+kymo_test(opsy_unhooked_bare_${OPSY_TARGET} ${KYMO_HOST} events $<TARGET_FILE:opsy_qemu_notify_check>)
+set_tests_properties(opsy_unhooked_bare_${OPSY_TARGET} PROPERTIES
+	PASS_REGULAR_EXPRESSION "error: .*no event type ids \\(\\.kymo\\.ids\\). the image runs OpSy without Kymo's hooks")
+kymo_test(opsy_hooked_${OPSY_TARGET} ${KYMO_HOST} events $<TARGET_FILE:opsy_qemu_tests>)
+set_tests_properties(opsy_hooked_${OPSY_TARGET} PROPERTIES FAIL_REGULAR_EXPRESSION "warning:")
 
-	# The host's warning on an image that runs OpSy without Kymo's hooks: one
-	# with an event of its own decodes and warns; one with no event at all
-	# fails saying why; the traced suite is not warned about.
-	add_test(NAME opsy_unhooked_${OPSY_TARGET} COMMAND ${KYMO_HOST} events $<TARGET_FILE:opsy_untraced>)
-	set_tests_properties(opsy_unhooked_${OPSY_TARGET} PROPERTIES
-		PASS_REGULAR_EXPRESSION "warning: the image runs OpSy without Kymo's hooks"
-		FAIL_REGULAR_EXPRESSION "error:")
-	add_test(NAME opsy_unhooked_bare_${OPSY_TARGET} COMMAND ${KYMO_HOST} events $<TARGET_FILE:opsy_qemu_notify_check>)
-	set_tests_properties(opsy_unhooked_bare_${OPSY_TARGET} PROPERTIES
-		PASS_REGULAR_EXPRESSION "error: .*no event type ids \\(\\.kymo\\.ids\\). the image runs OpSy without Kymo's hooks")
-	add_test(NAME opsy_hooked_${OPSY_TARGET} COMMAND ${KYMO_HOST} events $<TARGET_FILE:opsy_qemu_tests>)
-	set_tests_properties(opsy_hooked_${OPSY_TARGET} PROPERTIES FAIL_REGULAR_EXPRESSION "warning:")
-
-	# The call levels image's own verdict, at the pace OpSy's suite runs; then
-	# the image recorded by the host, each fault's probable callers named by
-	# kymo decode --meaning (levels/levels.py).
-	add_test(NAME kymo_opsy_levels_${OPSY_TARGET}
-		COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../../tests/run_qemu.py
-			--qemu ${KYMO_QEMU} --machine ${machine}
-			--image $<TARGET_FILE:kymo_opsy_levels> --icount-shift 5)
-	set_tests_properties(kymo_opsy_levels_${OPSY_TARGET} PROPERTIES TIMEOUT 120)
-	add_test(NAME kymo_opsy_levels_host_${OPSY_TARGET}
-		COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/levels/levels.py
-			--qemu ${KYMO_QEMU} --machine ${machine}
-			--image $<TARGET_FILE:kymo_opsy_levels> --host ${KYMO_HOST})
-endif()
+# The call levels image's own verdict, at the pace OpSy's suite runs; then
+# the image recorded by the host, each fault's probable callers named by
+# kymo decode --meaning (levels/levels.py).
+kymo_test(kymo_opsy_levels_${OPSY_TARGET} ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../../tests/run_qemu.py
+	--qemu ${KYMO_QEMU} --machine ${machine}
+	--image $<TARGET_FILE:kymo_opsy_levels> --icount-shift 5)
+set_tests_properties(kymo_opsy_levels_${OPSY_TARGET} PROPERTIES TIMEOUT 120)
+kymo_test(kymo_opsy_levels_host_${OPSY_TARGET} ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/levels/levels.py
+	--qemu ${KYMO_QEMU} --machine ${machine}
+	--image $<TARGET_FILE:kymo_opsy_levels> --host ${KYMO_HOST})
 
 # An OpSy program on a NUCLEO-H563ZI (board/board.cpp), recorded through its
 # ST-Link and checked (board/board.py): with -DKYMO_OPSY_BOARD=<ST-Link serial

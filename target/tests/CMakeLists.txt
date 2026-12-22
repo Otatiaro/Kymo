@@ -16,10 +16,9 @@ set(CMAKE_CXX_EXTENSIONS OFF)
 
 enable_testing()
 
+include(${CMAKE_CURRENT_SOURCE_DIR}/../cmake/tests.cmake)
 get_filename_component(bin "${CMAKE_CXX_COMPILER}" DIRECTORY)
-find_program(KYMO_READELF arm-none-eabi-readelf HINTS "${bin}" REQUIRED)
-find_program(KYMO_NM arm-none-eabi-nm HINTS "${bin}" REQUIRED)
-find_program(KYMO_SIZE arm-none-eabi-size HINTS "${bin}" REQUIRED)
+find_program(CMAKE_SIZE arm-none-eabi-size HINTS "${bin}")
 
 # The cores every test runs on.
 set(KYMO_CPUS cortex-m33 cortex-m4 cortex-m7)
@@ -44,29 +43,22 @@ foreach(cpu ${KYMO_CPUS})
 			-fno-exceptions -fno-rtti -fno-threadsafe-statics)
 		target_link_options(${target} PRIVATE ${options}
 			-nostdlib -Wl,--gc-sections -Wl,--fatal-warnings -Wl,-e,test_entry)
-		add_test(NAME ${target}
-			COMMAND ${CMAKE_COMMAND} -DELF=$<TARGET_FILE:${target}>
-				-DREADELF=${KYMO_READELF} -DNM=${KYMO_NM}
-				-P ${CMAKE_CURRENT_SOURCE_DIR}/type_id/check.cmake)
+		kymo_test(${target} ${CMAKE_COMMAND} -DELF=$<TARGET_FILE:${target}>
+			-DREADELF=${CMAKE_READELF} -DNM=${CMAKE_NM}
+			-P ${CMAKE_CURRENT_SOURCE_DIR}/type_id/check.cmake)
 	endforeach()
 endforeach()
 
-# Images run under QEMU. Without QEMU or Python the tests are still
-# registered, and fail saying what is missing.
-find_program(KYMO_QEMU qemu-system-arm HINTS "C:/Program Files/qemu")
-find_package(Python3 COMPONENTS Interpreter)
+kymo_test(register-access ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/register_access.py)
 
-add_test(NAME register-access COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/register_access.py)
-
+# Without Python the forgeries cannot be listed: friend-coverage fails in their
+# place.
 set(friends ${CMAKE_CURRENT_SOURCE_DIR}/friends/check.py)
 set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS ${friends})
+kymo_test(friend-coverage ${Python3_EXECUTABLE} ${friends})
 if(Python3_EXECUTABLE)
 	execute_process(COMMAND ${Python3_EXECUTABLE} ${friends} --list OUTPUT_VARIABLE forgeries
 		OUTPUT_STRIP_TRAILING_WHITESPACE COMMAND_ERROR_IS_FATAL ANY)
-	add_test(NAME friend-coverage COMMAND ${Python3_EXECUTABLE} ${friends})
-else()
-	add_test(NAME friend-coverage COMMAND ${CMAKE_COMMAND} -E echo "missing: Python")
-	set_tests_properties(friend-coverage PROPERTIES WILL_FAIL TRUE)
 endif()
 foreach(pair IN LISTS forgeries)
 	string(REPLACE ":" ";" pair "${pair}")
@@ -84,13 +76,6 @@ foreach(pair IN LISTS forgeries)
 		set(diagnostic "redefinition of")
 	endif()
 	set_tests_properties(friend-forged-${suffix} PROPERTIES PASS_REGULAR_EXPRESSION "${diagnostic}")
-endforeach()
-
-set(missing "")
-foreach(tool KYMO_QEMU Python3_EXECUTABLE)
-	if(NOT ${tool})
-		list(APPEND missing ${tool})
-	endif()
 endforeach()
 
 # Each instruction takes 2^shift ns of virtual time. An instruction must last
@@ -139,17 +124,6 @@ function(kymo_qemu_image name cpu level)
 		-L${CMAKE_CURRENT_SOURCE_DIR}/qemu -T ${script})
 endfunction()
 
-# A test that runs a Python script, or fails saying what is missing:
-#   kymo_qemu_command(<name> <script> <arguments>...)
-function(kymo_qemu_command name)
-	if(missing)
-		add_test(NAME ${name} COMMAND ${CMAKE_COMMAND} -E echo "missing: ${missing}")
-		set_tests_properties(${name} PROPERTIES WILL_FAIL ON)
-	else()
-		add_test(NAME ${name} COMMAND ${Python3_EXECUTABLE} ${ARGN})
-	endif()
-endfunction()
-
 # An image that reports its own verdict, run under QEMU:
 #   kymo_qemu_test(<name> <cpu> <level> SOURCES <files> [DEFINITIONS <defs>] [ICOUNT])
 function(kymo_qemu_test name cpu level)
@@ -159,7 +133,7 @@ function(kymo_qemu_test name cpu level)
 	if(arg_ICOUNT)
 		set(icount --icount-shift ${icount_shift})
 	endif()
-	kymo_qemu_command(${name} ${CMAKE_CURRENT_SOURCE_DIR}/run_qemu.py
+	kymo_test(${name} ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/run_qemu.py
 		--qemu ${KYMO_QEMU} --machine ${machine_${cpu}} --image $<TARGET_FILE:${name}> ${icount})
 endfunction()
 
@@ -238,8 +212,7 @@ foreach(cpu ${KYMO_CPUS})
 	target_include_directories(packets-${cpu}-Os PRIVATE ${CMAKE_CURRENT_BINARY_DIR}/readme)
 endforeach()
 
-# What the host reads from an image, checked against the image itself. Needs
-# the host, built from host/ (cargo build --release):
+# What the host reads from an image, checked against the image itself:
 # - layout: the event layouts from the DWARF (kymo events) against what the
 #   compiler laid out;
 # - decode: a copy of the ring (kymo decode) against the events written to it;
@@ -254,7 +227,6 @@ endforeach()
 #   the durations the image measures;
 # - values: the numeric fields of application events read as curves by kymo
 #   stats and check, against the values the image emits.
-find_program(KYMO_HOST kymo HINTS ${CMAKE_CURRENT_SOURCE_DIR}/../../host/target/release)
 foreach(test layout decode record symbols text text-bad durations values)
 	string(REGEX REPLACE "-bad$" "" source ${test})
 	set(definitions "")
@@ -267,14 +239,9 @@ foreach(test layout decode record symbols text text-bad durations values)
 		foreach(level Og Os Os-lto)
 			set(name ${test}-${cpu}-${level})
 			kymo_qemu_image(${name} ${cpu} ${level} SOURCES ${source}/${source}.cpp DEFINITIONS ${definitions})
-			if(KYMO_HOST)
-				kymo_qemu_command(${name}
-					${CMAKE_CURRENT_SOURCE_DIR}/${source}/${source}.py --qemu ${KYMO_QEMU} --machine ${machine_${cpu}}
-					--image $<TARGET_FILE:${name}> --host ${KYMO_HOST} ${option})
-			else()
-				add_test(NAME ${name} COMMAND ${CMAKE_COMMAND} -E echo "missing: KYMO_HOST")
-				set_tests_properties(${name} PROPERTIES WILL_FAIL ON)
-			endif()
+			kymo_test(${name} ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/${source}/${source}.py
+				--qemu ${KYMO_QEMU} --machine ${machine_${cpu}}
+				--image $<TARGET_FILE:${name}> --host ${KYMO_HOST} ${option})
 		endforeach()
 	endforeach()
 endforeach()
@@ -284,14 +251,8 @@ endforeach()
 #   (objcopy -O binary). The text image prints its texts, so holds them.
 foreach(cpu ${KYMO_CPUS})
 	foreach(level Og Os Os-lto)
-		set(name no-text-${cpu}-${level})
-		if(KYMO_HOST AND Python3_EXECUTABLE)
-			add_test(NAME ${name} COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/no_text.py
-				--host ${KYMO_HOST} --objcopy ${CMAKE_OBJCOPY} --image $<TARGET_FILE:durations-${cpu}-${level}>)
-		else()
-			add_test(NAME ${name} COMMAND ${CMAKE_COMMAND} -E echo "missing: KYMO_HOST or Python")
-			set_tests_properties(${name} PROPERTIES WILL_FAIL ON)
-		endif()
+		kymo_test(no-text-${cpu}-${level} ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/no_text.py
+			--host ${KYMO_HOST} --objcopy ${CMAKE_OBJCOPY} --image $<TARGET_FILE:durations-${cpu}-${level}>)
 	endforeach()
 endforeach()
 
@@ -320,14 +281,8 @@ foreach(convention svdgenerator cmsis both)
 					set(name ${image}-svd)
 					set(option --svd ${CMAKE_CURRENT_SOURCE_DIR}/interrupts/device.svd)
 				endif()
-				if(KYMO_HOST AND Python3_EXECUTABLE)
-					add_test(NAME ${name} COMMAND ${Python3_EXECUTABLE}
-						${CMAKE_CURRENT_SOURCE_DIR}/interrupts/interrupts.py --host ${KYMO_HOST}
-						--image $<TARGET_FILE:${image}> --convention ${convention} ${option})
-				else()
-					add_test(NAME ${name} COMMAND ${CMAKE_COMMAND} -E echo "missing: KYMO_HOST or Python")
-					set_tests_properties(${name} PROPERTIES WILL_FAIL ON)
-				endif()
+				kymo_test(${name} ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/interrupts/interrupts.py
+					--host ${KYMO_HOST} --image $<TARGET_FILE:${image}> --convention ${convention} ${option})
 			endforeach()
 		endforeach()
 	endforeach()
@@ -340,13 +295,8 @@ foreach(cpu ${KYMO_CPUS})
 	foreach(level Og Os Os-lto)
 		set(name members-${cpu}-${level})
 		kymo_qemu_image(${name} ${cpu} ${level} SOURCES members/members.cpp)
-		if(KYMO_HOST AND Python3_EXECUTABLE)
-			add_test(NAME ${name} COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/members/members.py
-				--host ${KYMO_HOST} --nm ${KYMO_NM} --image $<TARGET_FILE:${name}>)
-		else()
-			add_test(NAME ${name} COMMAND ${CMAKE_COMMAND} -E echo "missing: KYMO_HOST or Python")
-			set_tests_properties(${name} PROPERTIES WILL_FAIL ON)
-		endif()
+		kymo_test(${name} ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/members/members.py
+			--host ${KYMO_HOST} --nm ${CMAKE_NM} --image $<TARGET_FILE:${name}>)
 	endforeach()
 endforeach()
 
@@ -355,15 +305,9 @@ endforeach()
 foreach(cpu ${KYMO_CPUS})
 	kymo_qemu_image(record-killed-${cpu}-Os ${cpu} Os SOURCES record/record.cpp)
 	foreach(when running paused)
-		set(name record-killed-${when}-${cpu}-Os)
-		if(KYMO_HOST)
-			kymo_qemu_command(${name}
-				${CMAKE_CURRENT_SOURCE_DIR}/record/record.py --qemu ${KYMO_QEMU} --machine ${machine_${cpu}}
-				--image $<TARGET_FILE:record-killed-${cpu}-Os> --host ${KYMO_HOST} --killed ${when})
-		else()
-			add_test(NAME ${name} COMMAND ${CMAKE_COMMAND} -E echo "missing: KYMO_HOST")
-			set_tests_properties(${name} PROPERTIES WILL_FAIL ON)
-		endif()
+		kymo_test(record-killed-${when}-${cpu}-Os ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/record/record.py
+			--qemu ${KYMO_QEMU} --machine ${machine_${cpu}}
+			--image $<TARGET_FILE:record-killed-${cpu}-Os> --host ${KYMO_HOST} --killed ${when})
 	endforeach()
 endforeach()
 
@@ -376,11 +320,10 @@ kymo_qemu_image(record-h743-Os cortex-m7 Os SOURCES record/record.cpp board/h743
 	SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/board/h743.ld)
 set(KYMO_BOARD_H743 "" CACHE STRING "probe-rs VID:PID:SERIAL of the NUCLEO-H743ZI's ST-Link, to record board/")
 if(KYMO_BOARD_H743)
-	find_program(KYMO_PROBE_RS probe-rs REQUIRED)
-	add_test(NAME board-h743
-		COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/board/board.py
-			--image $<TARGET_FILE:record-h743-Os> --host ${KYMO_HOST}
-			--probe-rs ${KYMO_PROBE_RS} --probe-id ${KYMO_BOARD_H743})
+	find_program(KYMO_PROBE_RS probe-rs)
+	kymo_test(board-h743 ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/board/board.py
+		--image $<TARGET_FILE:record-h743-Os> --host ${KYMO_HOST}
+		--probe-rs ${KYMO_PROBE_RS} --probe-id ${KYMO_BOARD_H743})
 	set_tests_properties(board-h743 PROPERTIES TIMEOUT 180)
 endif()
 
@@ -391,14 +334,8 @@ endif()
 foreach(cpu ${KYMO_CPUS})
 	set(name channels-${cpu}-Os)
 	kymo_qemu_image(${name} ${cpu} Os SOURCES channels/channels.cpp)
-	if(KYMO_HOST)
-		kymo_qemu_command(${name}
-			${CMAKE_CURRENT_SOURCE_DIR}/channels/channels.py --qemu ${KYMO_QEMU} --machine ${machine_${cpu}}
-			--image $<TARGET_FILE:${name}> --host ${KYMO_HOST})
-	else()
-		add_test(NAME ${name} COMMAND ${CMAKE_COMMAND} -E echo "missing: KYMO_HOST")
-		set_tests_properties(${name} PROPERTIES WILL_FAIL ON)
-	endif()
+	kymo_test(${name} ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/channels/channels.py
+		--qemu ${KYMO_QEMU} --machine ${machine_${cpu}} --image $<TARGET_FILE:${name}> --host ${KYMO_HOST})
 endforeach()
 
 # A family with no route does not compile once one of its events is emitted;
@@ -610,17 +547,12 @@ foreach(cpu ${KYMO_CPUS})
 		set(name record-lap-${lap}-${cpu}-Os)
 		kymo_qemu_image(${name} ${cpu} Os SOURCES record/lap.cpp qemu/preempt.cpp
 			DEFINITIONS KYMO_TEST_HOLD_PAUSE=${hold_pause})
-		if(KYMO_HOST)
-			kymo_qemu_command(${name}
-				${CMAKE_CURRENT_SOURCE_DIR}/record/record.py --qemu ${KYMO_QEMU} --machine ${machine_${cpu}}
-				--image $<TARGET_FILE:${name}> --host ${KYMO_HOST} --lap ${lap} --icount-shift ${icount_shift})
-			# Whether the host follows depends on how fast it reads: alone,
-			# not slowed down by tests run alongside.
-			set_tests_properties(${name} PROPERTIES RUN_SERIAL ON)
-		else()
-			add_test(NAME ${name} COMMAND ${CMAKE_COMMAND} -E echo "missing: KYMO_HOST")
-			set_tests_properties(${name} PROPERTIES WILL_FAIL ON)
-		endif()
+		kymo_test(${name} ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/record/record.py
+			--qemu ${KYMO_QEMU} --machine ${machine_${cpu}}
+			--image $<TARGET_FILE:${name}> --host ${KYMO_HOST} --lap ${lap} --icount-shift ${icount_shift})
+		# Whether the host follows depends on how fast it reads: alone, not
+		# slowed down by tests run alongside.
+		set_tests_properties(${name} PROPERTIES RUN_SERIAL ON)
 	endforeach()
 endforeach()
 
@@ -639,9 +571,8 @@ foreach(cpu ${KYMO_CPUS})
 		kymo_qemu_image(cost-${cpu}-${level} ${cpu} ${level} SOURCES cost/cost.cpp)
 		kymo_qemu_image(cost-baseline-${cpu}-${level} ${cpu} ${level} SOURCES cost/cost.cpp
 			DEFINITIONS KYMO_COST_BASELINE)
-		kymo_qemu_command(cost-${cpu}-${level}
-			${CMAKE_CURRENT_SOURCE_DIR}/cost.py --qemu ${KYMO_QEMU} --machine ${machine_${cpu}}
-			--nm ${KYMO_NM} --size ${KYMO_SIZE}
+		kymo_test(cost-${cpu}-${level} ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/cost.py
+			--qemu ${KYMO_QEMU} --machine ${machine_${cpu}} --nm ${CMAKE_NM} --size ${CMAKE_SIZE}
 			--image $<TARGET_FILE:cost-${cpu}-${level}>
 			--baseline $<TARGET_FILE:cost-baseline-${cpu}-${level}>
 			${record})

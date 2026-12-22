@@ -9,6 +9,7 @@ cmake_minimum_required(VERSION 3.25)
 #   cmake --build build/freertos && ctest --test-dir build/freertos
 project(kymo_freertos_tests C CXX)
 enable_testing()
+include(${CMAKE_CURRENT_SOURCE_DIR}/../../cmake/tests.cmake)
 
 set(CMAKE_C_STANDARD 11)
 set(CMAKE_C_STANDARD_REQUIRED ON)
@@ -47,16 +48,6 @@ set(script_cortex-m33 ${qemu_dir}/armv8m.ld)
 set(port_cortex-m33 ${portable}/ARM_CM33_NTZ/non_secure)
 set(port_sources_cortex-m33 ${port_cortex-m33}/port.c ${port_cortex-m33}/portasm.c)
 set(float_cortex-m33 -mfloat-abi=hard -mfpu=fpv5-sp-d16)
-
-find_program(KYMO_QEMU qemu-system-arm HINTS "C:/Program Files/qemu")
-find_program(KYMO_HOST kymo HINTS ${target_dir}/../host/target/release)
-find_package(Python3 COMPONENTS Interpreter)
-set(missing "")
-foreach(tool KYMO_QEMU KYMO_HOST Python3_EXECUTABLE)
-	if(NOT ${tool})
-		list(APPEND missing ${tool})
-	endif()
-endforeach()
 
 # The kernel, built as its sources are, without Kymo's warnings as errors;
 # `untraced` defines KYMO_UNTRACED, which leaves the adapter out of
@@ -126,22 +117,12 @@ foreach(cpu cortex-m4 cortex-m33)
 	kymo_freertos_image(freertos-fault-${cpu} ${cpu} ${script_${cpu}} ${kernel}
 		${target_dir}/freertos/kymo_freertos.cpp fault/fault.cpp)
 	target_include_directories(freertos-fault-${cpu} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${target_dir}/tests/include)
-	if(KYMO_QEMU AND Python3_EXECUTABLE)
-		add_test(NAME freertos-fault-${cpu}
-			COMMAND ${Python3_EXECUTABLE} ${target_dir}/tests/run_qemu.py
-				--qemu ${KYMO_QEMU} --machine ${machine_${cpu}} --image $<TARGET_FILE:freertos-fault-${cpu}>)
-		set_tests_properties(freertos-fault-${cpu} PROPERTIES TIMEOUT 60)
-	endif()
+	kymo_test(freertos-fault-${cpu} ${Python3_EXECUTABLE} ${target_dir}/tests/run_qemu.py
+		--qemu ${KYMO_QEMU} --machine ${machine_${cpu}} --image $<TARGET_FILE:freertos-fault-${cpu}>)
+	set_tests_properties(freertos-fault-${cpu} PROPERTIES TIMEOUT 60)
 
-	if(missing)
-		add_test(NAME ${image} COMMAND ${CMAKE_COMMAND} -E echo "missing: ${missing}")
-		set_tests_properties(${image} PROPERTIES WILL_FAIL ON)
-	else()
-		add_test(NAME ${image}
-			COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/trace/trace.py
-				--qemu ${KYMO_QEMU} --machine ${machine_${cpu}}
-				--image $<TARGET_FILE:${image}> --host ${KYMO_HOST})
-	endif()
+	kymo_test(${image} ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/trace/trace.py
+		--qemu ${KYMO_QEMU} --machine ${machine_${cpu}} --image $<TARGET_FILE:${image}> --host ${KYMO_HOST})
 endforeach()
 
 # The functions trace.h declares take the kernel's handles, each its own
