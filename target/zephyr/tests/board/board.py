@@ -2,7 +2,7 @@
 """Record the Zephyr test application on a NUCLEO-H563ZI through its ST-Link,
 and check the trace.
 
-    board.py --image I --host KYMO --probe-rs P --probe-id SERIAL [--nm NM] [--seconds 6]
+    board.py --image I --host KYMO --probe-rs P --probe-id VID:PID:SERIAL [--nm NM] [--seconds 6]
 
 The image is application.cpp built for nucleo_h563zi, with KYMO_BOARD. Flashes
 it with probe-rs and resets the board; the application waits for the probe
@@ -65,7 +65,7 @@ def main() -> int:
     if address is None:
         print(f"no {VERDICT} in {args.image}: not built for the board")
         return 1
-    probe = f"0483:374e:{args.probe_id}"
+    probe = args.probe_id
     target = ["--probe", probe, "--chip", CHIP]
     for command in (["download", *target, args.image], ["reset", *target]):
         done = run([args.probe_rs, *command])

@@ -142,14 +142,14 @@ kymo_freertos_bench(freertos-bench-h563 cortex-m33 ${CMAKE_CURRENT_SOURCE_DIR}/b
 
 # The same application on a NUCLEO-H563ZI (KYMO_BOARD). Built always, for the
 # same reason; recorded through the board's ST-Link and checked
-# (board/board.py) with -DKYMO_FREERTOS_BOARD=<ST-Link serial number>. Needs
+# (board/board.py) with -DKYMO_FREERTOS_BOARD=<VID:PID:SERIAL>. Needs
 # probe-rs to flash it, and arm-none-eabi-nm to find the verdict. Out of the
 # CI: it needs the board.
 kymo_freertos_kernel(freertos-h563 cortex-m33 OFF)
 target_compile_definitions(freertos-h563 PUBLIC KYMO_BOARD)
 kymo_freertos_image(freertos-h563-Os cortex-m33 ${CMAKE_CURRENT_SOURCE_DIR}/board/h563.ld freertos-h563
 	${target_dir}/freertos/kymo_freertos.cpp application.cpp)
-set(KYMO_FREERTOS_BOARD "" CACHE STRING "The serial number of the NUCLEO-H563ZI's ST-Link, to record board/")
+set(KYMO_FREERTOS_BOARD "" CACHE STRING "The VID:PID:SERIAL of the NUCLEO-H563ZI's ST-Link, to record board/")
 if(KYMO_FREERTOS_BOARD)
 	find_program(KYMO_PROBE_RS probe-rs)
 	kymo_test(freertos_board_h563 ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/board/board.py

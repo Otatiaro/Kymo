@@ -12,7 +12,7 @@ cmake_minimum_required(VERSION 3.20)
 #   west build -b nucleo_h563zi -d build/zephyr-h563 target/zephyr/tests
 #   python target/zephyr/tests/board/board.py \
 #       --image build/zephyr-h563/zephyr/zephyr.elf --host host/target/release/kymo \
-#       --probe-rs <probe-rs> --probe-id <ST-Link serial number> --nm <arm-none-eabi-nm>
+#       --probe-rs <probe-rs> --probe-id <VID:PID:SERIAL of the ST-Link> --nm <arm-none-eabi-nm>
 # The repository's root is the module (zephyr/module.yml), as a west manifest
 # that imports it has it.
 set(ZEPHYR_EXTRA_MODULES ${CMAKE_CURRENT_SOURCE_DIR}/../../..)

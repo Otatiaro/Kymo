@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Record board.cpp on a NUCLEO-H563ZI through its ST-Link, and check the trace.
 
-    board.py --image I --host KYMO --probe-rs P --probe-id SERIAL [--seconds 30] [--interrupts-on-swo]
+    board.py --image I --host KYMO --probe-rs P --probe-id VID:PID:SERIAL [--seconds 30] [--interrupts-on-swo]
 
 Flashes the image with probe-rs, records it with `kymo record` for the given
 time through probe-rs, the cycle counter's frequency measured, and decodes the
@@ -404,7 +404,7 @@ def main() -> int:
                         help="the image disables the interrupts family: SWO alone traces the handlers")
     args = parser.parse_args()
 
-    probe = f"0483:374e:{args.probe_id}"
+    probe = args.probe_id
     if not flash(args.probe_rs, probe, args.image):
         return 1
     dwt_errors = check_dwt(args.probe_rs, probe, args.nm, args.image)

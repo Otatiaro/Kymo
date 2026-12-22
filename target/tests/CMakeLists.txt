@@ -300,7 +300,7 @@ endforeach()
 #   Out of the CI: it needs the board.
 kymo_qemu_image(record-h743-Os cortex-m7 Os SOURCES record/record.cpp board/h743.cpp
 	SCRIPT ${CMAKE_CURRENT_SOURCE_DIR}/board/h743.ld)
-set(KYMO_BOARD_H743 "" CACHE STRING "probe-rs VID:PID:SERIAL of the NUCLEO-H743ZI's ST-Link, to record board/")
+set(KYMO_BOARD_H743 "" CACHE STRING "The VID:PID:SERIAL of the NUCLEO-H743ZI's ST-Link, to record board/")
 if(KYMO_BOARD_H743)
 	find_program(KYMO_PROBE_RS probe-rs)
 	kymo_test(board-h743 ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/board/board.py

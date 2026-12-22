@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Check that a second start() writes nothing, its registers read back.
 
-    second_start.py --image I --probe-rs P --probe-id SERIAL --nm NM
+    second_start.py --image I --probe-rs P --probe-id VID:PID:SERIAL --nm NM
 
 Flashes the image with probe-rs and resets it. The program calls start(), then
 clears what it or a session before could have left - DWT_CTRL, the comparators'
@@ -71,7 +71,7 @@ def main() -> int:
     parser.add_argument("--nm", required=True)
     args = parser.parse_args()
 
-    probe = f"0483:374e:{args.probe_id}"
+    probe = args.probe_id
     flashed = subprocess.run([args.probe_rs, "download", "--probe", probe, "--chip", CHIP, args.image],
                              capture_output=True, text=True, encoding="utf-8")
     if flashed.returncode != 0:

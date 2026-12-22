@@ -3,7 +3,7 @@
 board.cpp's start_swo(): the anchor-first image, built with
 -DKYMO_BOARD_ANCHOR_FIRST, and the watch-first one.
 
-    order.py --anchor-first A --watch-first W --probe-rs P --probe-id SERIAL --nm NM
+    order.py --anchor-first A --watch-first W --probe-rs P --probe-id VID:PID:SERIAL --nm NM
 
 Flashes each image with probe-rs, as board.py does: download, the debugger's
 watchpoint, DWT_CTRL cleared, reset — and checks with board.py's check_dwt:
@@ -29,7 +29,7 @@ def main() -> int:
     parser.add_argument("--nm", required=True)
     args = parser.parse_args()
 
-    probe = f"0483:374e:{args.probe_id}"
+    probe = args.probe_id
     errors = []
     for label, image in (("anchor first", args.anchor_first), ("watch first", args.watch_first)):
         print(f"{label}: {image}")

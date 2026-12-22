@@ -2,7 +2,7 @@
 """Record member.cpp on a NUCLEO-H563ZI through its ST-Link, and check that a
 watched member gets its comparator and fires.
 
-    member.py --image I --host KYMO --probe-rs P --probe-id SERIAL --nm NM [--seconds 10]
+    member.py --image I --host KYMO --probe-rs P --probe-id VID:PID:SERIAL --nm NM [--seconds 10]
 
 Flashes the image with probe-rs, resets it, and waits for the program to have
 its DWT session. Then checks, through the probe and `kymo record --swo-only`:
@@ -91,7 +91,7 @@ def main() -> int:
     parser.add_argument("--seconds", type=int, default=10)
     args = parser.parse_args()
 
-    probe = f"0483:374e:{args.probe_id}"
+    probe = args.probe_id
     for command in ("download", "reset"):
         flashed = run(args.probe_rs, command, "--probe", probe, "--chip", CHIP,
                       *([args.image] if command == "download" else []))

@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Record fault.cpp on a NUCLEO-H563ZI through its ST-Link, and check the fault.
 
-    fault.py --image I --host KYMO --probe-rs P --probe-id SERIAL [--seconds 5]
+    fault.py --image I --host KYMO --probe-rs P --probe-id VID:PID:SERIAL [--seconds 5]
 
 Flashes the image with probe-rs, resets it, and records it with `kymo record`
 through probe-rs for the given time, long enough for the worker's hundred
@@ -101,7 +101,7 @@ def main() -> int:
     parser.add_argument("--seconds", type=int, default=5)
     args = parser.parse_args()
 
-    probe = f"0483:374e:{args.probe_id}"
+    probe = args.probe_id
     for command in ("download", "reset"):
         flashed = run(args.probe_rs, command, "--probe", probe, "--chip", CHIP,
                       *([args.image] if command == "download" else []))

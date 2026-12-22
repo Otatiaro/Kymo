@@ -137,9 +137,9 @@ endif()
 
 # The programs of a NUCLEO-H563ZI, a Cortex-M33 (board/). Built in every m33
 # tree, so that they keep compiling; recorded through the board's ST-Link and
-# checked with -DKYMO_OPSY_BOARD=<ST-Link serial number>, on a build with -Os
+# checked with -DKYMO_OPSY_BOARD=<VID:PID:SERIAL>, on a build with -Os
 # and NDEBUG, as an image ships. Needs probe-rs to flash them.
-set(KYMO_OPSY_BOARD "" CACHE STRING "The serial number of the NUCLEO-H563ZI's ST-Link, to record board/")
+set(KYMO_OPSY_BOARD "" CACHE STRING "The VID:PID:SERIAL of the NUCLEO-H563ZI's ST-Link, to record board/")
 if(OPSY_TARGET STREQUAL "m33")
 	# Another chip of the STM32H5 family, for measuring: its memories
 	# (board/stm32h523.ld), with board.cpp's KYMO_BOARD_HSI.

@@ -2,7 +2,7 @@
 """Record controller.cpp on a NUCLEO-H563ZI through its ST-Link, and check
 why its alarm comes.
 
-    controller.py --image I --host KYMO --probe-rs P --probe-id SERIAL [--seconds 5] [--out CAPTURE]
+    controller.py --image I --host KYMO --probe-rs P --probe-id VID:PID:SERIAL [--seconds 5] [--out CAPTURE]
 
 Flashes the image with probe-rs, resets it, and records it with `kymo record`
 through probe-rs for the given time, kept in CAPTURE when given. Then checks,
@@ -109,7 +109,7 @@ def main() -> int:
     if not (args.image and args.probe_rs and args.probe_id):
         parser.error("--image, --probe-rs and --probe-id record a board; --check reads a capture")
 
-    probe = f"0483:374e:{args.probe_id}"
+    probe = args.probe_id
     for command in ("download", "reset"):
         flashed = run(args.probe_rs, command, "--probe", probe, "--chip", CHIP,
                       *([args.image] if command == "download" else []))
