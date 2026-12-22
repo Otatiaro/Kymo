@@ -135,7 +135,7 @@ impl Api {
     }
 }
 
-pub struct StLinkTarget {
+pub(crate) struct StLinkTarget {
     api: Api,
     /// Keeps the entry points of `api` loaded; dropped last.
     _library: Library,
@@ -145,7 +145,7 @@ pub struct StLinkTarget {
 }
 
 impl StLinkTarget {
-    pub fn open(connection: &Connection) -> Result<Self> {
+    pub(crate) fn open(connection: &Connection) -> Result<Self> {
         let (library, directory) = load_library()?;
         // The library finds its device database from the loaders path, the
         // directory it sits in; without it, it identifies no device.

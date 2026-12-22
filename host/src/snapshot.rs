@@ -35,7 +35,7 @@ pub use crate::record::Item;
 #[derive(Clone, Copy)]
 pub struct After {
     pub write_index: u32,
-    pub lapped: u32,
+    pub(crate) lapped: u32,
 }
 
 /// The counters of the copy `bytes` of a ring, as `After` holds them.

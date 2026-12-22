@@ -9,7 +9,7 @@ use object::{Object, ObjectSection, SectionKind};
 
 /// A call instruction.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Call {
+pub(crate) enum Call {
     /// A BL, to the function at this address.
     Direct(u64),
     /// A BLX through a register.
@@ -24,7 +24,7 @@ pub struct Code {
 
 impl Code {
     /// The executable sections of `file`.
-    pub fn read(file: &object::File) -> Self {
+    pub(crate) fn read(file: &object::File) -> Self {
         let mut sections: Vec<_> = file
             .sections()
             .filter(|section| section.kind() == SectionKind::Text)
@@ -36,7 +36,8 @@ impl Code {
     }
 
     /// Code made of `sections`, each its address and its bytes.
-    pub fn from_sections(mut sections: Vec<(u64, Vec<u8>)>) -> Self {
+    #[cfg(test)]
+    pub(crate) fn from_sections(mut sections: Vec<(u64, Vec<u8>)>) -> Self {
         sections.sort_by_key(|&(address, _)| address);
         Self { sections }
     }
@@ -53,7 +54,7 @@ impl Code {
     }
 
     /// The call `address`, a return address with its Thumb bit, follows.
-    pub fn call_before(&self, address: u64) -> Option<Call> {
+    pub(crate) fn call_before(&self, address: u64) -> Option<Call> {
         if address & 1 == 0 {
             return None;
         }

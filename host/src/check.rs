@@ -30,7 +30,7 @@ pub enum Outcome {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Verdict {
-    pub outcome: Outcome,
+    pub(crate) outcome: Outcome,
     pub line: String,
 }
 
@@ -341,7 +341,7 @@ fn value_rule(
 }
 
 /// The rules of a rules file, and the reference it names, as written.
-pub fn rules(text: &str) -> Result<(Vec<Rule>, Option<String>), String> {
+pub(crate) fn rules(text: &str) -> Result<(Vec<Rule>, Option<String>), String> {
     let file: File = serde_json::from_str(text).map_err(|error| error.to_string())?;
     let rules = file
         .rules
@@ -404,7 +404,7 @@ struct BaselinePoint {
     value: f64,
 }
 
-pub fn baseline(text: &str) -> Result<Baseline, String> {
+fn baseline(text: &str) -> Result<Baseline, String> {
     let baseline: Baseline = serde_json::from_str(text).map_err(|error| error.to_string())?;
     if baseline.schema != "kymo-stats" || baseline.version != 1 {
         return Err(format!(

@@ -25,7 +25,7 @@ impl Edge {
     /// Where the edge falls in the trace, to compare edges by: its element,
     /// then its cycles. An edge the SWO dates between two events falls at the
     /// last event at or before it, and after that event.
-    pub fn at(&self) -> (usize, i64) {
+    pub(crate) fn at(&self) -> (usize, i64) {
         (self.element, self.cycles)
     }
 }
@@ -135,7 +135,7 @@ impl<'a> Trace<'a> {
     }
 
     /// The writers reported suspect.
-    pub fn suspects(&self) -> u64 {
+    pub(crate) fn suspects(&self) -> u64 {
         self.elements
             .iter()
             .map(|element| match *element {
@@ -146,7 +146,7 @@ impl<'a> Trace<'a> {
     }
 
     /// The events.
-    pub fn events(&self) -> usize {
+    pub(crate) fn events(&self) -> usize {
         self.elements
             .iter()
             .filter(|element| matches!(element, Element::Event { .. }))
@@ -154,7 +154,7 @@ impl<'a> Trace<'a> {
     }
 
     /// The slots the events take, and the indexes lost.
-    pub fn slots(&self) -> (u64, u64) {
+    pub(crate) fn slots(&self) -> (u64, u64) {
         self.elements
             .iter()
             .fold((0, 0), |(taken, lost), element| match element {

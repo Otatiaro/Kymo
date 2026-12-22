@@ -124,7 +124,7 @@ unsafe extern "C" fn report_error(message: *const c_char) {
     }
 }
 
-pub struct JLinkTarget {
+pub(crate) struct JLinkTarget {
     api: Api,
     /// Keeps the entry points of `api` loaded; dropped last.
     _library: Library,
@@ -134,7 +134,7 @@ pub struct JLinkTarget {
 }
 
 impl JLinkTarget {
-    pub fn open(connection: &Connection) -> Result<Self> {
+    pub(crate) fn open(connection: &Connection) -> Result<Self> {
         let chip = connection.chip.as_deref().ok_or("J-Link needs --chip")?;
         let library = load_library()?;
         // SAFETY: load_library only loads the J-Link library.

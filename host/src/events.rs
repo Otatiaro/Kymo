@@ -85,7 +85,7 @@ pub struct Event {
 /// The member of a duration's begin that holds the event it is of.
 const DURATION_EVENT: &str = "event";
 /// The member of a keyed duration's begin and end that holds its key.
-pub const DURATION_KEY: &str = "kymo_key";
+pub(crate) const DURATION_KEY: &str = "kymo_key";
 
 /// An edge of a duration: an event of type `kymo::begin_of<Event>`,
 /// `kymo::end_of<Event>`, or their keyed variants (target/include/kymo/kymo.hpp).
@@ -96,7 +96,7 @@ pub struct Duration {
     /// The qualified name of the event the duration is of.
     pub of: String,
     pub begins: bool,
-    pub keyed: bool,
+    pub(crate) keyed: bool,
 }
 
 impl Duration {
@@ -216,12 +216,6 @@ pub fn parse_with_svd(data: &[u8], name: &str, svd: Option<&Path>) -> Result<Cat
         catalogue.interrupts = catalogue.interrupts.or(&Interrupts::from_svd(svd)?);
     }
     Ok(catalogue)
-}
-
-/// The catalogue of the image at `path`.
-pub fn read(path: &Path) -> Result<Catalogue> {
-    let data = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    parse(&data, &path.display().to_string())
 }
 
 /// The catalogue of the image `data`, called `image` in errors.

@@ -19,7 +19,7 @@ use std::collections::HashMap;
 
 /// The intervals from A to B over a range.
 #[derive(Debug, PartialEq)]
-pub struct Intervals {
+pub(crate) struct Intervals {
     /// The intervals counted, each from an A to its B.
     pub count: usize,
     /// The A followed by the next A with no B between.
@@ -52,7 +52,7 @@ struct Raw {
 
 /// The intervals of `trace` from each event `a` keeps to the first `b` keeps
 /// before the next A, over `range`, the `worst` longest kept.
-pub fn of(trace: &Trace, symbols: &Symbols, a: &Words, b: &Words, range: Range, worst: usize) -> Intervals {
+pub(crate) fn of(trace: &Trace, symbols: &Symbols, a: &Words, b: &Words, range: Range, worst: usize) -> Intervals {
     let mut raws: Vec<Raw> = Vec::new();
     let mut losses: Vec<usize> = Vec::new();
     let mut suspects: Vec<(u32, u32)> = Vec::new();

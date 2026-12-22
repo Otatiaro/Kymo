@@ -21,7 +21,7 @@ use crate::stats::{Instance, Metric};
 use std::collections::BTreeMap;
 
 /// A duration's metric: from its begin to its end.
-pub const DURATION: Metric = Metric {
+pub(crate) const DURATION: Metric = Metric {
     name: "duration",
     share: false,
     jitter: false,
@@ -29,11 +29,11 @@ pub const DURATION: Metric = Metric {
 
 /// The kind of subject of a duration's instances; the subject is the
 /// event the duration is of.
-pub const KIND: &str = "duration";
+const KIND: &str = "duration";
 
 /// The durations of a trace and the elements that contradict them.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub struct Paired {
+pub(crate) struct Paired {
     /// By subject, then begin.
     pub instances: Vec<Instance>,
     pub contradictions: Vec<usize>,
@@ -75,7 +75,7 @@ pub struct Pairing {
     /// The durations closed, in the order they close: in a lane, in the
     /// order they begin.
     pub closed: Vec<Placed>,
-    pub contradictions: Vec<usize>,
+    pub(crate) contradictions: Vec<usize>,
 }
 
 impl Pairing {
@@ -216,7 +216,7 @@ fn instance(of: String, from: Edge, to: Edge, open: bool) -> Instance {
 }
 
 /// Pairs the begins and ends of `trace`.
-pub fn pair(trace: &Trace) -> Paired {
+pub(crate) fn pair(trace: &Trace) -> Paired {
     let mut pairing = Pairing::new(trace.first);
     pairing.add(&trace.elements, 0);
     let open = pairing.open();

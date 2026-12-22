@@ -47,7 +47,7 @@ use crate::wire::{self, SLOT_BYTES, WRITE_INDEX_OFFSET};
 /// How long an unpublished first slot, with an event published after it, may
 /// hold the settling back: then its writer is taken for stopped. A writer
 /// preempted that long, the ring standing still, loses its event.
-pub const STALLED: Duration = Duration::from_millis(500);
+const STALLED: Duration = Duration::from_millis(500);
 
 /// The most a write index goes past the last pass's between two passes:
 /// 2^28 slots, an hour at 100 000 events a second. Further, or behind, the
@@ -66,7 +66,7 @@ pub enum Item<'a> {
     Suspect { from: u32, to: u32, writers: u32 },
 }
 
-pub struct Recorder<'a> {
+struct Recorder<'a> {
     catalogue: &'a Catalogue,
     ring: &'a Ring,
     /// The most slots an event of the image takes.
@@ -159,7 +159,7 @@ impl<'a> Recorder<'a> {
     /// Starts at the current write index: events already in the ring are left
     /// out, but their writers not yet done are watched, as they may write on
     /// into the slots of the events recorded.
-    pub fn start(target: &mut dyn Target, catalogue: &'a Catalogue, ring: &'a Ring) -> Result<Self> {
+    fn start(target: &mut dyn Target, catalogue: &'a Catalogue, ring: &'a Ring) -> Result<Self> {
         let mut recorder = Self {
             catalogue,
             ring,
@@ -206,7 +206,7 @@ impl<'a> Recorder<'a> {
 
     /// What a failed test reports of the recorder.
     #[cfg(test)]
-    pub fn state(&self) -> String {
+    fn state(&self) -> String {
         let dangers: Vec<_> = self
             .dangers
             .iter()
@@ -221,18 +221,18 @@ impl<'a> Recorder<'a> {
     /// The dangers raised, lifted, and expired unlifted, and the writers
     /// reported suspect, since recording started.
     #[cfg(test)]
-    pub fn dangers(&self) -> (u32, u32, u32, u32) {
+    fn dangers(&self) -> (u32, u32, u32, u32) {
         (self.raised, self.lifted, self.expired, self.suspects)
     }
 
     /// The first index not yet settled: where recording started, before the
     /// first pass; where it stopped, after `finish`.
-    pub fn next(&self) -> u32 {
+    fn next(&self) -> u32 {
         self.next
     }
 
     /// The passes that read the target as zeros since recording started.
-    pub fn zeros(&self) -> u32 {
+    fn zeros(&self) -> u32 {
         self.zeros
     }
 
@@ -283,7 +283,7 @@ impl<'a> Recorder<'a> {
 
     /// The write indexes before and after the target was reset, once a pass
     /// saw it: recording ends there.
-    pub fn reset(&self) -> Option<(u32, u32)> {
+    fn reset(&self) -> Option<(u32, u32)> {
         self.reset
     }
 
@@ -321,7 +321,7 @@ impl<'a> Recorder<'a> {
     /// One pass: settles the last pass's read, then reads what was written
     /// since. Returns the write index it read, or nothing if it read the
     /// counters as zeros.
-    pub fn pass(&mut self, target: &mut dyn Target, items: &mut Vec<Item<'a>>) -> Result<Option<u32>> {
+    fn pass(&mut self, target: &mut dyn Target, items: &mut Vec<Item<'a>>) -> Result<Option<u32>> {
         let (lapped, write_index) = self.counters(target)?;
         if self.reset_to(lapped, write_index, items) || self.read_as_zeros(lapped, write_index) {
             return Ok(None);
@@ -379,7 +379,7 @@ impl<'a> Recorder<'a> {
     /// Settles the last pass's read: call once recording ends. Returns the
     /// write index it read, or nothing if it read the counters as zeros: the
     /// last pass's read is then left unsettled.
-    pub fn finish(&mut self, target: &mut dyn Target, items: &mut Vec<Item<'a>>) -> Result<Option<u32>> {
+    fn finish(&mut self, target: &mut dyn Target, items: &mut Vec<Item<'a>>) -> Result<Option<u32>> {
         let (lapped, write_index) = self.counters(target)?;
         if self.reset_to(lapped, write_index, items) || self.read_as_zeros(lapped, write_index) {
             self.flush(items);
@@ -771,7 +771,7 @@ const ARMV8M: u32 = 0x1a02;
 
 /// The DWT's configuration, read without writing anything; its baud rate is
 /// `baud`.
-pub fn read_dwt(target: &mut dyn Target, baud: u32) -> Result<capture::Dwt> {
+fn read_dwt(target: &mut dyn Target, baud: u32) -> Result<capture::Dwt> {
     let devarch = target.read_word(DWT_DEVARCH)?;
     let ctrl = target.read_word(DWT_CTRL)?;
     let mut comparators = Vec::new();
@@ -1221,7 +1221,7 @@ impl Stamps {
 
 impl Item<'_> {
     /// The record of the capture that keeps this item.
-    pub fn record(&self) -> Record<'_> {
+    pub(crate) fn record(&self) -> Record<'_> {
         match self {
             Item::Event(event, slots) => Record::Event {
                 index: event.index,
@@ -1266,7 +1266,7 @@ fn measured(measured: Option<(f64, f64)>) -> String {
 }
 
 /// The line `kymo decode` prints for an element of a capture.
-pub fn line(symbols: &Symbols, element: &Element) -> String {
+pub(crate) fn line(symbols: &Symbols, element: &Element) -> String {
     match element {
         Element::Event { event, cycles, seconds } => decode::line(symbols, event, *cycles, *seconds),
         Element::Lost { from, to } => format!("lost {from} {to}"),
@@ -1281,7 +1281,7 @@ pub fn line(symbols: &Symbols, element: &Element) -> String {
 /// entered|exited|returned`, followed by ` delayed <cycles>` or
 /// ` shared <cycles>` when its timestamp is (`swo::Exception::shared`): the
 /// cycles of the timestamp before, after which it came.
-pub fn swo_lines(watched: &crate::swo::Watched) -> Vec<String> {
+fn swo_lines(watched: &crate::swo::Watched) -> Vec<String> {
     if watched.exceptions.is_empty() {
         return Vec::new();
     }

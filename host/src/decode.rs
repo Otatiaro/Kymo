@@ -31,7 +31,7 @@ pub struct Decoded<'a> {
 }
 
 /// The slots an event of `size` bytes takes.
-pub fn slots_for(size: u64) -> u64 {
+pub(crate) fn slots_for(size: u64) -> u64 {
     if size <= HEAD_PAYLOAD {
         1
     } else {
@@ -45,7 +45,7 @@ pub fn lap(index: u32, ring: &Ring) -> u32 {
 }
 
 /// What the header of a slot says about the event at `index`.
-pub enum Header {
+pub(crate) enum Header {
     /// The first slot of an event at `index`.
     Head,
     /// A following slot of an event that started before `index`.
@@ -54,7 +54,7 @@ pub enum Header {
     Unwritten,
 }
 
-pub fn header(word: u32, index: u32, ring: &Ring) -> Header {
+pub(crate) fn header(word: u32, index: u32, ring: &Ring) -> Header {
     if word >> LAP_SHIFT != lap(index, ring) {
         Header::Unwritten
     } else if word & HEAD_BIT != 0 {
@@ -69,7 +69,12 @@ pub fn header(word: u32, index: u32, ring: &Ring) -> Header {
 /// published in `index`'s lap, and as many following slots as the event
 /// takes, each carrying its type and its own index's lap. A type the image
 /// does not have is an error.
-pub fn event<'a>(catalogue: &'a Catalogue, ring: &Ring, index: u32, slots: &[u8]) -> Result<Option<Decoded<'a>>> {
+pub(crate) fn event<'a>(
+    catalogue: &'a Catalogue,
+    ring: &Ring,
+    index: u32,
+    slots: &[u8],
+) -> Result<Option<Decoded<'a>>> {
     let header = |slot: u64| word(slots, slot * SLOT_BYTES);
     let words = |slot: u64| &slots[(slot * SLOT_BYTES + 4) as usize..][..12];
     let head = header(0);
@@ -103,7 +108,7 @@ pub fn event<'a>(catalogue: &'a Catalogue, ring: &Ring, index: u32, slots: &[u8]
 }
 
 /// The slots most events take, the most any event of the image takes.
-pub fn max_event_slots(catalogue: &Catalogue) -> u32 {
+pub(crate) fn max_event_slots(catalogue: &Catalogue) -> u32 {
     catalogue
         .events
         .values()
@@ -114,7 +119,7 @@ pub fn max_event_slots(catalogue: &Catalogue) -> u32 {
 
 /// The `count` slots from `index` on, out of the ring's `slots` (16 bytes
 /// each, by position): past the last position, they go on at the first.
-pub fn gather(slots: &[u8], ring: &Ring, index: u32, count: u32) -> Vec<u8> {
+pub(crate) fn gather(slots: &[u8], ring: &Ring, index: u32, count: u32) -> Vec<u8> {
     let mut bytes = Vec::with_capacity((count as u64 * SLOT_BYTES) as usize);
     for n in 0..count {
         let at = (u64::from(index.wrapping_add(n) & (ring.slots() - 1)) * SLOT_BYTES) as usize;
@@ -125,7 +130,12 @@ pub fn gather(slots: &[u8], ring: &Ring, index: u32, count: u32) -> Vec<u8> {
 
 /// The event whose first slot is at `index` among the ring's `slots`, if they
 /// hold it whole, as `event` decides.
-pub fn event_at<'a>(catalogue: &'a Catalogue, ring: &Ring, slots: &[u8], index: u32) -> Result<Option<Decoded<'a>>> {
+pub(crate) fn event_at<'a>(
+    catalogue: &'a Catalogue,
+    ring: &Ring,
+    slots: &[u8],
+    index: u32,
+) -> Result<Option<Decoded<'a>>> {
     let head = word(slots, u64::from(index & (ring.slots() - 1)) * SLOT_BYTES);
     if head & HEAD_BIT == 0 || head >> LAP_SHIFT != lap(index, ring) {
         return Ok(None);
@@ -183,7 +193,7 @@ pub fn print(catalogue: &Catalogue, write_index: u32, events: &[Decoded], clock:
 /// than one, its cycles (its timestamp extended to 64 bits), the seconds since
 /// the first event or `-` without a frequency, its type, and its text when the
 /// type declares one, else each field's value.
-pub fn line(symbols: &Symbols, decoded: &Decoded, cycles: i64, seconds: Option<f64>) -> String {
+pub(crate) fn line(symbols: &Symbols, decoded: &Decoded, cycles: i64, seconds: Option<f64>) -> String {
     let mut line = format!("event {}", decoded.index);
     let slots = slots_for(decoded.event.size) as u32;
     if slots > 1 {
@@ -209,7 +219,7 @@ pub fn line(symbols: &Symbols, decoded: &Decoded, cycles: i64, seconds: Option<f
 
 /// Writes what a pointer to its pointee holding an address is called, if
 /// anything, at the end of the text; false when it has no name.
-pub type Names<'a> = &'a dyn Fn(&mut String, &Pointee, u64) -> bool;
+type Names<'a> = &'a dyn Fn(&mut String, &Pointee, u64) -> bool;
 
 /// Each field of the event as `name=value`, separated by spaces.
 pub fn fields(out: &mut String, symbols: &Symbols, decoded: &Decoded) {
@@ -307,7 +317,7 @@ fn value(out: &mut String, names: Names, ty: &Type, bytes: &[u8]) {
 /// The value of `ty` at the start of `bytes` as an integer, when it is one
 /// of 8 bytes at most: an integer, a character or a boolean, signed as its
 /// encoding says; an enumeration's value, unsigned; a pointer's address.
-pub fn integer(ty: &Type, bytes: &[u8]) -> Option<i128> {
+pub(crate) fn integer(ty: &Type, bytes: &[u8]) -> Option<i128> {
     let size = ty.size? as usize;
     let signed = match &ty.kind {
         Kind::Base(encoding) if *encoding == gimli::DW_ATE_float => return None,

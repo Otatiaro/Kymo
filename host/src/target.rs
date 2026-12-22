@@ -1,9 +1,9 @@
 //! Access to the memory of a running target through a debug probe.
 
-pub mod jlink;
-pub mod probe_rs;
-pub mod qemu;
-pub mod stlink;
+mod jlink;
+mod probe_rs;
+mod qemu;
+mod stlink;
 
 pub type Result<T> = std::result::Result<T, Box<dyn std::error::Error>>;
 
@@ -52,7 +52,7 @@ pub trait Target {
 
 /// " at <n> kHz", the debug clock the target's probe runs at, for a summary;
 /// empty where there is none.
-pub fn speed_text(target: &dyn Target) -> String {
+pub(crate) fn speed_text(target: &dyn Target) -> String {
     target
         .speed_khz()
         .map_or_else(String::new, |khz| format!(" at {khz} kHz"))
@@ -79,15 +79,6 @@ impl Backend {
             "stlink" => Some(Self::StLink),
             "qemu" => Some(Self::Qemu),
             _ => None,
-        }
-    }
-
-    pub fn name(self) -> &'static str {
-        match self {
-            Self::ProbeRs => "probe-rs",
-            Self::JLink => "jlink",
-            Self::StLink => "stlink",
-            Self::Qemu => "qemu",
         }
     }
 }

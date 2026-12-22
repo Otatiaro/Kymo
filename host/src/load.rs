@@ -192,8 +192,9 @@ pub fn width(wanted: f64) -> i64 {
 
 /// A bin from `from` to `to` cycles, the cycles a row covers in it and
 /// those in which its state is known. Its share is `covered / known`.
+#[cfg(test)]
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Bin {
+pub(crate) struct Bin {
     pub from: i64,
     pub to: i64,
     pub covered: i64,
@@ -219,7 +220,8 @@ pub fn edges(width: i64, origin: i64, range: (i64, i64), capture: (i64, i64)) ->
 /// The bins `edges` gives, as `edges` takes its arguments, with the cycles
 /// `covered` and `known` cover in each. `covered` lies within `known`
 /// (`Covered::within`).
-pub fn bins(
+#[cfg(test)]
+pub(crate) fn bins(
     covered: &Covered,
     known: &Covered,
     width: i64,
@@ -259,8 +261,9 @@ pub struct Cpu {
 /// A bin of the CPU row, from `from` to `to` cycles. Its stack, from the
 /// bottom: `handlers`, then `tasks` other than idle, `each` of them by
 /// task, then idle up to `known`; the rest of the bin is unknown.
+#[cfg(test)]
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct CpuBin {
+pub(crate) struct CpuBin {
     pub from: i64,
     pub to: i64,
     pub known: i64,
@@ -270,7 +273,8 @@ pub struct CpuBin {
 }
 
 /// The CPU row's bins, as `bins` gives a row's.
-pub fn cpu_bins(cpu: &Cpu, width: i64, origin: i64, range: (i64, i64), capture: (i64, i64)) -> Vec<CpuBin> {
+#[cfg(test)]
+pub(crate) fn cpu_bins(cpu: &Cpu, width: i64, origin: i64, range: (i64, i64), capture: (i64, i64)) -> Vec<CpuBin> {
     let bins = |covered| bins(covered, &cpu.known, width, origin, range, capture);
     let handlers = bins(&cpu.handlers);
     let busy = bins(&cpu.busy);

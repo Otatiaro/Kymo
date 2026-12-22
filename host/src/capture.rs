@@ -65,8 +65,8 @@ pub enum Elf {
 /// end at, and the index after the last event or loss they hold.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Cut {
-    pub at: usize,
-    pub next: u32,
+    pub(crate) at: usize,
+    pub(crate) next: u32,
 }
 
 /// A capture, read back.
@@ -74,7 +74,7 @@ pub struct Capture<'a> {
     pub header: Header,
     pub records: Vec<Record<'a>>,
     /// None when the capture holds its end record.
-    pub cut: Option<Cut>,
+    pub(crate) cut: Option<Cut>,
 }
 
 pub enum Record<'a> {
@@ -90,19 +90,19 @@ pub enum Record<'a> {
 /// The DWT's configuration, as the debug port reads it.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Dwt {
-    pub devarch: u32,
-    pub ctrl: u32,
+    pub(crate) devarch: u32,
+    pub(crate) ctrl: u32,
     /// The SWO baud rate the program set.
-    pub baud: u32,
-    pub comparators: Vec<Comparator>,
+    pub(crate) baud: u32,
+    pub(crate) comparators: Vec<Comparator>,
 }
 
 /// A DWT comparator's registers.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
 pub struct Comparator {
-    pub comp: u32,
-    pub mask: u32,
-    pub function: u32,
+    pub(crate) comp: u32,
+    pub(crate) mask: u32,
+    pub(crate) function: u32,
 }
 
 pub struct Writer {
@@ -195,7 +195,7 @@ impl Writer {
 
     /// Puts what is written on disk: a recording stopped short loses no
     /// more than what came after.
-    pub fn flush(&mut self) -> Result<()> {
+    pub(crate) fn flush(&mut self) -> Result<()> {
         self.file.flush()?;
         Ok(())
     }

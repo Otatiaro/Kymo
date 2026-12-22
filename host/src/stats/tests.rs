@@ -3,7 +3,7 @@ use std::collections::BTreeMap;
 
 /// A JSON value, its numbers kept as written.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Json {
+pub(crate) enum Json {
     Null,
     Bool(bool),
     Number(String),
@@ -13,7 +13,7 @@ pub enum Json {
 }
 
 impl Json {
-    pub fn parse(text: &str) -> Json {
+    pub(crate) fn parse(text: &str) -> Json {
         let mut parser = Parser {
             bytes: text.as_bytes(),
             at: 0,
@@ -24,14 +24,14 @@ impl Json {
         value
     }
 
-    pub fn get(&self, key: &str) -> &Json {
+    pub(crate) fn get(&self, key: &str) -> &Json {
         match self {
             Json::Object(members) => members.get(key).unwrap_or_else(|| panic!("no member {key}")),
             _ => panic!("{key}: not an object"),
         }
     }
 
-    pub fn number(&self) -> f64 {
+    fn number(&self) -> f64 {
         match self {
             Json::Number(number) => number.parse().unwrap(),
             _ => panic!("not a number: {self:?}"),
@@ -181,7 +181,7 @@ impl Parser<'_> {
 
 /// Where `value` breaks `schema`, the subset of JSON Schema the schemas of
 /// host/schema use; a keyword out of it fails.
-pub fn violations(schema: &Json, root: &Json, value: &Json, at: &str, out: &mut Vec<String>) {
+pub(crate) fn violations(schema: &Json, root: &Json, value: &Json, at: &str, out: &mut Vec<String>) {
     let Json::Object(keywords) = schema else {
         return out.push(format!("{at}: the schema is no object"));
     };
@@ -305,15 +305,15 @@ pub fn violations(schema: &Json, root: &Json, value: &Json, at: &str, out: &mut 
     }
 }
 
-pub const SCHEMA: &str = include_str!("../../schema/stats.schema.json");
+const SCHEMA: &str = include_str!("../../schema/stats.schema.json");
 
 /// Fails unless `json` fits host/schema/stats.schema.json.
-pub fn check_schema(json: &str) {
+pub(crate) fn check_schema(json: &str) {
     fits_schema(SCHEMA, json);
 }
 
 /// Fails unless `json` fits `schema`.
-pub fn fits_schema(schema: &str, json: &str) {
+pub(crate) fn fits_schema(schema: &str, json: &str) {
     let schema = Json::parse(schema);
     let mut broken = Vec::new();
     violations(&schema, &schema, &Json::parse(json), "", &mut broken);

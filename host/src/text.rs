@@ -15,7 +15,7 @@ use crate::format::{Class, Spec, Value};
 use std::fmt::Write;
 
 /// The name of the static member that holds an event's text.
-pub const MEMBER: &str = "kymo_text";
+pub(crate) const MEMBER: &str = "kymo_text";
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 enum Piece {
@@ -28,7 +28,7 @@ enum Piece {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Text {
     /// The text as the type declares it.
-    pub template: String,
+    pub(crate) template: String,
     pieces: Vec<Piece>,
 }
 
@@ -49,7 +49,7 @@ fn class(ty: &Type) -> Option<Class> {
 
 /// Whether `ty` is `char`, which `std::format` writes as a character; `signed
 /// char` and `unsigned char`, `std::int8_t` and `std::uint8_t`, are integers.
-pub fn is_char(ty: &Type) -> bool {
+pub(crate) fn is_char(ty: &Type) -> bool {
     matches!(
         ty.kind,
         Kind::Base(gimli::DW_ATE_signed_char | gimli::DW_ATE_unsigned_char)
@@ -59,7 +59,7 @@ pub fn is_char(ty: &Type) -> bool {
 
 impl Text {
     /// The text `template` of an event with `fields`, or why it does not suit them.
-    pub fn parse(template: &str, fields: &[Field]) -> Result<Text, String> {
+    pub(crate) fn parse(template: &str, fields: &[Field]) -> Result<Text, String> {
         let mut pieces = Vec::new();
         let mut literal = String::new();
         let mut rest = template;
@@ -116,7 +116,7 @@ impl Text {
     }
 
     /// Writes the text of the event of `fields` whose bytes are `payload`.
-    pub fn write(&self, out: &mut String, fields: &[Field], payload: &[u8]) {
+    pub(crate) fn write(&self, out: &mut String, fields: &[Field], payload: &[u8]) {
         for piece in &self.pieces {
             match piece {
                 Piece::Literal(text) => out.push_str(text),

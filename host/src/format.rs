@@ -14,14 +14,14 @@
 use std::fmt::Write;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Align {
+pub(crate) enum Align {
     Left,
     Right,
     Center,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
-pub enum Sign {
+pub(crate) enum Sign {
     /// `-`, the default: a sign for negative numbers only.
     #[default]
     Negative,
@@ -33,7 +33,7 @@ pub enum Sign {
 
 /// A parsed format specification, the text after the `:` of a replacement field.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Spec {
+pub(crate) struct Spec {
     pub fill: char,
     pub align: Option<Align>,
     pub sign: Sign,
@@ -62,7 +62,7 @@ impl Default for Spec {
 /// What a value is to `std::format`, which decides the types and options its
 /// specification admits.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Class {
+pub(crate) enum Class {
     Integer,
     /// A `char`.
     Char,
@@ -74,7 +74,7 @@ pub enum Class {
 
 /// A value to format.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Value<'a> {
+pub(crate) enum Value<'a> {
     Integer(i128),
     /// A `char`, by its code.
     Char(u8),
@@ -85,8 +85,9 @@ pub enum Value<'a> {
     Str(&'a str),
 }
 
+#[cfg(test)]
 impl Value<'_> {
-    pub fn class(&self) -> Class {
+    fn class(&self) -> Class {
         match self {
             Value::Integer(_) => Class::Integer,
             Value::Char(_) => Class::Char,
@@ -120,7 +121,7 @@ fn number(rest: &str) -> Result<(Option<usize>, &str), String> {
 
 impl Spec {
     /// The specification `text`, as `std::format` reads it.
-    pub fn parse(text: &str) -> Result<Spec, String> {
+    pub(crate) fn parse(text: &str) -> Result<Spec, String> {
         let mut spec = Spec::default();
         let mut rest = text;
         let mut chars = rest.chars();
@@ -195,7 +196,7 @@ impl Spec {
 
     /// Whether this specification suits a value of `class`, as `std::format`
     /// decides; why not, otherwise.
-    pub fn check(&self, class: Class) -> Result<(), String> {
+    pub(crate) fn check(&self, class: Class) -> Result<(), String> {
         let ty = self.ty;
         let numeric = match class {
             Class::Integer => match ty {
@@ -234,7 +235,7 @@ impl Spec {
 
     /// Writes `value` as this specification presents it; `check` has
     /// accepted its class.
-    pub fn write(&self, out: &mut String, value: Value) {
+    pub(crate) fn write(&self, out: &mut String, value: Value) {
         match value {
             Value::Integer(n) => self.integer(out, n),
             Value::Char(code) if self.integral() => self.integer(out, i128::from(code)),

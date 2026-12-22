@@ -18,7 +18,7 @@ use std::fmt;
 
 /// The kind and the metric of a curve's group in `kymo stats` and `kymo
 /// check`; the subject is its event, the detail its field.
-pub const KIND: &str = "value";
+pub(crate) const KIND: &str = "value";
 
 /// A sample's value, as its field holds it: an integer of up to 64 bits,
 /// signed or not, or a floating-point number.
@@ -42,7 +42,7 @@ impl Number {
 
     /// The order of values: integers exactly, floating-point numbers by
     /// value. A curve holds only one of the two.
-    pub fn total_cmp(&self, other: &Self) -> Ordering {
+    pub(crate) fn total_cmp(&self, other: &Self) -> Ordering {
         match (self, other) {
             (Number::Integer(a), Number::Integer(b)) => a.cmp(b),
             (a, b) => a.as_f64().total_cmp(&b.as_f64()),
@@ -61,7 +61,7 @@ impl fmt::Display for Number {
 
 /// How a numeric field's bytes read.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Reading {
+pub(crate) enum Reading {
     Signed(usize),
     Unsigned(usize),
     Float(usize),
@@ -69,7 +69,7 @@ pub enum Reading {
 
 impl Reading {
     /// The reading of a field of type `ty`, none when it is not numeric.
-    pub fn of(ty: &Type) -> Option<Self> {
+    pub(crate) fn of(ty: &Type) -> Option<Self> {
         let size = usize::try_from(ty.size?).ok()?;
         let integer = matches!(size, 1 | 2 | 4 | 8) && !crate::text::is_char(ty);
         match ty.kind {
@@ -82,7 +82,7 @@ impl Reading {
         }
     }
 
-    pub fn size(self) -> usize {
+    pub(crate) fn size(self) -> usize {
         match self {
             Reading::Signed(size) | Reading::Unsigned(size) | Reading::Float(size) => size,
         }
@@ -90,7 +90,7 @@ impl Reading {
 
     /// The value at the start of `bytes`, little-endian; none when they are
     /// too short.
-    pub fn read(self, bytes: &[u8]) -> Option<Number> {
+    pub(crate) fn read(self, bytes: &[u8]) -> Option<Number> {
         let bytes = bytes.get(..self.size())?;
         let unsigned = bytes
             .iter()
@@ -126,7 +126,7 @@ impl fmt::Display for Curve {
 }
 
 /// Whether `event` is the application's: outside the `kymo::` namespace.
-pub fn is_application(event: &Event) -> bool {
+pub(crate) fn is_application(event: &Event) -> bool {
     !event.name.starts_with("kymo::")
 }
 
@@ -168,7 +168,7 @@ pub struct Sampled {
 
 /// The curves an image declares, and their samples in a trace.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Values {
+pub(crate) struct Values {
     pub curves: Vec<Curve>,
     /// In the order of the trace, an event's fields in their order.
     pub samples: Vec<Sampled>,
@@ -196,7 +196,7 @@ pub fn samples_of<'a>(element: usize, item: &'a Element) -> impl Iterator<Item =
 
 /// The samples of every curve in `trace`: the events', then the variables'
 /// the DWT watched.
-pub fn sample(catalogue: &Catalogue, trace: &Trace) -> Values {
+pub(crate) fn sample(catalogue: &Catalogue, trace: &Trace) -> Values {
     let mut values = Values {
         curves: curves(catalogue),
         samples: trace

@@ -28,7 +28,7 @@ struct Symbol {
 
 /// A numeric variable, or a numeric data member of a static object.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct Numeric {
+pub(crate) struct Numeric {
     pub reading: Reading,
     /// For a member: its object's address and its own name.
     pub member: Option<(u64, String)>,
@@ -51,7 +51,7 @@ impl Symbols {
     /// The functions and objects of `file`, demangled; `bases` gives the base
     /// class subobjects of the objects, by address, as the DWARF describes
     /// them, and `numbers` its numeric variables and members.
-    pub fn read(
+    pub(crate) fn read(
         file: &object::File,
         bases: &BTreeMap<u64, Vec<(u64, String)>>,
         numbers: BTreeMap<u64, Numeric>,
@@ -164,7 +164,7 @@ impl Symbols {
     }
 
     /// The address of the object named `name`, demangled.
-    pub fn object(&self, name: &str) -> Option<u64> {
+    pub(crate) fn object(&self, name: &str) -> Option<u64> {
         self.objects
             .iter()
             .find(|symbol| symbol.name == name)
@@ -173,20 +173,20 @@ impl Symbols {
 
     /// How the numeric variable or member at `address` reads; none for
     /// another object.
-    pub fn number(&self, address: u64) -> Option<Reading> {
+    pub(crate) fn number(&self, address: u64) -> Option<Reading> {
         self.numbers.get(&address).map(|number| number.reading)
     }
 
     /// The static object whose numeric data member is at `address`, by its
     /// name, and the member's name; none for anything else.
-    pub fn member(&self, address: u64) -> Option<(String, &str)> {
+    pub(crate) fn member(&self, address: u64) -> Option<(String, &str)> {
         let (object, member) = self.numbers.get(&address)?.member.as_ref()?;
         Some((self.name(&Pointee::Other, *object)?, member.as_str()))
     }
 
     /// The address of the function that holds `address`, a Thumb address or
     /// not.
-    pub fn function(&self, address: u64) -> Option<u64> {
+    pub(crate) fn function(&self, address: u64) -> Option<u64> {
         let address = address & !1;
         let index = self
             .functions
@@ -228,7 +228,7 @@ impl Symbols {
 
     /// The function the image's vector table gives for `exception`: what the
     /// core runs for it, unless the firmware moves the table elsewhere.
-    pub fn vector(&self, exception: u16) -> Option<String> {
+    pub(crate) fn vector(&self, exception: u16) -> Option<String> {
         if exception == 0 {
             return None;
         }

@@ -12,30 +12,30 @@ use crate::events::Ring;
 
 /// Where the write index is in a ring, then the count of writers lapped, the
 /// word right after it, and the slots.
-pub const WRITE_INDEX_OFFSET: u32 = 0;
-pub const LAPPED_OFFSET: u32 = 4;
-pub const SLOTS_OFFSET: u32 = 8;
+pub(crate) const WRITE_INDEX_OFFSET: u32 = 0;
+pub(crate) const LAPPED_OFFSET: u32 = 4;
+pub(crate) const SLOTS_OFFSET: u32 = 8;
 /// Bytes in a slot.
-pub const SLOT_BYTES: u32 = 16;
+pub(crate) const SLOT_BYTES: u32 = 16;
 /// Payload bytes in an event's first slot, after its timestamp.
-pub const HEAD_PAYLOAD: u64 = 8;
+pub(crate) const HEAD_PAYLOAD: u64 = 8;
 /// Payload bytes in each following slot.
-pub const TAIL_PAYLOAD: u64 = 12;
+pub(crate) const TAIL_PAYLOAD: u64 = 12;
 /// A header's type id.
-pub const TYPE_MASK: u32 = 0xffff;
+pub(crate) const TYPE_MASK: u32 = 0xffff;
 /// A header's bit marking an event's first slot.
-pub const HEAD_BIT: u32 = 1 << 16;
+pub(crate) const HEAD_BIT: u32 = 1 << 16;
 /// A header's lap, above the head bit.
-pub const LAP_SHIFT: u32 = 17;
-pub const LAP_MASK: u32 = 0x7fff;
+pub(crate) const LAP_SHIFT: u32 = 17;
+pub(crate) const LAP_MASK: u32 = 0x7fff;
 
 /// The type id a header holds.
-pub fn type_id(header: u32) -> u16 {
+pub(crate) fn type_id(header: u32) -> u16 {
     (header & TYPE_MASK) as u16
 }
 
 /// The lap a header holds.
-pub fn lap_of(header: u32) -> u32 {
+pub(crate) fn lap_of(header: u32) -> u32 {
     header >> LAP_SHIFT
 }
 
@@ -56,13 +56,13 @@ impl Ring {
     }
 
     /// The slots of `bytes`, a copy of the whole ring.
-    pub fn slots_of<'a>(&self, bytes: &'a [u8]) -> &'a [u8] {
+    pub(crate) fn slots_of<'a>(&self, bytes: &'a [u8]) -> &'a [u8] {
         &bytes[SLOTS_OFFSET as usize..self.size() as usize]
     }
 
     /// The first index of the last lap below `write_index`: 0 while the ring
     /// has not been filled once.
-    pub fn last_lap(&self, write_index: u32) -> u32 {
+    pub(crate) fn last_lap(&self, write_index: u32) -> u32 {
         write_index.wrapping_sub(write_index.min(self.slots()))
     }
 }

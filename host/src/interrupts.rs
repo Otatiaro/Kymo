@@ -48,7 +48,7 @@ impl Interrupts {
     /// for interrupt n is `<NAME>`. A negative enumerator, CMSIS's for an
     /// exception the architecture names, is left out; of several enumerators
     /// of one value, the first names the interrupt.
-    pub fn from_enumerators(enumerators: &[(i64, String)]) -> Self {
+    pub(crate) fn from_enumerators(enumerators: &[(i64, String)]) -> Self {
         let mut names = BTreeMap::new();
         for (value, label) in enumerators {
             let Some(exception) = u16::try_from(*value).ok().and_then(|irq| irq.checked_add(FIRST_IRQ)) else {
@@ -62,7 +62,7 @@ impl Interrupts {
 
     /// The interrupts of the SVD file at `path`: each `<interrupt>`'s
     /// `<name>` for its `<value>`.
-    pub fn from_svd(path: &Path) -> Result<Self> {
+    pub(crate) fn from_svd(path: &Path) -> Result<Self> {
         let text = std::fs::read_to_string(path).map_err(|error| format!("{}: {error}", path.display()))?;
         Self::parse_svd(&text).map_err(|error| format!("{}: {error}", path.display()).into())
     }
@@ -89,7 +89,7 @@ impl Interrupts {
     }
 
     /// Adds the interrupts `other` names and `self` does not.
-    pub fn or(mut self, other: &Interrupts) -> Self {
+    pub(crate) fn or(mut self, other: &Interrupts) -> Self {
         for (exception, name) in &other.names {
             self.names.entry(*exception).or_insert_with(|| name.clone());
         }
@@ -97,12 +97,12 @@ impl Interrupts {
     }
 
     /// The device interrupts named, by exception number.
-    pub fn iter(&self) -> impl Iterator<Item = (u16, &str)> {
+    pub(crate) fn iter(&self) -> impl Iterator<Item = (u16, &str)> {
         self.names.iter().map(|(exception, name)| (*exception, name.as_str()))
     }
 
     /// The name of exception `exception`.
-    pub fn name(&self, exception: u16) -> String {
+    pub(crate) fn name(&self, exception: u16) -> String {
         if let Some(&(_, name)) = ARCHITECTURE.iter().find(|(number, _)| *number == exception) {
             return name.to_owned();
         }
