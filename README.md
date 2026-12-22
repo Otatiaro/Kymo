@@ -90,8 +90,10 @@ and gives up what a check gave:
   again, or none of the checks;
 - a channel's generic `write()` made private, `kymo::tracer` its friend: it
   is given the record in place of the event ([Channels](#channels));
-- keeping a `kymo::record`, or its address, past `write()`: undefined
-  behaviour, which nothing detects.
+- specialising `kymo::ring`: a friend of `kymo::record`, it makes one and reads
+  its bytes where they lie;
+- keeping a reference to a `kymo::record`, or its `std::addressof`, past
+  `write()`: undefined behaviour, which nothing detects.
 
 The public headers grant no access to test code. Only test translation
 units that use an inspector are built with `-fno-access-control`. Do not
@@ -348,12 +350,20 @@ void write(kymo::record<Type> const& record);
 
 The record gives the event's type id, `record.id()`, its size,
 `kymo::record<Type>::size`, a compile-time constant (0 for an empty event, the
-key alone for a keyed begin of one), and its bytes,
-`record.bytes()`. Nothing but the tracer makes a record, so an event that
-reaches a channel has passed the tracer's checks, whatever the channel. The
-bytes are valid until `write()` returns: a channel that sends later copies
-them, and may send several events as a group, when it decides to (buffer full,
-a background task, a timer, the DMA free); Kymo adds no flush. The record
+key alone for a keyed begin of one), and its bytes, never a pointer to them:
+
+- `record.copy_to(buffer)` copies them into a `std::array` or a C array of
+  `std::byte`, `std::uint8_t` or `char`; `record.template copy_to<6>(buffer)`
+  puts the first at the buffer's element 6. A buffer they do not fit in does
+  not compile.
+- `record.each_byte(sink)` calls `sink` with each `std::byte`, in order: a
+  channel that sends them as they come needs no buffer.
+
+Nothing but the tracer makes a record, so an event that reaches a channel has
+passed the tracer's checks, whatever the channel. A record dies when `write()`
+returns: a channel that sends later keeps a copy of the bytes, and may send
+several events as a group, when it decides to (buffer full, a background task,
+a timer, the DMA free); Kymo adds no flush. The record
 carries no timestamp: each channel reads its own clock, `kymo::cycle_clock` by
 default, as a ring does. `write()` is called from any context and may be
 interrupted by another `write()` to the same channel: the channel makes itself
@@ -379,7 +389,7 @@ struct uart_channel
         std::uint32_t const time = Clock::now();
         std::memcpy(packet.data(), &id, sizeof id);
         std::memcpy(packet.data() + 2, &time, sizeof time);
-        std::memcpy(packet.data() + 6, record.bytes(), kymo::record<Type>::size);
+        record.template copy_to<6>(packet);
         uart_send(packet.data(), packet.size());   // the application's: safe from any context, may group
     }
 };
@@ -630,6 +640,8 @@ commits since the last release wins (`.github/version.sh`).
 - A tracer's `channel()` is `constexpr` and returns a static object: write
   `static constexpr auto& channel(kymo::on<F>) { return os; }`. A route chosen
   at run time no longer compiles.
+- `kymo::record::bytes()` is gone: a channel calls `record.copy_to(buffer)` or
+  `record.each_byte(sink)` ([Channels](#channels)). `&record` does not compile.
 - `kymo::dwt::start<TraceClock, Baud>()`, which returned the session in a
   `std::optional`, is `kymo::dwt::start<TraceClock>(configure)`: it passes the
   session to `configure`, a `bool(kymo::dwt::session<Baud>)`, once, and returns

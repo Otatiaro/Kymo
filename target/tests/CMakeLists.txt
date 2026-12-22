@@ -428,7 +428,11 @@ set_tests_properties(channels-unrouted PROPERTIES
 # would send the record in place of the event (generic-channel), an event
 # larger than its ring (too-large), a channel() the compiler cannot evaluate:
 # not constexpr (not-constexpr), returning what a pointer designates at run
-# time (pointed) or a static variable of its own (static-local).
+# time (pointed) or a static variable of its own (static-local), a pointer to
+# the record's bytes (kept-bytes) or to the record (kept-address), a payload
+# copied past the end of its buffer (too-small, past-end), to elements wider
+# than a byte (wide-buffer), to const ones (const-buffer) or through a view,
+# whose number of elements its type does not give (view-buffer).
 set(channel_misuse_errors
 	clean ""
 	forged "error: [^\n]*record[^\n]* is private within this context"
@@ -440,7 +444,14 @@ set(channel_misuse_errors
 	too-large "error: static assertion failed: the event does not fit in the ring"
 	not-constexpr "error: static assertion failed: a family's channel is a static object, which a constexpr channel\\(\\) returns"
 	pointed "error: static assertion failed: a family's channel is a static object, which a constexpr channel\\(\\) returns"
-	static-local "error: static assertion failed: a family's channel is a static object, which a constexpr channel\\(\\) returns")
+	static-local "error: static assertion failed: a family's channel is a static object, which a constexpr channel\\(\\) returns"
+	kept-bytes "error: [^\n]*bytes[^\n]* is private within this context"
+	kept-address "error: use of deleted function[^\n]*operator&"
+	too-small "error: static assertion failed: the payload does not fit in the buffer"
+	past-end "error: static assertion failed: the payload does not fit in the buffer"
+	wide-buffer "error: static assertion failed: a payload is copied to an array of std::byte, std::uint8_t or char, not const"
+	const-buffer "error: static assertion failed: a payload is copied to an array of std::byte, std::uint8_t or char, not const"
+	view-buffer "error: no matching function for call to '[^\n]*copy_to\\(")
 while(channel_misuse_errors)
 	list(POP_FRONT channel_misuse_errors variant expected)
 	string(TOUPPER "${variant}" macro)

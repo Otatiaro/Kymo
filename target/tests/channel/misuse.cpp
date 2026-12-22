@@ -44,12 +44,47 @@ struct packet_channel
 		std::array<std::byte, 2 + kymo::record<Type>::size> packet{};
 		std::uint16_t const id = record.id();
 		std::memcpy(packet.data(), &id, sizeof id);
-		std::memcpy(packet.data() + 2, record.bytes(), kymo::record<Type>::size);
+		record.template copy_to<2>(packet);
 		last = packet[0];
 		app_ring.write(record);   // passed on while write() runs: allowed
 #ifdef KYMO_TEST_VARIANT_REPLAYED
 		static std::optional<kymo::record<Type>> kept;
 		kept.emplace(record);
+#endif
+#ifdef KYMO_TEST_VARIANT_KEPT_BYTES
+		[[maybe_unused]] static std::byte const* kept = nullptr;
+		kept = record.bytes();
+#endif
+#ifdef KYMO_TEST_VARIANT_KEPT_ADDRESS
+		[[maybe_unused]] static kymo::record<Type> const* kept = nullptr;
+		kept = &record;
+#endif
+#ifdef KYMO_TEST_VARIANT_TOO_SMALL
+		std::array<std::byte, 2 + kymo::record<Type>::size - 1> small_buffer{};
+		record.template copy_to<2>(small_buffer);
+#endif
+#ifdef KYMO_TEST_VARIANT_PAST_END
+		std::array<std::byte, kymo::record<Type>::size> passed{};
+		record.template copy_to<kymo::record<Type>::size + 1>(passed);
+#endif
+#ifdef KYMO_TEST_VARIANT_WIDE_BUFFER
+		std::array<std::uint32_t, 2 + kymo::record<Type>::size> wide{};
+		record.copy_to(wide);
+#endif
+#ifdef KYMO_TEST_VARIANT_CONST_BUFFER
+		std::array<std::byte const, 2 + kymo::record<Type>::size> constant{};
+		record.copy_to(constant);
+#endif
+#ifdef KYMO_TEST_VARIANT_VIEW_BUFFER
+		// Its elements are elsewhere, as a std::span's: its own size says nothing of their number.
+		struct
+		{
+			std::byte* first;
+			std::size_t count;
+			std::byte* data() { return first; }
+			std::size_t size() const { return count; }
+		} view{packet.data(), packet.size()};
+		record.copy_to(view);
 #endif
 	}
 

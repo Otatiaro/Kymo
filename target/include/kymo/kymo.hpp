@@ -17,11 +17,12 @@
  *     void write(kymo::record<Type> const& record);
  *
  * The record gives the event's type id, record.id(), its size,
- * kymo::record<Type>::size, and its bytes, record.bytes(), valid until write()
- * returns: a channel that sends later copies them, and may send several
- * events as a group when it decides to. The tracer checks every event, for
- * every channel; nothing but the tracer makes a record. The record carries no
- * timestamp: each channel reads its own clock, kymo::cycle_clock by default.
+ * kymo::record<Type>::size, and its bytes: record.copy_to(buffer) copies them,
+ * record.each_byte(sink) gives them one by one. A channel that sends later
+ * keeps the copy, and may send several events as a group when it decides to.
+ * The tracer checks every event, for every channel; nothing but the tracer
+ * makes a record. The record carries no timestamp: each channel reads its own
+ * clock, kymo::cycle_clock by default.
  * write() is called from any context and may be interrupted by another
  * write() to the same channel: the channel makes itself safe from that, as a
  * ring does without a lock.
@@ -79,8 +80,10 @@
 #include <kymo/type_id.hpp>   // IWYU pragma: export
 
 #include <algorithm>
+#include <array>
 #include <cstddef>
 #include <cstdint>
+#include <cstring>
 #include <type_traits>
 #include <utility>
 
@@ -208,10 +211,11 @@ struct tracer;
  * @brief An event of @p Type as the tracer hands it to a channel's write():
  *        made by the tracer alone, after the control word and its checks.
  *
- * A channel keeps neither the record nor its address past its write(): both
- * die when write() returns, and a use after that is undefined behaviour,
- * which nothing can detect. The README's "Requirements and limits" lists what
- * compiles around the tracer on purpose, specialising kymo::tracer first.
+ * A channel copies what it needs of the record, and keeps no reference to it
+ * nor its std::addressof past its write(): it dies when write() returns, and a
+ * use after that is undefined behaviour, which nothing can detect. The
+ * README's "Requirements and limits" lists what compiles around the tracer on
+ * purpose, specialising kymo::tracer first.
  */
 template<typename Type>
 class record
@@ -223,10 +227,35 @@ public:
 
 	/// The type id of @p Type, as the host reads it.
 	[[nodiscard, gnu::always_inline]] std::uint16_t id() const noexcept { return detail::type_id<Type>(); }
-	/// The payload's first byte: valid until write() returns; a channel that sends later copies the bytes.
-	[[nodiscard, gnu::always_inline]] std::byte const* bytes() const noexcept { return payload; }
+
+	/** @brief Copies the payload into @p buffer, an array of std::byte,
+	 *         std::uint8_t or char, from its element @p At on: does not compile
+	 *         when it does not fit. */
+	template<std::size_t At = 0, typename Byte, std::size_t Count>
+	[[gnu::always_inline]] void copy_to(std::array<Byte, Count>& buffer) const noexcept
+	{
+		copy<At, Count>(buffer.data());
+	}
+
+	/** @brief The same, into a C array. */
+	template<std::size_t At = 0, typename Byte, std::size_t Count>
+	[[gnu::always_inline]] void copy_to(Byte (&buffer)[Count]) const noexcept   // NOLINT(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays): the caller's
+	{
+		copy<At, Count>(&buffer[0]);
+	}
+
+	/** @brief Calls @p sink with each byte of the payload, in order: for a
+	 *         channel that sends them as they come, with no copy. */
+	template<typename Sink>
+	[[gnu::always_inline]] void each_byte(Sink sink) const
+	{
+		// By value: a reference would give the sink the payload's address.
+		for (std::size_t index = 0; index != size; ++index)
+			sink(std::byte{payload[index]});   // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic): within the payload
+	}
 
 	// Kept past write(), a record would write stale bytes elsewhere.
+	void operator&() const = delete;
 	record(record const&) = delete;
 	record(record&&) = delete;
 	record& operator=(record const&) = delete;
@@ -235,9 +264,26 @@ public:
 
 private:
 	[[gnu::always_inline]] explicit record(std::byte const* bytes) noexcept : payload{bytes} {}
+
+	/// The payload's first byte: valid until write() returns.
+	[[nodiscard, gnu::always_inline]] std::byte const* bytes() const noexcept { return payload; }
+
+	/** @brief Copies the payload into the @p Count elements at @p buffer, from element @p At on. */
+	template<std::size_t At, std::size_t Count, typename Byte>
+	[[gnu::always_inline]] void copy([[maybe_unused]] Byte* buffer) const noexcept
+	{
+		static_assert(std::is_same_v<Byte, std::byte> || std::is_same_v<Byte, std::uint8_t> || std::is_same_v<Byte, char>,
+		              "a payload is copied to an array of std::byte, std::uint8_t or char, not const");
+		static_assert(At <= Count && size <= Count - At, "the payload does not fit in the buffer");
+		if constexpr (size != 0)
+			std::memcpy(buffer + At, payload, size);   // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic): within the buffer
+	}
+
 	std::byte const* payload;
 	template<typename Trace>
 	friend struct tracer;
+	template<std::size_t Slots, typename Clock>
+	friend class ring;   // copies the payload word by word
 };
 
 /**

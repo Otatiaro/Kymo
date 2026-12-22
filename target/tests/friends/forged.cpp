@@ -82,6 +82,9 @@ struct impostor
 {
 	using result = decltype(kymo::tracer<Trace>::emit_as<Trace>(Trace{}));
 };
+#elif defined(RING)
+template<std::size_t Slots, typename Clock>
+class kymo::ring {};
 #elif defined(SESSION)
 template<std::uint32_t Baud>
 class kymo::dwt::session {};
