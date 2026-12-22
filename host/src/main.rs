@@ -356,8 +356,8 @@ fn snapshot(mut arguments: impl Iterator<Item = String>) -> Result<()> {
     let (bytes, after) = match (copy, capturing.connection()) {
         (Some(copy), None) => {
             let bytes = std::fs::read(&copy).map_err(|error| format!("{}: {error}", copy.display()))?;
-            let after = snapshot::counters(ring, &bytes)
-                .ok_or_else(|| format!("{}: not a copy of {}", copy.display(), ring.name))?;
+            let after = snapshot::counters(&bytes)
+                .ok_or_else(|| format!("{}: not a copy of {}", copy.display(), ring.name()))?;
             (bytes, after)
         }
         (None, Some(connection)) => snapshot::read(target::open(&connection)?.as_mut(), ring)?,

@@ -42,7 +42,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
-use crate::wire::{self, SLOT_BYTES};
+use crate::wire::{self, SLOT_BYTES, WRITE_INDEX_OFFSET};
 
 /// How long an unpublished first slot, with an event published after it, may
 /// hold the settling back: then its writer is taken for stopped. A writer
@@ -69,7 +69,6 @@ pub enum Item<'a> {
 pub struct Recorder<'a> {
     catalogue: &'a Catalogue,
     ring: &'a Ring,
-    address: u32,
     /// The most slots an event of the image takes.
     max_event_slots: u32,
     /// The first index not yet settled.
@@ -164,11 +163,10 @@ impl<'a> Recorder<'a> {
         let mut recorder = Self {
             catalogue,
             ring,
-            address: u32::try_from(ring.address)?,
             max_event_slots: decode::max_event_slots(catalogue),
             next: 0,
             read_end: 0,
-            copy: vec![0; (ring.slots * SLOT_BYTES) as usize],
+            copy: vec![0; (ring.slots() * SLOT_BYTES) as usize],
             loss: None,
             unpublished: Vec::new(),
             skipped: Vec::new(),
@@ -182,7 +180,7 @@ impl<'a> Recorder<'a> {
             pass_index: 0,
             suspects: 0,
             zeros: 0,
-            window: ring.slots,
+            window: ring.slots(),
             slept: false,
             stall: None,
             stall_after: STALLED,
@@ -192,7 +190,7 @@ impl<'a> Recorder<'a> {
         let (lapped, write_index) = recorder.counters(target)?;
         recorder.lapped = lapped;
         recorder.pass_index = write_index;
-        recorder.read(target, 0, ring.slots)?;
+        recorder.read(target, 0, ring.slots())?;
         let after = recorder.counters(target)?.1;
         // The last lap, its writers given up on: a ring not yet filled once has
         // nothing before index 0.
@@ -241,7 +239,7 @@ impl<'a> Recorder<'a> {
     /// The count of writers lapped and the write index, read in one go.
     fn counters(&self, target: &mut dyn Target) -> Result<(u32, u32)> {
         let mut words = [0u32; 2];
-        target.read_words(self.address + self.ring.write_index_offset as u32, &mut words)?;
+        target.read_words(self.ring.address() + WRITE_INDEX_OFFSET, &mut words)?;
         Ok((words[1], words[0]))
     }
 
@@ -331,7 +329,7 @@ impl<'a> Recorder<'a> {
         self.settle(write_index, false, items)?;
         self.account(lapped, write_index, items);
         self.lift(target, write_index)?;
-        let slots = self.ring.slots;
+        let slots = self.ring.slots();
         let window = self.window;
         if write_index.wrapping_sub(self.next) > window {
             // Indexes read unpublished and left behind: their writers may be
@@ -404,7 +402,7 @@ impl<'a> Recorder<'a> {
     fn fetch(&self, target: &mut dyn Target, from: u32, to: u32) -> Result<Vec<u32>> {
         let mut words = vec![0u32; ((to - from) * SLOT_BYTES / 4) as usize];
         if from != to {
-            let address = self.address + self.ring.slots_offset as u32 + from * SLOT_BYTES;
+            let address = self.ring.slot_address(from);
             target.read_words(address, &mut words)?;
         }
         Ok(words)
@@ -438,7 +436,7 @@ impl<'a> Recorder<'a> {
 
     /// The header the copy holds at `index`'s position.
     fn word(&self, index: u32) -> u32 {
-        let at = ((index & (self.ring.slots - 1)) * SLOT_BYTES) as usize;
+        let at = ((index & (self.ring.slots() - 1)) * SLOT_BYTES) as usize;
         u32::from_le_bytes(self.copy[at..at + 4].try_into().expect("four bytes"))
     }
 
@@ -452,7 +450,7 @@ impl<'a> Recorder<'a> {
     /// not hold it whole, or if a writer may still write to them.
     fn settle(&mut self, write_index: u32, last: bool, items: &mut Vec<Item<'a>>) -> Result<()> {
         for index in std::mem::take(&mut self.skipped) {
-            if write_index.wrapping_sub(index) > self.ring.slots {
+            if write_index.wrapping_sub(index) > self.ring.slots() {
                 self.raise(index, write_index);
             } else {
                 self.skipped.push(index);
@@ -462,7 +460,7 @@ impl<'a> Recorder<'a> {
         let read = self.read_end != index;
         let mut overtaken = false;
         while (self.read_end.wrapping_sub(index) as i32) > 0 {
-            if write_index.wrapping_sub(index) > self.ring.slots {
+            if write_index.wrapping_sub(index) > self.ring.slots() {
                 overtaken = true;
                 let to = self.give_up(index, write_index)?;
                 self.lost(items, index, to);
@@ -474,7 +472,7 @@ impl<'a> Recorder<'a> {
                     if self
                         .dangers
                         .iter()
-                        .any(|danger| danger.covers(danger.start, index, 1, self.ring.slots)) =>
+                        .any(|danger| danger.covers(danger.start, index, 1, self.ring.slots())) =>
                 {
                     // Its first slot may have been overwritten by a writer the
                     // ring lapped; or its own writer is under way, and is
@@ -527,10 +525,10 @@ impl<'a> Recorder<'a> {
         self.read_end = index;
         if overtaken {
             if !self.slept {
-                self.window = (self.window / 2).max(self.max_event_slots.min(self.ring.slots));
+                self.window = (self.window / 2).max(self.max_event_slots.min(self.ring.slots()));
             }
         } else if read {
-            self.window = (self.window + self.window / 8 + 1).min(self.ring.slots);
+            self.window = (self.window + self.window / 8 + 1).min(self.ring.slots());
             self.slept = false;
         }
         Ok(())
@@ -591,7 +589,7 @@ impl<'a> Recorder<'a> {
         Ok(match self.header(index) {
             Header::Head => {
                 if self.unpublished.contains(&index) {
-                    self.late.push(write_index.wrapping_add(self.ring.slots));
+                    self.late.push(write_index.wrapping_add(self.ring.slots()));
                 }
                 index.wrapping_add(self.count(index)?)
             }
@@ -625,7 +623,7 @@ impl<'a> Recorder<'a> {
             start,
             head: start,
             end,
-            expires: write_index.wrapping_add(self.ring.slots),
+            expires: write_index.wrapping_add(self.ring.slots()),
             done: false,
             credit: end.wrapping_sub(index),
         });
@@ -660,7 +658,7 @@ impl<'a> Recorder<'a> {
     fn endangered(&self, index: u32, count: u32) -> bool {
         self.dangers
             .iter()
-            .any(|danger| !danger.done && danger.covers(danger.head, index, count, self.ring.slots))
+            .any(|danger| !danger.done && danger.covers(danger.head, index, count, self.ring.slots()))
     }
 
     /// Reads the first slot of each danger's oldest writer: once published,
@@ -671,8 +669,8 @@ impl<'a> Recorder<'a> {
         let mut dangers = std::mem::take(&mut self.dangers);
         for danger in dangers.iter_mut().filter(|danger| !danger.done) {
             while (danger.end.wrapping_sub(danger.head) as i32) > 0 {
-                let position = danger.head & (self.ring.slots - 1);
-                let word = target.read_word(self.address + self.ring.slots_offset as u32 + position * SLOT_BYTES)?;
+                let position = danger.head & (self.ring.slots() - 1);
+                let word = target.read_word(self.ring.slot_address(position))?;
                 if !matches!(decode::header(word, danger.head, self.ring), Header::Head) {
                     break;
                 }
@@ -981,7 +979,7 @@ pub fn run(
             let header = capture::Header {
                 first,
                 clock,
-                channel: Some(ring.name.clone()),
+                channel: Some(ring.name().to_owned()),
                 elf,
             };
             let mut capture = Writer::create(&out, &header)?;

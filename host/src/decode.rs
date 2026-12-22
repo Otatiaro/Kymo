@@ -18,7 +18,7 @@ use crate::time::Timeline;
 use gimli::DwAte;
 use std::fmt::Write;
 
-use crate::wire::{HEAD_BIT, HEAD_PAYLOAD, LAP_MASK, LAP_SHIFT, TAIL_PAYLOAD, TYPE_MASK};
+use crate::wire::{HEAD_BIT, HEAD_PAYLOAD, LAP_MASK, LAP_SHIFT, TAIL_PAYLOAD, TYPE_MASK, WRITE_INDEX_OFFSET};
 
 const SLOT_BYTES: u64 = crate::wire::SLOT_BYTES as u64;
 
@@ -41,7 +41,7 @@ pub fn slots_for(size: u64) -> u64 {
 
 /// The lap the header of the slot at `index` carries.
 pub fn lap(index: u32, ring: &Ring) -> u32 {
-    ((index >> ring.slots.trailing_zeros()).wrapping_add(1)) & LAP_MASK
+    ((index >> ring.slots().trailing_zeros()).wrapping_add(1)) & LAP_MASK
 }
 
 /// What the header of a slot says about the event at `index`.
@@ -117,7 +117,7 @@ pub fn max_event_slots(catalogue: &Catalogue) -> u32 {
 pub fn gather(slots: &[u8], ring: &Ring, index: u32, count: u32) -> Vec<u8> {
     let mut bytes = Vec::with_capacity((count as u64 * SLOT_BYTES) as usize);
     for n in 0..count {
-        let at = (u64::from(index.wrapping_add(n) & (ring.slots - 1)) * SLOT_BYTES) as usize;
+        let at = (u64::from(index.wrapping_add(n) & (ring.slots() - 1)) * SLOT_BYTES) as usize;
         bytes.extend_from_slice(&slots[at..at + SLOT_BYTES as usize]);
     }
     bytes
@@ -126,7 +126,7 @@ pub fn gather(slots: &[u8], ring: &Ring, index: u32, count: u32) -> Vec<u8> {
 /// The event whose first slot is at `index` among the ring's `slots`, if they
 /// hold it whole, as `event` decides.
 pub fn event_at<'a>(catalogue: &'a Catalogue, ring: &Ring, slots: &[u8], index: u32) -> Result<Option<Decoded<'a>>> {
-    let head = word(slots, u64::from(index & (ring.slots - 1)) * SLOT_BYTES);
+    let head = word(slots, u64::from(index & (ring.slots() - 1)) * SLOT_BYTES);
     if head & HEAD_BIT == 0 || head >> LAP_SHIFT != lap(index, ring) {
         return Ok(None);
     }
@@ -134,7 +134,7 @@ pub fn event_at<'a>(catalogue: &'a Catalogue, ring: &Ring, slots: &[u8], index: 
     let count = catalogue
         .events
         .get(&type_id)
-        .map_or(1, |event| slots_for(event.size).min(u64::from(ring.slots)) as u32);
+        .map_or(1, |event| slots_for(event.size).min(u64::from(ring.slots())) as u32);
     event(catalogue, ring, index, &gather(slots, ring, index, count))
 }
 
@@ -145,16 +145,16 @@ fn word(bytes: &[u8], offset: u64) -> u32 {
 
 /// The write index of the copy of `ring`, and its events, oldest first.
 pub fn decode<'a>(catalogue: &'a Catalogue, ring: &Ring, bytes: &[u8]) -> Result<(u32, Vec<Decoded<'a>>)> {
-    if bytes.len() as u64 != ring.size {
-        return Err(format!("the copy has {} bytes, {} {}", bytes.len(), ring.name, ring.size).into());
+    if bytes.len() as u64 != ring.size() {
+        return Err(format!("the copy has {} bytes, {} {}", bytes.len(), ring.name(), ring.size()).into());
     }
     let slots = ring.slots_of(bytes);
-    let write_index = word(bytes, ring.write_index_offset);
+    let write_index = word(bytes, u64::from(WRITE_INDEX_OFFSET));
 
     let mut decoded = Vec::new();
-    for position in 0..ring.slots.min(write_index) {
+    for position in 0..ring.slots().min(write_index) {
         // The one index of the last full ring that maps to this slot.
-        let index = write_index - 1 - (write_index - 1 - position) % ring.slots;
+        let index = write_index - 1 - (write_index - 1 - position) % ring.slots();
         let Some(event) = event_at(catalogue, ring, slots, index)? else {
             continue;
         };

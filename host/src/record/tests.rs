@@ -17,7 +17,7 @@ const LAPPED_OFFSET: u32 = 4;
 /// Not a word: the writer reads the write index back, and counts itself
 /// lapped if the ring went past its index, here the store's value.
 const READ_BACK: usize = usize::MAX;
-const SLOTS_OFFSET: u32 = 16;
+const SLOTS_OFFSET: u32 = 8;
 const HEAD_BIT: u32 = 1 << 16;
 const LAP_SHIFT: u32 = 17;
 /// The event types: id and size in bytes, one, two and four slots.
@@ -327,15 +327,7 @@ fn catalogue() -> Catalogue {
                 )
             })
             .collect(),
-        rings: vec![Ring {
-            name: "trace_ring".into(),
-            address: u64::from(BASE),
-            slots: SLOTS,
-            size: u64::from(SLOTS_OFFSET + SLOTS * 16),
-            write_index_offset: u64::from(WRITE_INDEX_OFFSET),
-            lapped_offset: u64::from(LAPPED_OFFSET),
-            slots_offset: u64::from(SLOTS_OFFSET),
-        }],
+        rings: vec![Ring::new("trace_ring".to_owned(), u64::from(BASE), SLOTS).unwrap()],
         symbols: Default::default(),
         interrupts: Default::default(),
         lines: Default::default(),
@@ -959,7 +951,7 @@ fn a_capture_reads_back_as_the_recording_yielded_it() {
         let header = Header {
             first: recorder.next(),
             clock: Some(clock),
-            channel: Some(ring.name.clone()),
+            channel: Some(ring.name().to_owned()),
             elf: Elf::Reference(String::new()),
         };
         let mut writer = Writer::create(&path, &header).unwrap();

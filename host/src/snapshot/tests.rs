@@ -2,7 +2,7 @@ use super::*;
 use crate::events::Event;
 
 const SLOTS: u32 = 16;
-const SLOTS_OFFSET: u32 = 16;
+const SLOTS_OFFSET: u32 = 8;
 const HEAD_BIT: u32 = 1 << 16;
 const LAP_SHIFT: u32 = 17;
 /// One-slot events of type 1, two-slot events of type 2.
@@ -25,15 +25,7 @@ fn catalogue() -> Catalogue {
                 )
             })
             .collect(),
-        rings: vec![Ring {
-            name: "trace_ring".into(),
-            address: 0x2000_0000,
-            slots: SLOTS,
-            size: u64::from(SLOTS_OFFSET + SLOTS * 16),
-            write_index_offset: 0,
-            lapped_offset: 4,
-            slots_offset: u64::from(SLOTS_OFFSET),
-        }],
+        rings: vec![Ring::new("trace_ring".to_owned(), 0x2000_0000, SLOTS).unwrap()],
         symbols: Default::default(),
         interrupts: Default::default(),
         lines: Default::default(),

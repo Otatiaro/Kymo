@@ -63,7 +63,7 @@ fn main() -> Result<()> {
         .into());
     }
     // Each copy starts on a whole lap, so its events keep their positions.
-    let period = (end - header.first).div_ceil(ring.slots) * ring.slots;
+    let period = (end - header.first).div_ceil(ring.slots()) * ring.slots();
     let copies = wanted.div_ceil(events.len()) as u32;
     let mut out = Writer::create(
         &PathBuf::from(output),

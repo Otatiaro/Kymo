@@ -51,15 +51,7 @@ fn catalogue() -> Catalogue {
         ]
         .into_iter()
         .collect(),
-        rings: vec![Ring {
-            name: "trace_ring".into(),
-            address: 0x2000_0000,
-            slots: SLOTS,
-            size: 16 + u64::from(SLOTS) * 16,
-            write_index_offset: 0,
-            lapped_offset: 4,
-            slots_offset: 16,
-        }],
+        rings: vec![Ring::new("trace_ring".to_owned(), 0x2000_0000, SLOTS).unwrap()],
         symbols: Default::default(),
         interrupts: Default::default(),
         lines: Default::default(),
@@ -108,7 +100,7 @@ fn write(path: &Path, items: &[Item], end: u32) {
     let header = Header {
         first: 0,
         clock: Some(CLOCK),
-        channel: Some(ring.name.clone()),
+        channel: Some(ring.name().to_owned()),
         elf: Elf::Embedded(b"not read: the catalogue is the test's".to_vec()),
     };
     let mut writer = Writer::create(path, &header).unwrap();
@@ -858,7 +850,7 @@ fn write_kernel_from(path: &Path, start: u32, steps: &[(&str, &[u32])]) {
     let header = Header {
         first: 0,
         clock: Some(CLOCK),
-        channel: Some(ring.name.clone()),
+        channel: Some(ring.name().to_owned()),
         elf: Elf::Embedded(b"not read: the catalogue is the test's".to_vec()),
     };
     let mut writer = Writer::create(path, &header).unwrap();

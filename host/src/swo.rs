@@ -854,11 +854,11 @@ pub struct Dated {
 /// The variables of `dwt` watched in a trace's `elements`, read from `ring`,
 /// and their samples in the SWO stream `bytes`.
 pub fn watched(catalogue: &Catalogue, ring: &Ring, dwt: &Dwt, bytes: &[u8], elements: &[Element]) -> Watched {
-    let anchor_address = ring.address + ring.slots_offset + 4;
+    let anchor_address = ring.anchor_address();
     let all = watches(dwt);
     let Some(anchor) = all
         .iter()
-        .find(|watch| u64::from(watch.address) == anchor_address && watch.size == 4)
+        .find(|watch| watch.address == anchor_address && watch.size == 4)
     else {
         let ticks = read(bytes)
             .0
@@ -907,7 +907,7 @@ pub fn watched(catalogue: &Catalogue, ring: &Ring, dwt: &Dwt, bytes: &[u8], elem
         .iter()
         .enumerate()
         .filter_map(|(n, element)| match element {
-            Element::Event { event, cycles, .. } if event.index % ring.slots == 0 => Some(Expected {
+            Element::Event { event, cycles, .. } if event.index % ring.slots() == 0 => Some(Expected {
                 element: n,
                 cycles: *cycles,
                 timestamp: event.timestamp,
@@ -963,14 +963,10 @@ pub fn watched(catalogue: &Catalogue, ring: &Ring, dwt: &Dwt, bytes: &[u8], elem
 /// counter's frequency in hertz. The comparators on the timestamp word of a
 /// ring's slot 0 send anchors, not a variable.
 pub fn alone(catalogue: &Catalogue, dwt: &Dwt, bytes: &[u8], reads: &[Read], clock: Option<u64>) -> Watched {
-    let anchors: Vec<u64> = catalogue
-        .rings
-        .iter()
-        .map(|ring| ring.address + ring.slots_offset + 4)
-        .collect();
+    let anchors: Vec<u32> = catalogue.rings.iter().map(Ring::anchor_address).collect();
     let variables: Vec<Watch> = watches(dwt)
         .into_iter()
-        .filter(|watch| !(watch.size == 4 && anchors.contains(&u64::from(watch.address))))
+        .filter(|watch| !(watch.size == 4 && anchors.contains(&watch.address)))
         .collect();
     let readings = readings(catalogue, &variables);
     let ticked = tick(bytes, reads, &variables, Some(dwt.ctrl), clock);

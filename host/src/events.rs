@@ -16,6 +16,7 @@ use crate::symbols::{Numeric, Symbols};
 use crate::target::Result;
 use crate::text::{self, Text};
 use crate::values::Reading;
+use crate::wire;
 use gimli::{AttributeValue, DebugInfoOffset, DwAte, EndianSlice, Operation, RunTimeEndian, UnitOffset};
 use object::{Object, ObjectSection, ObjectSymbol};
 use std::borrow::Cow;
@@ -118,18 +119,49 @@ impl Duration {
     }
 }
 
-/// A static object of type `kymo::ring<Slots, Clock>`, its clock whatever it is.
+/// A static object of type `kymo::ring<Slots, Clock>`, its clock whatever it
+/// is, laid out as wire.rs says: a power of two of slots, at least two, whole
+/// in 32-bit addresses.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ring {
+    name: String,
+    address: u32,
+    slots: u32,
+}
+
+impl Ring {
+    pub fn new(name: String, address: u64, slots: u32) -> Result<Self> {
+        if slots < 2 || !slots.is_power_of_two() {
+            return Err(format!("{name}: a ring of {slots} slots, not a power of two from 2 up").into());
+        }
+        // An address past 32 bits is cut here, and refused below.
+        let ring = Self {
+            name,
+            address: address as u32,
+            slots,
+        };
+        if address.saturating_add(ring.size()) > 1 << 32 {
+            return Err(format!(
+                "{}: a ring of {slots} slots at {address:#x} goes past 32-bit addresses",
+                ring.name
+            )
+            .into());
+        }
+        Ok(ring)
+    }
+
     /// The object's qualified name.
-    pub name: String,
-    pub address: u64,
-    pub slots: u32,
-    pub size: u64,
-    pub write_index_offset: u64,
-    /// The writers lapped by the ring, the word right after the write index.
-    pub lapped_offset: u64,
-    pub slots_offset: u64,
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub(crate) fn address(&self) -> u32 {
+        self.address
+    }
+
+    pub fn slots(&self) -> u32 {
+        self.slots
+    }
 }
 
 pub struct Catalogue {
@@ -509,7 +541,7 @@ fn debug_info(file: &object::File, wanted: Vec<&str>) -> Result<DebugInfo> {
         let Some(name) = names.get(&ty) else {
             continue;
         };
-        if name.starts_with(RING_PREFIX) && !rings.iter().any(|ring| ring.address == address) {
+        if name.starts_with(RING_PREFIX) && !rings.iter().any(|ring| u64::from(ring.address) == address) {
             let object = variable_name(&units, &variable_names, variable)?
                 .ok_or_else(|| format!("a {name} at {address:#x} without a name"))?;
             let (unit, offset) = locate(&units, ty)?;
@@ -802,23 +834,31 @@ fn ring_layout(
             .copied()
             .ok_or_else(|| format!("{name}: no {wanted} in the DWARF"))
     };
-    let ring = Ring {
-        slots: u32::try_from(get(&parameters, "Slots")?)?,
-        size,
-        lapped_offset: get(&members, "lapped")?,
-        write_index_offset: get(&members, "write_index")?,
-        slots_offset: get(&members, "slots")?,
-        name,
-        address,
-    };
-    if ring.slots < 2
-        || !ring.slots.is_power_of_two()
-        || ring.lapped_offset != ring.write_index_offset + 4
-        || ring.size < ring.slots_offset + u64::from(ring.slots * crate::wire::SLOT_BYTES)
-    {
-        return Err(format!("{}: unexpected geometry {ring:?}", ring.name).into());
-    }
+    let slots = u32::try_from(get(&parameters, "Slots")?)?;
+    let offsets = [
+        get(&members, "write_index")?,
+        get(&members, "lapped")?,
+        get(&members, "slots")?,
+    ];
+    let ring = Ring::new(name, address, slots)?;
+    check_layout(&ring, offsets, size)?;
     Ok(ring)
+}
+
+/// Refuses `ring` if the DWARF does not lay it out as wire.rs says: `offsets`
+/// are those of its write index, count of writers lapped and slots.
+fn check_layout(ring: &Ring, offsets: [u64; 3], size: u64) -> Result<()> {
+    let expected = [wire::WRITE_INDEX_OFFSET, wire::LAPPED_OFFSET, wire::SLOTS_OFFSET].map(u64::from);
+    if offsets != expected || size != ring.size() {
+        return Err(format!(
+            "{}: write_index, lapped and slots at {offsets:?} in {size} bytes, \
+             this kymo reads them at {expected:?} in {}",
+            ring.name,
+            ring.size()
+        )
+        .into());
+    }
+    Ok(())
 }
 
 /// The size, the data members and the text of the structure at `offset`.
@@ -1203,6 +1243,41 @@ mod tests {
             name: "long long int".to_owned(),
             size: Some(size),
             kind: Kind::Base(encoding),
+        }
+    }
+
+    #[test]
+    fn a_ring_has_a_power_of_two_of_slots_whole_in_32_bit_addresses() {
+        let ring = |address, slots| Ring::new("app::ring".to_owned(), address, slots);
+        for slots in [0, 1, 3] {
+            let refused = ring(0x2000_0000, slots).unwrap_err().to_string();
+            assert!(
+                refused.contains(&format!("app::ring: a ring of {slots} slots")),
+                "{refused}"
+            );
+        }
+        // Two slots after the counters: 40 bytes.
+        let last = (1 << 32) - 40;
+        assert_eq!(ring(last, 2).unwrap().slots(), 2);
+        // The last ring's slots take 2^32 bytes: 0 if counted in 32 bits.
+        for (address, slots) in [(last + 4, 2), (1 << 32, 2), (u64::MAX, 2), (0, 1 << 28)] {
+            let refused = ring(address, slots).unwrap_err().to_string();
+            assert!(refused.contains("past 32-bit addresses"), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_ring_laid_out_otherwise_is_refused() {
+        let ring = Ring::new("app::ring".to_owned(), 0x2000_0000, 2).unwrap();
+        assert!(check_layout(&ring, [0, 4, 8], 40).is_ok());
+        for (offsets, size) in [([4, 0, 8], 40), ([4, 8, 12], 44), ([0, 4, 16], 48), ([0, 4, 8], 56)] {
+            let refused = check_layout(&ring, offsets, size).unwrap_err().to_string();
+            assert!(
+                refused.contains(&format!(
+                    "app::ring: write_index, lapped and slots at {offsets:?} in {size}"
+                )),
+                "{refused}"
+            );
         }
     }
 
