@@ -97,7 +97,7 @@ endforeach()
 # longer than a SysTick tick for an interrupt to land on every instruction
 # (qemu/preempt.hpp). The images check it: at shift 6, four of the six already
 # miss the first instruction of the called function; 7 is the lowest that holds.
-set(KYMO_ICOUNT_SHIFT 7 CACHE STRING "QEMU -icount shift for the preemption tests")
+set(icount_shift 7)
 
 # The QEMU machine and linker script of each core.
 set(machine_cortex-m33 mps2-an505)
@@ -157,7 +157,7 @@ function(kymo_qemu_test name cpu level)
 	kymo_qemu_image(${name} ${cpu} ${level} SOURCES ${arg_SOURCES} DEFINITIONS ${arg_DEFINITIONS})
 	set(icount "")
 	if(arg_ICOUNT)
-		set(icount --icount-shift ${KYMO_ICOUNT_SHIFT})
+		set(icount --icount-shift ${icount_shift})
 	endif()
 	kymo_qemu_command(${name} ${CMAKE_CURRENT_SOURCE_DIR}/run_qemu.py
 		--qemu ${KYMO_QEMU} --machine ${machine_${cpu}} --image $<TARGET_FILE:${name}> ${icount})
@@ -613,7 +613,7 @@ foreach(cpu ${KYMO_CPUS})
 		if(KYMO_HOST)
 			kymo_qemu_command(${name}
 				${CMAKE_CURRENT_SOURCE_DIR}/record/record.py --qemu ${KYMO_QEMU} --machine ${machine_${cpu}}
-				--image $<TARGET_FILE:${name}> --host ${KYMO_HOST} --lap ${lap} --icount-shift ${KYMO_ICOUNT_SHIFT})
+				--image $<TARGET_FILE:${name}> --host ${KYMO_HOST} --lap ${lap} --icount-shift ${icount_shift})
 			# Whether the host follows depends on how fast it reads: alone,
 			# not slowed down by tests run alongside.
 			set_tests_properties(${name} PROPERTIES RUN_SERIAL ON)
