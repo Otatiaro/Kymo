@@ -121,8 +121,9 @@ impl Duration {
 }
 
 /// A static object of type `kymo::ring<Slots, Clock>`, a variable, `app::ring`,
-/// or a member of one, `app::box.events`, its clock whatever it is, laid out as wire.rs says: a power of two of slots, at least two, whole
-/// in 32-bit addresses.
+/// or a member of one, `app::box.events`, its clock whatever it is, laid out as
+/// wire.rs says: a power of two of slots, at least two, whole in 32-bit
+/// addresses.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ring {
     name: String,
@@ -520,10 +521,23 @@ fn debug_info(file: &object::File, wanted: Vec<&str>) -> Result<DebugInfo> {
         }
     }
 
+    let at_zero: Vec<&str> = file
+        .symbols()
+        .filter(|symbol| symbol.kind() == object::SymbolKind::Data && symbol.address() == 0)
+        .filter_map(|symbol| symbol.name().ok())
+        .collect();
     let mut bases = BTreeMap::new();
     let mut numbers = BTreeMap::new();
     let mut rings: Vec<Ring> = Vec::new();
     for (address, variable) in variables {
+        // The linker moves to 0 the variables it removes (--gc-sections),
+        // where memory may start: one that is there has its symbol.
+        if address == 0
+            && !variable_name(&units, &variable_names, variable)?
+                .is_some_and(|name| at_zero.iter().any(|symbol| is_symbol_of(symbol, &name)))
+        {
+            continue;
+        }
         let Some(ty) = variable_type(&units, variable)? else {
             continue;
         };
@@ -646,6 +660,14 @@ fn variable_name(units: &[Unit], variable_names: &Names, mut offset: DebugInfoOf
         }
     }
     Ok(None)
+}
+
+/// Whether `symbol` is that of the variable `name`, qualified: its own name,
+/// mangled after its length, or as it is outside a namespace, before the
+/// suffix the compiler may add (`.lto_priv.0`).
+fn is_symbol_of(symbol: &str, name: &str) -> bool {
+    let own = name.rsplit("::").next().unwrap_or(name);
+    symbol.split('.').next() == Some(own) || symbol.contains(&format!("{}{own}", own.len()))
 }
 
 /// The type at `offset` with its qualifiers and typedefs removed.
@@ -1317,6 +1339,21 @@ mod tests {
                 "{refused}"
             );
         }
+    }
+
+    #[test]
+    fn a_variable_is_known_by_its_symbol() {
+        for (symbol, name) in [
+            ("_ZN3app4ringE", "app::ring"),
+            ("_ZN12_GLOBAL__N_14ringE", "(anonymous namespace)::ring"),
+            ("_ZZ10test_entryvE4ring.lto_priv.0", "ring"),
+            ("ring", "ring"),
+            ("ring.0", "ring"),
+        ] {
+            assert!(is_symbol_of(symbol, name), "{symbol}");
+        }
+        assert!(!is_symbol_of("ring_vectors", "app::ring"));
+        assert!(!is_symbol_of("_ZN3app8own_ringE", "app::ring"));
     }
 
     #[test]

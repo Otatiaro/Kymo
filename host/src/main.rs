@@ -64,7 +64,8 @@ its DWARF (SvdGenerator's or a vendor's CMSIS header), else by the SVD file
 
 The ring of a copy is the image's only kymo::ring object, or the one
 --channel names by its qualified name when the image has several:
-app::trace_ring, or app::box.events for a member of a static object. A capture names the ring it was recorded from.
+app::trace_ring, or app::box.events for a member of a static object. A
+capture names the ring it was recorded from.
 
 Each event line reads: index, cycles (the cycle counter timestamp extended
 to 64 bits), seconds since the first event (- without a frequency), type,

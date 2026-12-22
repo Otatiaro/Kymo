@@ -156,7 +156,7 @@ public:
 	template<typename Type>
 	[[gnu::always_inline]] void write(record<Type> const& record)
 	{
-		static_assert(std::is_standard_layout_v<ring>, "the host reads the layout from the DWARF");
+		static_assert(std::is_standard_layout_v<ring>, "the host checks the layout the DWARF gives");
 		constexpr std::size_t size = kymo::record<Type>::size; // none for an empty event
 		constexpr std::size_t count = detail::slots_for<Type>;
 		static_assert(count <= Slots, "the event does not fit in the ring");
