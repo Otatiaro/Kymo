@@ -145,20 +145,20 @@ kymo_variant_tests(freertos-misuse cortex-m4 misuse/misuse.cpp
 kymo_freertos_bench(freertos-bench-h563 cortex-m33 ${CMAKE_CURRENT_SOURCE_DIR}/board/h563.ld
 	"KYMO_BENCH;KYMO_BENCH_BOARD")
 
-# The same application on a NUCLEO-H563ZI (KYMO_BOARD), recorded through its
-# ST-Link and checked (board/board.py): with -DKYMO_FREERTOS_BOARD=<ST-Link
-# serial number>. Needs probe-rs to flash it, and arm-none-eabi-nm to find
-# the verdict. Out of the CI: it needs the board.
-set(KYMO_FREERTOS_BOARD "" CACHE STRING "The serial number of the NUCLEO-H563ZI's ST-Link, to build and record board/")
+# The same application on a NUCLEO-H563ZI (KYMO_BOARD). Built always, for the
+# same reason; recorded through the board's ST-Link and checked
+# (board/board.py) with -DKYMO_FREERTOS_BOARD=<ST-Link serial number>. Needs
+# probe-rs to flash it, and arm-none-eabi-nm to find the verdict. Out of the
+# CI: it needs the board.
+kymo_freertos_kernel(freertos-h563 cortex-m33 OFF)
+target_compile_definitions(freertos-h563 PUBLIC KYMO_BOARD)
+kymo_freertos_image(freertos-h563-Os cortex-m33 ${CMAKE_CURRENT_SOURCE_DIR}/board/h563.ld freertos-h563
+	${target_dir}/freertos/kymo_freertos.cpp application.cpp)
+set(KYMO_FREERTOS_BOARD "" CACHE STRING "The serial number of the NUCLEO-H563ZI's ST-Link, to record board/")
 if(KYMO_FREERTOS_BOARD)
-	kymo_freertos_kernel(freertos-h563 cortex-m33 OFF)
-	target_compile_definitions(freertos-h563 PUBLIC KYMO_BOARD)
-	kymo_freertos_image(freertos-h563-Os cortex-m33 ${CMAKE_CURRENT_SOURCE_DIR}/board/h563.ld freertos-h563
-		${target_dir}/freertos/kymo_freertos.cpp application.cpp)
 	find_program(KYMO_PROBE_RS probe-rs)
-	add_test(NAME freertos_board_h563
-		COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/board/board.py
-			--image $<TARGET_FILE:freertos-h563-Os> --host ${KYMO_HOST}
-			--probe-rs ${KYMO_PROBE_RS} --probe-id ${KYMO_FREERTOS_BOARD} --nm ${CMAKE_NM})
+	kymo_test(freertos_board_h563 ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/board/board.py
+		--image $<TARGET_FILE:freertos-h563-Os> --host ${KYMO_HOST}
+		--probe-rs ${KYMO_PROBE_RS} --probe-id ${KYMO_FREERTOS_BOARD} --nm ${CMAKE_NM})
 	set_tests_properties(freertos_board_h563 PROPERTIES TIMEOUT 120)
 endif()
