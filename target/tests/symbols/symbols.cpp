@@ -107,7 +107,9 @@ struct unnamed
 namespace
 {
 
-constexpr std::uint32_t pause = 200000;
+/// Long enough for the host to read each round before the next laps it: the
+/// ring holds two, and a host left behind may always miss the same event.
+constexpr std::uint32_t pause = 2000000;
 
 } // namespace
 
