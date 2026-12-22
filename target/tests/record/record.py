@@ -2,7 +2,8 @@
 """Record a running image through QEMU's monitor, and check what was recorded.
 
     record.py --qemu Q --machine M --image I --host KYMO
-              [--lap follows|behind --icount-shift N | --killed running|paused]
+              [--lap follows|behind --icount-shift N | --killed running|paused
+               | --channels C...]
 
 Runs the image under QEMU with its monitor on a TCP port, records it with
 `kymo record --probe qemu` for a few seconds into a capture file, then
@@ -40,6 +41,11 @@ kills the host amid the traffic, where the capture may end inside a record.
 over the still ring: the host puts each pass on disk, so the capture must
 hold all it printed, and end on a whole record.
 
+With --channels, the image has several rings (member.cpp): the host, given no
+--channel, must refuse it and name exactly these, in this order; then each is
+recorded and checked by its name, in a run of its own. A comparator on a
+number beside the nested ring is named by the same path (../members).
+
 Which indexes are lost depends on how QEMU and the host interleave, so the
 check does not predict them: it checks that the output accounts for each.
 
@@ -48,6 +54,7 @@ recorded under QEMU from its first event to its exit.
 """
 
 import argparse
+import importlib.util
 import json
 import os
 import re
@@ -394,8 +401,44 @@ def main() -> int:
     parser.add_argument("--lap", choices=["follows", "behind"])
     parser.add_argument("--icount-shift", type=int)
     parser.add_argument("--killed", choices=["running", "paused"], help="kill the host while it records")
+    parser.add_argument("--channels", nargs="+", help="the image's rings, by name")
     args = parser.parse_args()
 
+    if not args.channels:
+        return recorded(args, None)
+    # The ring is chosen before the probe is opened: no target is needed.
+    unnamed = subprocess.run([args.host, "record", "--probe", "qemu", "--probe-id", "127.0.0.1:9", "--elf", args.image],
+                             capture_output=True, text=True, timeout=TIMEOUT_SECONDS)
+    if not unnamed.stderr.strip().endswith(f"choose one with --channel: {', '.join(args.channels)}"):
+        print(f"without --channel, kymo record says {unnamed.stderr.strip()}\nRESULT: FAIL")
+        return 1
+    if wrong := watched_nested(args.host, args.image):
+        print(f"{wrong}\nRESULT: FAIL")
+        return 1
+    return max(recorded(args, channel) for channel in args.channels)
+
+
+def watched_nested(host: str, image: str) -> str | None:
+    """What is wrong with the curve of app::nest.inner.opened, watched in a capture of SWO alone."""
+    path = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "members", "members.py")
+    spec = importlib.util.spec_from_file_location("members", path)
+    members = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(members)
+    with open(image, "rb") as file:
+        elf = file.read()
+    with tempfile.TemporaryDirectory() as directory:
+        capture = os.path.join(directory, "watched.kcap")
+        with open(capture, "wb") as file:
+            file.write(members.capture(elf, symbol(image, "_ZN3app4nestE"), [(4, 4, 7, None, None)]))
+        stats = subprocess.run([host, "stats", capture, "--json"], capture_output=True, text=True, timeout=TIMEOUT_SECONDS)
+    if stats.returncode != 0:
+        return f"kymo stats failed: {stats.stderr.strip()}"
+    curves = [group["subject"] for group in json.loads(stats.stdout)["groups"] if group["kind"] == "value"]
+    return None if curves == ["app::nest.inner.opened"] else f"app::nest.inner.opened, watched, is named {curves}"
+
+
+def recorded(args, channel: str | None) -> int:
+    """Records the image, from the ring `channel` when it has several, and checks what was recorded."""
     port, control = free_port(), free_port()
     target = subprocess.Popen(
         [args.qemu, "-machine", args.machine, "-kernel", args.image, "-nographic", "-S",
@@ -413,7 +456,7 @@ def main() -> int:
             record = subprocess.Popen(
                 [args.host, "record", "--probe", "qemu", "--probe-id", f"127.0.0.1:{port}",
                  "--elf", args.image, "--duration", LAP_RECORD_SECONDS if args.lap else RECORD_SECONDS,
-                 "--out", capture, "--clock", CLOCK_HZ],
+                 "--out", capture, "--clock", CLOCK_HZ] + (["--channel", channel] if channel else []),
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             first = record.stdout.readline()  # printed once the host has read the ring
             if first.startswith("record "):

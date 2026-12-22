@@ -30,7 +30,7 @@ struct Symbol {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(crate) struct Numeric {
     pub reading: Reading,
-    /// For a member: its object's address and its own name.
+    /// For a member: its object's address and its path in it, `inner.member`.
     pub member: Option<(u64, String)>,
 }
 

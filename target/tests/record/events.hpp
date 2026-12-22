@@ -43,24 +43,26 @@ inline std::uint32_t type_of(std::uint32_t n)
 
 /**
  * @brief Emits the @p n th event, with the values of @p index: the index the
- *        ring gives it, provided nothing else emits before it reserves.
+ *        ring @p Trace writes to gives it, provided nothing else emits before
+ *        it reserves.
  */
+template<typename Trace = trace>
 inline void emit_numbered(std::uint32_t n, std::uint32_t index)
 {
 	switch (n % 3)
 	{
 	case 0:
-		trace::emit(one{index});
+		Trace::emit(one{index});
 		break;
 	case 1:
-		trace::emit(two{index, {index + 1, index + 2, index + 3}});
+		Trace::emit(two{index, {index + 1, index + 2, index + 3}});
 		break;
 	default:
 	{
 		four event{index, {}};
 		for (std::uint32_t k = 0; k < event.words.size(); ++k)
 			event.words[k] = (index * 10) + k;
-		trace::emit(event);
+		Trace::emit(event);
 		break;
 	}
 	}

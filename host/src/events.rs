@@ -1,7 +1,8 @@
 //! The catalogue of event types, read from the target's ELF: each type id the
 //! linker assigned, the type it stands for, and that type's layout from the
 //! DWARF; and every trace ring, each static object of type
-//! `kymo::ring<Slots, Clock>`.
+//! `kymo::ring<Slots, Clock>`, a variable or a data member of one, its layout
+//! checked against wire.rs.
 //! Nothing about an event is known to the host in advance.
 //!
 //! A type id is the offset of a symbol `kymo::detail::type_key<Event>::name.kymo_id`
@@ -119,8 +120,8 @@ impl Duration {
     }
 }
 
-/// A static object of type `kymo::ring<Slots, Clock>`, its clock whatever it
-/// is, laid out as wire.rs says: a power of two of slots, at least two, whole
+/// A static object of type `kymo::ring<Slots, Clock>`, a variable, `app::ring`,
+/// or a member of one, `app::box.events`, its clock whatever it is, laid out as wire.rs says: a power of two of slots, at least two, whole
 /// in 32-bit addresses.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ring {
@@ -527,32 +528,29 @@ fn debug_info(file: &object::File, wanted: Vec<&str>) -> Result<DebugInfo> {
             continue;
         };
         let ty = strip(&units, ty)?;
-        let (unit, offset) = locate(&units, ty)?;
-        if unit.entry(offset)?.tag() == gimli::DW_TAG_base_type {
-            if let Some(reading) = Reading::of(&describe(&dwarf, unit, &names, offset, true)?) {
-                numbers.entry(address).or_insert(Numeric { reading, member: None });
+        if let Some(name) = names.get(&ty) {
+            let mut found = Vec::new();
+            base_classes(&units, &names, &definitions, name, 0, &mut found)?;
+            if !found.is_empty() {
+                bases.insert(address, found);
             }
-            continue;
         }
-        let Some(name) = names.get(&ty) else {
-            continue;
-        };
-        if name.starts_with(RING_PREFIX) && !rings.iter().any(|ring| u64::from(ring.address) == address) {
-            let object = variable_name(&units, &variable_names, variable)?
-                .ok_or_else(|| format!("a {name} at {address:#x} without a name"))?;
-            let (unit, offset) = locate(&units, ty)?;
-            rings.push(ring_layout(&dwarf, unit, offset, object, address)?);
-        }
-        let mut found = Vec::new();
-        base_classes(&units, &names, &definitions, name, 0, &mut found)?;
-        if !found.is_empty() {
-            bases.insert(address, found);
-        }
-        let mut fields = Vec::new();
-        numeric_members(&dwarf, &units, &names, &definitions, name, 0, &mut fields)?;
-        for (offset, member, reading) in fields {
-            let member = Some((address, member));
-            numbers.entry(address + offset).or_insert(Numeric { reading, member });
+        for (offset, path, part) in parts_of(&dwarf, &units, &names, &definitions, ty)? {
+            let at = address + offset;
+            match part {
+                Part::Number(reading) => {
+                    let member = (!path.is_empty()).then_some((address, path));
+                    numbers.entry(at).or_insert(Numeric { reading, member });
+                }
+                // An object is described by each unit that defines it.
+                Part::Ring(_) if rings.iter().any(|ring| u64::from(ring.address) == at) => {}
+                Part::Ring(ty) => {
+                    let object = variable_name(&units, &variable_names, variable)?
+                        .ok_or_else(|| format!("a kymo::ring at {at:#x} in an object without a name"))?;
+                    let (unit, offset) = locate(&units, ty)?;
+                    rings.push(ring_layout(&dwarf, unit, offset, joined(object, &path), at)?);
+                }
+            }
         }
     }
     rings.sort_by(|a, b| a.name.cmp(&b.name));
@@ -717,68 +715,88 @@ fn base_classes(
     Ok(())
 }
 
-/// The numeric data members of the class `name`, by offset from `at`, name
-/// and reading, a base class's included, as one definition of the class gives
-/// them: what a comparator set on a member of a static object watches.
-fn numeric_members(
+/// What the host reads in a static object: a number, which a comparator may
+/// watch, or a ring, by its type.
+enum Part {
+    Number(Reading),
+    Ring(DebugInfoOffset),
+}
+
+/// The numbers and the rings in an object of the type `ty`, qualifiers and
+/// typedefs removed: each by its offset and its path, `inner.member`, empty
+/// for the object itself. A base class's members are the object's. Arrays,
+/// unions, bit-fields and virtual bases are left out, and what a ring holds is
+/// its own.
+fn parts_of(
     dwarf: &gimli::Dwarf<Slice>,
     units: &[Unit],
     names: &Names,
     definitions: &BTreeMap<String, Vec<DebugInfoOffset>>,
-    name: &str,
-    at: u64,
-    found: &mut Vec<(u64, String, Reading)>,
-) -> Result<()> {
-    let Some(&definition) = definitions.get(name).and_then(|list| list.first()) else {
-        return Ok(());
+    ty: DebugInfoOffset,
+) -> Result<Vec<(u64, String, Part)>> {
+    // A type declared here is defined elsewhere, under the same name.
+    let (unit, local) = locate(units, ty)?;
+    let ty = match unit.entry(local)?.attr(gimli::DW_AT_declaration) {
+        Some(_) => match names.get(&ty).and_then(|name| definitions.get(name)?.first()) {
+            Some(&definition) => definition,
+            None => return Ok(Vec::new()),
+        },
+        None => ty,
     };
-    let (unit, local) = locate(units, definition)?;
-    if !matches!(
-        unit.entry(local)?.tag(),
-        gimli::DW_TAG_structure_type | gimli::DW_TAG_class_type
-    ) {
-        return Ok(());
+    let (unit, local) = locate(units, ty)?;
+    match unit.entry(local)?.tag() {
+        gimli::DW_TAG_base_type => {
+            let reading = Reading::of(&describe(dwarf, unit, names, local, true)?);
+            let number = reading.map(|reading| (0, String::new(), Part::Number(reading)));
+            return Ok(number.into_iter().collect());
+        }
+        gimli::DW_TAG_structure_type | gimli::DW_TAG_class_type => {}
+        _ => return Ok(Vec::new()),
     }
+    if names.get(&ty).is_some_and(|name| name.starts_with(RING_PREFIX)) {
+        return Ok(vec![(0, String::new(), Part::Ring(ty))]);
+    }
+    let mut found = Vec::new();
     let mut tree = unit.entries_tree(Some(local))?;
     let mut children = tree.root()?.children();
-    let mut bases = Vec::new();
     while let Some(child) = children.next()? {
         let entry = child.entry();
-        // A virtual base, or a member at no fixed offset, is left aside.
+        let member = match entry.tag() {
+            gimli::DW_TAG_inheritance => String::new(),
+            gimli::DW_TAG_member
+                if entry.attr(gimli::DW_AT_declaration).is_none() && entry.attr(gimli::DW_AT_bit_size).is_none() =>
+            {
+                let Some(name) = entry.attr_value(gimli::DW_AT_name) else {
+                    continue;
+                };
+                dwarf.attr_string(unit, name)?.to_string_lossy().into_owned()
+            }
+            _ => continue,
+        };
+        // A virtual base, or a member at no fixed offset, is left out.
         let offset = entry
             .attr_value(gimli::DW_AT_data_member_location)
             .map_or(Some(0), |value| value.udata_value());
         let (Some(offset), Some(ty)) = (offset, entry.attr_value(gimli::DW_AT_type)) else {
             continue;
         };
-        let Some(ty) = reference(unit, ty)? else {
-            continue;
-        };
-        match entry.tag() {
-            gimli::DW_TAG_inheritance => bases.push((at + offset, ty)),
-            gimli::DW_TAG_member
-                if entry.attr(gimli::DW_AT_declaration).is_none() && entry.attr(gimli::DW_AT_bit_size).is_none() =>
-            {
-                let Some(member) = entry.attr_value(gimli::DW_AT_name) else {
-                    continue;
-                };
-                let member = dwarf.attr_string(unit, member)?.to_string_lossy().into_owned();
-                let (type_unit, type_offset) = locate(units, strip(units, ty)?)?;
-                if type_unit.entry(type_offset)?.tag() == gimli::DW_TAG_base_type
-                    && let Some(reading) = Reading::of(&describe(dwarf, type_unit, names, type_offset, true)?)
-                {
-                    found.push((at + offset, member, reading));
-                }
+        if let Some(ty) = reference(unit, ty)? {
+            let ty = strip(units, ty)?;
+            for (at, path, part) in parts_of(dwarf, units, names, definitions, ty)? {
+                found.push((offset + at, joined(member.clone(), &path), part));
             }
-            _ => {}
         }
     }
-    for (offset, base) in bases {
-        if let Some(base) = names.get(&strip(units, base)?) {
-            numeric_members(dwarf, units, names, definitions, base, offset, found)?;
-        }
+    Ok(found)
+}
+
+/// `object.path`, or the one that is not empty.
+fn joined(object: String, path: &str) -> String {
+    match (object.is_empty(), path.is_empty()) {
+        (true, _) => path.to_owned(),
+        (_, true) => object,
+        _ => format!("{object}.{path}"),
     }
-    Ok(())
 }
 
 /// The ring `name` at `address`, of the type `kymo::ring<Slots, Clock>` at

@@ -131,6 +131,12 @@ Its second parameter is its clock, whose static `now()` timestamps each event:
 `kymo::cycle_clock`, the DWT cycle counter, by default
 (`kymo::ring<256, my_clock>` for another).
 
+The host finds a ring by its name, which `--channel` takes when the image has
+several: `app::os` for a static variable, `app::box.events` for a data member
+of a static object, private or inherited too, `app::box.inner.events` for a
+member's. A ring in an array, a union or a virtual base is not found, as a
+watched variable there is not named by its member.
+
 An event type may declare a text, which the host writes in place of its
 fields. It names each field, with `std::format`'s specifications; it is read
 from the DWARF and costs the target nothing:
@@ -474,7 +480,9 @@ static variable, `watch<&object, &Type::member>()` a data member of a static
 object, of 1, 2 or 4 bytes. Watching a non-static local, a wider member or
 a member of a packed or unrelated type does not compile. In C++20 and later,
 but not in C++17, you can watch an element of a static array with
-`watch<&samples[1]>()`. Call `anchor()` and `watch()` in any order.
+`watch<&samples[1]>()`, and anchor a ring that is a member of a static object
+with `anchor<&box.events>()`: in C++17 the host reads that ring, but no
+anchor dates SWO against it. Call `anchor()` and `watch()` in any order.
 They share the same comparators: `watch()` leaves the least capable one to
 the anchor as long as another is free, and takes the next least capable, as
 with `anchor()` called first.
@@ -534,7 +542,7 @@ do not hold. On the STM32H523 measured (J-Link library V9.94), record with
 times, the trace clock off, and an access to the TPIU without that clock
 stalled the chip's debug bus until a power cycle. The J-Link's rate must be
 one it receives, within 3 %: `record` checks it against the probe's. Each watched variable is a curve named after
-its symbol, a member `object.member`, and read as its type says: a `value` group of `kymo stats`, which
+its symbol, a member `object.member` or `object.inner.member`, and read as its type says: a `value` group of `kymo stats`, which
 a rule of `kymo check` bounds with no `detail`. A sample is dated from the anchor before it; a
 stretch between two anchors whose SWO cycles disagree with the ring's, that
 holds an overflow, or that misses an anchor is a gap: its samples are dropped,
@@ -668,7 +676,8 @@ edited to allow 1.0.
   library's interface: the adapters capture a fault in `kymo::detail`.
 - `kymo`: a watched member of a static object is a curve named
   `object.member`, read as its type. The member at offset 0 was named
-  `object`: a `kymo check` rule on `object` no longer finds it.
+  `object`: a `kymo check` rule on `object` no longer finds it. A member of a
+  member is `object.inner.member`, no longer `object+0x4`.
 
 ## Targets and probes
 

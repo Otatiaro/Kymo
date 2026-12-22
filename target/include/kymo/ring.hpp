@@ -129,11 +129,12 @@ constexpr std::size_t slots_for = sizeof(Event) <= head_payload
  *        with a mask; @p Clock gives each event its timestamp, its static
  *        `now()`, the DWT cycle counter by default.
  *
- * The host finds every object of this type in the ELF, reads @p Slots from the
- * template parameter and the layout from the DWARF: keep the fields in this
- * order. A ring at namespace scope is zeroed at reset: no slot looks written.
- * The host reads static rings only: a ring is a global. The program writes to
- * it through its tracer (kymo.hpp), which checks the control word.
+ * The host finds every static object of this type in the ELF, a variable or a
+ * data member of one (not in an array or a union, nor of a virtual base), and
+ * reads @p Slots from the template parameter. It knows the layout, and refuses
+ * a ring the DWARF lays out otherwise: keep the fields in this order. A static
+ * ring is zeroed at reset: no slot looks written. The program writes to it
+ * through its tracer (kymo.hpp), which checks the control word.
  */
 template<std::size_t Slots, typename Clock>
 class ring
