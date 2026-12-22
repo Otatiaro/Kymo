@@ -59,6 +59,7 @@
 #ifndef KYMO_FREERTOS_TRACE_H
 #define KYMO_FREERTOS_TRACE_H
 
+/* NOLINTNEXTLINE(modernize-deprecated-headers): the kernel's C files include this header */
 #include <stdint.h>
 
 #ifdef __cplusplus
