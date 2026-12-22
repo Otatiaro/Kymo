@@ -28,3 +28,35 @@ function(kymo_test name)
 		add_test(NAME ${name} COMMAND ${ARGN})
 	endif()
 endfunction()
+
+# A test that compiles a source, C++17 with every warning an error, and passes
+# if it compiles or, given the error it must be refused with, a regular
+# expression, if GCC gives that error ("" for none):
+#   kymo_compile_test(<name> <cpu> <source> <error> [<options>...])
+# The errors are GCC's: with another compiler, no such test is registered.
+if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+	message(STATUS "Compile tests not registered: they expect GCC's errors, not ${CMAKE_CXX_COMPILER_ID}'s")
+endif()
+function(kymo_compile_test name cpu source error)
+	if(NOT CMAKE_CXX_COMPILER_ID STREQUAL "GNU")
+		return()
+	endif()
+	add_test(NAME ${name}
+		COMMAND ${CMAKE_CXX_COMPILER} -std=c++17 -mcpu=${cpu} -mthumb -fsyntax-only -Wall -Wextra -Werror
+			-I ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../include ${ARGN} ${CMAKE_CURRENT_SOURCE_DIR}/${source})
+	if(error)
+		set_tests_properties(${name} PROPERTIES PASS_REGULAR_EXPRESSION "${error}")
+	endif()
+endfunction()
+
+# The compile tests of a source with variants, <prefix>-<variant> each, which
+# defines KYMO_TEST_VARIANT_<VARIANT>:
+#   kymo_variant_tests(<prefix> <cpu> <source> "<options>" <variant> <error> [<variant> <error>]...)
+function(kymo_variant_tests prefix cpu source options)
+	while(ARGN)
+		list(POP_FRONT ARGN variant error)
+		string(TOUPPER "${variant}" macro)
+		string(REPLACE "-" "_" macro "${macro}")
+		kymo_compile_test(${prefix}-${variant} ${cpu} ${source} "${error}" -DKYMO_TEST_VARIANT_${macro} ${options})
+	endwhile()
+endfunction()

@@ -66,16 +66,13 @@ foreach(pair IN LISTS forgeries)
 	list(GET pair 1 variant)
 	string(TOLOWER "${variant}" suffix)
 	string(REPLACE "_" "-" suffix "${suffix}")
-	add_test(NAME friend-forged-${suffix}
-		COMMAND ${CMAKE_CXX_COMPILER} -std=c++17 -mcpu=cortex-m4 -mthumb -fsyntax-only
-			-I ${CMAKE_CURRENT_SOURCE_DIR}/../include "-DKYMO_HEADER=<kymo/${header}.hpp>"
-			-D${variant} ${CMAKE_CURRENT_SOURCE_DIR}/friends/forged.cpp)
 	if(variant MATCHES "_INSPECTOR$|^TRACE$")
 		set(diagnostic "is private within this context")
 	else()
 		set(diagnostic "redefinition of")
 	endif()
-	set_tests_properties(friend-forged-${suffix} PROPERTIES PASS_REGULAR_EXPRESSION "${diagnostic}")
+	kymo_compile_test(friend-forged-${suffix} cortex-m4 friends/forged.cpp "${diagnostic}"
+		"-DKYMO_HEADER=<kymo/${header}.hpp>" -D${variant})
 endforeach()
 
 # Each instruction takes 2^shift ns of virtual time. An instruction must last
@@ -340,18 +337,8 @@ endforeach()
 
 # A family with no route does not compile once one of its events is emitted;
 # with its route, the same source compiles.
-foreach(variant routed unrouted)
-	set(definitions "")
-	if(variant STREQUAL routed)
-		set(definitions -DKYMO_TEST_ROUTED)
-	endif()
-	add_test(NAME channels-${variant}
-		COMMAND ${CMAKE_CXX_COMPILER} -std=c++17 -mcpu=cortex-m4 -mthumb -fsyntax-only
-			-Wall -Wextra -Werror ${definitions}
-			-I ${CMAKE_CURRENT_SOURCE_DIR}/../include ${CMAKE_CURRENT_SOURCE_DIR}/channels/unrouted.cpp)
-endforeach()
-set_tests_properties(channels-unrouted PROPERTIES
-	PASS_REGULAR_EXPRESSION "error: [^\n]*on<kymo::family::scheduling>")
+kymo_compile_test(channels-routed cortex-m4 channels/unrouted.cpp "" -DKYMO_TEST_ROUTED)
+kymo_compile_test(channels-unrouted cortex-m4 channels/unrouted.cpp "error: [^\n]*on<kymo::family::scheduling>")
 
 # A channel, ring or not, receives a kymo::record from the tracer alone,
 # checked the same for every channel: the use the README shows, a channel
@@ -370,7 +357,7 @@ set_tests_properties(channels-unrouted PROPERTIES
 # copied past the end of its buffer (too-small, past-end), to elements wider
 # than a byte (wide-buffer), to const ones (const-buffer) or through a view,
 # whose number of elements its type does not give (view-buffer).
-set(channel_misuse_errors
+kymo_variant_tests(channel-misuse cortex-m4 channel/misuse.cpp ""
 	clean ""
 	forged "error: [^\n]*record[^\n]* is private within this context"
 	replayed "error: no matching function for call to 'std::optional<kymo::record<[^\n]*>::emplace\\("
@@ -389,25 +376,13 @@ set(channel_misuse_errors
 	wide-buffer "error: static assertion failed: a payload is copied to an array of std::byte, std::uint8_t or char, not const"
 	const-buffer "error: static assertion failed: a payload is copied to an array of std::byte, std::uint8_t or char, not const"
 	view-buffer "error: no matching function for call to '[^\n]*copy_to\\(")
-while(channel_misuse_errors)
-	list(POP_FRONT channel_misuse_errors variant expected)
-	string(TOUPPER "${variant}" macro)
-	string(REPLACE "-" "_" macro "${macro}")
-	add_test(NAME channel-misuse-${variant}
-		COMMAND ${CMAKE_CXX_COMPILER} -std=c++17 -mcpu=cortex-m4 -mthumb -fsyntax-only
-			-Wall -Wextra -Werror -DKYMO_TEST_VARIANT_${macro}
-			-I ${CMAKE_CURRENT_SOURCE_DIR}/../include ${CMAKE_CURRENT_SOURCE_DIR}/channel/misuse.cpp)
-	if(expected)
-		set_tests_properties(channel-misuse-${variant} PROPERTIES PASS_REGULAR_EXPRESSION "${expected}")
-	endif()
-endwhile()
 
 # The DWT is configured through the session start() passes, once, and only as
 # its checks allow: the use the README shows compiles (started); each misuse,
 # with the error it must give, does not. retune() keeps start()'s baud rate
 # (retune-baud); a member is watched in a static object only (member-*); the
 # state and the writes to the hardware are the session's alone (*-written).
-set(dwt_session_errors
+kymo_variant_tests(dwt-session cortex-m4 dwt/session.cpp ""
 	started ""
 	forged "error: [^\n]*session[^\n]* is private within this context"
 	static-call "error: cannot call member function[^\n]*without object"
@@ -438,34 +413,15 @@ set(dwt_session_errors
 	comparator-written "error: [^\n]*set_comparator[^\n]* is private within this context"
 	word-written "error: lvalue required as left operand of assignment"
 	function-written "error: lvalue required as left operand of assignment")
-while(dwt_session_errors)
-	list(POP_FRONT dwt_session_errors variant expected)
-	string(TOUPPER "${variant}" macro)
-	string(REPLACE "-" "_" macro "${macro}")
-	add_test(NAME dwt-session-${variant}
-		COMMAND ${CMAKE_CXX_COMPILER} -std=c++17 -mcpu=cortex-m4 -mthumb -fsyntax-only
-			-Wall -Wextra -Werror -DKYMO_TEST_VARIANT_${macro}
-			-I ${CMAKE_CURRENT_SOURCE_DIR}/../include ${CMAKE_CURRENT_SOURCE_DIR}/dwt/session.cpp)
-	if(expected)
-		set_tests_properties(dwt-session-${variant} PROPERTIES PASS_REGULAR_EXPRESSION "${expected}")
-	endif()
-endwhile()
 
 # On a core without the DWT's data trace, a Cortex-M23, kymo.hpp compiles as
 # long as start() is not called (without-start); start(), which it brings
 # (start), and dwt.hpp (header) do not compile.
-foreach(variant without-start start header)
-	string(TOUPPER "${variant}" macro)
-	string(REPLACE "-" "_" macro "${macro}")
-	add_test(NAME dwt-core-${variant}
-		COMMAND ${CMAKE_CXX_COMPILER} -std=c++17 -mcpu=cortex-m23 -mthumb -fsyntax-only
-			-Wall -Wextra -Werror -DKYMO_TEST_VARIANT_${macro}
-			-I ${CMAKE_CURRENT_SOURCE_DIR}/../include ${CMAKE_CURRENT_SOURCE_DIR}/dwt/core.cpp)
-	if(NOT variant STREQUAL without-start)
-		set_tests_properties(dwt-core-${variant} PROPERTIES PASS_REGULAR_EXPRESSION
-			"static assertion failed: kymo/dwt.hpp needs ARMv7-M or ARMv8-M Mainline: the DWT data trace")
-	endif()
-endforeach()
+set(no_data_trace "static assertion failed: kymo/dwt.hpp needs ARMv7-M or ARMv8-M Mainline: the DWT data trace")
+kymo_variant_tests(dwt-core cortex-m23 dwt/core.cpp ""
+	without-start ""
+	start "${no_data_trace}"
+	header "${no_data_trace}")
 
 # The fault capture the adapters share, and the check of their events'
 # padding: their use compiles (clean); each misuse, with the error it must
@@ -474,7 +430,7 @@ endforeach()
 # size swapped (stack-swapped), the capture before the adapters shared it
 # (old-api, old-stack-top), the body the two captures share called on its own
 # (body), an event with padding (padded).
-set(fault_misuse_errors
+kymo_variant_tests(fault-misuse cortex-m4 fault/misuse.cpp ""
 	clean ""
 	discarded "error: ignoring return value[^\n]*capture_fault"
 	swapped "error: invalid conversion from 'uint32_t'[^\n]* to 'const void\\*'"
@@ -484,18 +440,6 @@ set(fault_misuse_errors
 	old-stack-top "error: 'main_stack_top' is not a member of 'kymo'"
 	body "error: [^\n]*capture[^\n]* is private within this context"
 	padded "error: static assertion failed: an adapter's event has no padding")
-while(fault_misuse_errors)
-	list(POP_FRONT fault_misuse_errors variant expected)
-	string(TOUPPER "${variant}" macro)
-	string(REPLACE "-" "_" macro "${macro}")
-	add_test(NAME fault-misuse-${variant}
-		COMMAND ${CMAKE_CXX_COMPILER} -std=c++17 -mcpu=cortex-m4 -mthumb -fsyntax-only
-			-Wall -Wextra -Werror -DKYMO_TEST_VARIANT_${macro}
-			-I ${CMAKE_CURRENT_SOURCE_DIR}/../include ${CMAKE_CURRENT_SOURCE_DIR}/fault/misuse.cpp)
-	if(expected)
-		set_tests_properties(fault-misuse-${variant} PROPERTIES PASS_REGULAR_EXPRESSION "${expected}")
-	endif()
-endwhile()
 
 # enable<F>() and disable<F>() take the family as a template argument: every
 # family of the enumeration compiles (clean); a value outside it does not,
@@ -503,7 +447,7 @@ endwhile()
 # (*-outside, *-next), nor does the family as an ordinary argument
 # (*-argument), which would let such a value through.
 # Emitting an event checks its kymo_family against the same bounds.
-set(control_misuse_errors
+kymo_variant_tests(control-misuse cortex-m4 control/misuse.cpp "-I;${CMAKE_CURRENT_SOURCE_DIR}/include"
 	clean ""
 	enable-outside "error: static assertion failed: not a kymo::family"
 	disable-outside "error: static assertion failed: not a kymo::family"
@@ -512,19 +456,6 @@ set(control_misuse_errors
 	event-next "error: static assertion failed: not a kymo::family"
 	enable-argument "error: no matching function for call to 'enable\\(kymo::family\\)'"
 	disable-argument "error: no matching function for call to 'disable\\(kymo::family\\)'")
-while(control_misuse_errors)
-	list(POP_FRONT control_misuse_errors variant expected)
-	string(TOUPPER "${variant}" macro)
-	string(REPLACE "-" "_" macro "${macro}")
-	add_test(NAME control-misuse-${variant}
-		COMMAND ${CMAKE_CXX_COMPILER} -std=c++17 -mcpu=cortex-m4 -mthumb -fsyntax-only
-			-Wall -Wextra -Werror -DKYMO_TEST_VARIANT_${macro}
-			-I ${CMAKE_CURRENT_SOURCE_DIR}/../include -I ${CMAKE_CURRENT_SOURCE_DIR}/include
-			${CMAKE_CURRENT_SOURCE_DIR}/control/misuse.cpp)
-	if(expected)
-		set_tests_properties(control-misuse-${variant} PROPERTIES PASS_REGULAR_EXPRESSION "${expected}")
-	endif()
-endwhile()
 
 # A fault with no current task (OpSy before its first task) reads no word of
 # the stack: the frame alone, where a stack of unknown bounds is searched.
