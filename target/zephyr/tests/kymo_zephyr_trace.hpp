@@ -19,7 +19,7 @@ inline kymo::ring<ring_slots> trace_ring;   // NOLINT(cppcoreguidelines-avoid-no
 struct application_trace : kymo::tracer<application_trace>
 {
 	template<kymo::family F>
-	static auto& channel(kymo::on<F> /*family*/)
+	static constexpr auto& channel(kymo::on<F> /*family*/)
 	{
 		return trace_ring;
 	}

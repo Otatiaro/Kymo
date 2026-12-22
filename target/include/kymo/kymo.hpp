@@ -38,12 +38,16 @@
  *
  *     struct trace : kymo::tracer<trace>
  *     {
- *         static auto& channel(kymo::on<kymo::family::application>) { return app; }
+ *         static constexpr auto& channel(kymo::on<kymo::family::application>) { return app; }
  *         template<kymo::family F>
- *         static auto& channel(kymo::on<F>) { return os; }
+ *         static constexpr auto& channel(kymo::on<F>) { return os; }
  *     };
  *
  *     trace::emit(event);
+ *
+ * Each channel is a static object, and each overload constexpr: the tracer
+ * evaluates it once, at compile time, and writes to the object it names then,
+ * so a route chosen at run time does not compile.
  *
  * A family with no overload does not compile once one of its events is
  * emitted; the generic overload routes every family not named. The host
@@ -183,6 +187,20 @@ struct on
 {
 };
 
+namespace detail
+{
+
+/** @brief Whether @p Trace routes @p Which with a call the compiler can
+ *         evaluate: the reference it gives is then checked by emit_as(). */
+template<typename Trace, family Which, typename = void>
+constexpr bool routed_at_compile_time = false;
+
+template<typename Trace, family Which>
+constexpr bool routed_at_compile_time<Trace, Which,
+                                      std::enable_if_t<(static_cast<void>(Trace::channel(on<Which>{})), true)>> = true;
+
+} // namespace detail
+
 template<typename Trace>
 struct tracer;
 
@@ -224,7 +242,8 @@ private:
 
 /**
  * @brief Gives @p Trace, the application's tracer, `emit`. @p Trace routes
- *        each family with a static `channel(on<F>)` that returns the channel.
+ *        each family with a static constexpr `channel(on<F>)` that returns
+ *        the channel, a static object.
  */
 template<typename Trace>
 struct tracer
@@ -305,12 +324,17 @@ private:
 	{
 		static_assert(detail::writes_as<Type, Payload>, "a payload is written as its own type, or as begin_of it");
 		static_assert(std::is_trivially_copyable_v<Payload>, "an event is copied byte for byte");
-		static_assert(!detail::takes_payload<decltype(Trace::channel(on<family_of<Type>>{})), Payload>,
+		static_assert(detail::routed_at_compile_time<Trace, family_of<Type>>,
+		              "a family's channel is a static object, which a constexpr channel() returns");
+		// constexpr, so that the object written is the one the check above saw: called at run time, a channel() that
+		// tests __builtin_is_constant_evaluated() could return another.
+		constexpr auto& channel = Trace::channel(on<family_of<Type>>{});
+		static_assert(!detail::takes_payload<decltype(channel), Payload>,
 		              "a channel's write takes a kymo::record, never the bare event");
 		if (!detail::control::enabled<family_of<Type>>())
 			return;
 		// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): an event is copied byte for byte, which aliasing allows
-		Trace::channel(on<family_of<Type>>{}).write(record<Type>{reinterpret_cast<std::byte const*>(&payload)});
+		channel.write(record<Type>{reinterpret_cast<std::byte const*>(&payload)});
 	}
 
 	tracer() = default;

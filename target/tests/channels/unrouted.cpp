@@ -13,13 +13,13 @@ inline kymo::ring<16> os_ring;
 
 struct trace : kymo::tracer<trace>
 {
-	static auto& channel(kymo::on<kymo::family::application> /*family*/)
+	static constexpr auto& channel(kymo::on<kymo::family::application> /*family*/)
 	{
 		return app_ring;
 	}
 
 #ifdef KYMO_TEST_ROUTED
-	static auto& channel(kymo::on<kymo::family::scheduling> /*family*/)
+	static constexpr auto& channel(kymo::on<kymo::family::scheduling> /*family*/)
 	{
 		return os_ring;
 	}

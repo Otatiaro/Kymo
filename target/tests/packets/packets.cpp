@@ -68,10 +68,10 @@ packet_ring os_ring;
 /** @brief Routes the application family to the packets, every other to the ring. */
 struct trace : kymo::tracer<trace>
 {
-	static auto& channel(kymo::on<kymo::family::application> /*family*/) { return packets; }
+	static constexpr auto& channel(kymo::on<kymo::family::application> /*family*/) { return packets; }
 
 	template<kymo::family F>
-	static auto& channel(kymo::on<F> /*family*/)
+	static constexpr auto& channel(kymo::on<F> /*family*/)
 	{
 		return os_ring;
 	}

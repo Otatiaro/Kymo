@@ -11,6 +11,9 @@
  * where the slots start in a ring, and both rings:
  *   slots <offset of the slots in a ring>
  *   ring <name> <hexadecimal bytes of the ring>
+ *
+ * Another tracer's channel() names one object when the compiler evaluates it
+ * and another when it is called at run time: its event must reach the first.
  */
 #include "../qemu/qemu.hpp"
 
@@ -36,15 +39,41 @@ inline kymo::ring<32> ring;
 /** @brief Routes the application family to app::ring, every other to os::ring. */
 struct trace : kymo::tracer<trace>
 {
-	static auto& channel(kymo::on<kymo::family::application> /*family*/)
+	static constexpr auto& channel(kymo::on<kymo::family::application> /*family*/)
 	{
 		return app::ring;
 	}
 
 	template<kymo::family F>
-	static auto& channel(kymo::on<F> /*family*/)
+	static constexpr auto& channel(kymo::on<F> /*family*/)
 	{
 		return os::ring;
+	}
+};
+
+/** @brief A channel that counts its events. */
+struct counting_channel
+{
+	template<typename Type>
+	void write(kymo::record<Type> const& /*record*/)
+	{
+		++events;
+	}
+
+	std::uint32_t events = 0;
+};
+
+inline counting_channel named;
+inline counting_channel elsewhere;
+inline counting_channel* pointed = &elsewhere;
+
+/** @brief Routes to `named` as a constant, to `*pointed` when called at run time. */
+struct two_faced : kymo::tracer<two_faced>
+{
+	template<kymo::family F>
+	static constexpr auto& channel(kymo::on<F> /*family*/)
+	{
+		return __builtin_is_constant_evaluated() ? named : *pointed;
 	}
 };
 
@@ -143,5 +172,10 @@ void test_main()
 	qemu::write("\n");
 	report("os::ring", os::ring);
 	report("app::ring", app::ring);
-	qemu::finish(true);
+
+	two_faced::emit(mark{0});
+	bool const as_named = named.events == 1 && elsewhere.events == 0;
+	if (!as_named)
+		qemu::write("FAIL: the event left the channel that channel() names at compile time\n");
+	qemu::finish(as_named);
 }

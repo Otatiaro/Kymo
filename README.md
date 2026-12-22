@@ -110,7 +110,7 @@ inline kymo::ring<256> os;
 struct trace : kymo::tracer<trace>
 {
     template<kymo::family F>
-    static auto& channel(kymo::on<F>) { return os; }
+    static constexpr auto& channel(kymo::on<F>) { return os; }
 };
 
 struct sample { std::uint16_t channel; std::int32_t value; };
@@ -385,6 +385,12 @@ struct uart_channel
 };
 ```
 
+A channel may also pass its record on to a ring, `os.write(record)`, while its
+own `write()` runs. The control word and the event were checked before the
+channel was given the record, and are not again. Nothing checks that this ring
+is a static object, as the tracer does of a channel it routes to: the host
+does not find one that is not.
+
 The tracer routes the application family to it, every other family to a ring
 (the same test compiles this too):
 
@@ -395,11 +401,15 @@ inline uart_channel<> serial;
 
 struct trace : kymo::tracer<trace>
 {
-    static auto& channel(kymo::on<kymo::family::application>) { return serial; }
+    static constexpr auto& channel(kymo::on<kymo::family::application>) { return serial; }
     template<kymo::family F>
-    static auto& channel(kymo::on<F>) { return os; }
+    static constexpr auto& channel(kymo::on<F>) { return os; }
 };
 ```
+
+Each `channel()` is `constexpr` and returns a static object: the tracer
+evaluates it once, at compile time, and a route chosen at run time does not
+compile. To record or not at run time, enable and disable families.
 
 The host reads rings only; reading a stream is planned.
 
@@ -617,6 +627,9 @@ commits since the last release wins (`.github/version.sh`).
 
 ### Breaking in the next release
 
+- A tracer's `channel()` is `constexpr` and returns a static object: write
+  `static constexpr auto& channel(kymo::on<F>) { return os; }`. A route chosen
+  at run time no longer compiles.
 - `kymo::dwt::start<TraceClock, Baud>()`, which returned the session in a
   `std::optional`, is `kymo::dwt::start<TraceClock>(configure)`: it passes the
   session to `configure`, a `bool(kymo::dwt::session<Baud>)`, once, and returns

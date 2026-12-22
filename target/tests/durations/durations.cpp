@@ -76,7 +76,7 @@ std::uint32_t gap;
 struct trace : kymo::tracer<trace>
 {
 	template<kymo::family F>
-	static auto& channel(kymo::on<F> /*family*/)
+	static constexpr auto& channel(kymo::on<F> /*family*/)
 	{
 		return durations_ring;
 	}

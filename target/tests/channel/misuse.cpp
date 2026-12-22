@@ -101,14 +101,14 @@ struct kernel_event
 
 struct trace : kymo::tracer<trace>
 {
-	static auto& channel(kymo::on<kymo::family::application> /*family*/) { return packets; }
+	static constexpr auto& channel(kymo::on<kymo::family::application> /*family*/) { return packets; }
 
 #if defined(KYMO_TEST_VARIANT_OLD_CHANNEL) || defined(KYMO_TEST_VARIANT_GENERIC_CHANNEL)
-	static auto& channel(kymo::on<kymo::family::kernel> /*family*/) { return old; }
+	static constexpr auto& channel(kymo::on<kymo::family::kernel> /*family*/) { return old; }
 #endif
 
 	template<kymo::family F>
-	static auto& channel(kymo::on<F> /*family*/)
+	static constexpr auto& channel(kymo::on<F> /*family*/)
 	{
 		return app_ring;
 	}
@@ -118,6 +118,51 @@ struct trace : kymo::tracer<trace>
 	static void mismatched(std::uint32_t n) { emit_as<small>(large{{n}}); }
 #endif
 };
+
+/** @brief A static object that holds a channel, which a tracer routes to as to any other. */
+struct board
+{
+	packet_channel serial;
+};
+
+inline board held;
+
+struct member_trace : kymo::tracer<member_trace>
+{
+	template<kymo::family F>
+	static constexpr auto& channel(kymo::on<F> /*family*/)
+	{
+		return held.serial;
+	}
+};
+
+#if defined(KYMO_TEST_VARIANT_NOT_CONSTEXPR) || defined(KYMO_TEST_VARIANT_POINTED) || defined(KYMO_TEST_VARIANT_STATIC_LOCAL)
+/// The ring of the moment, known at run time alone: it may be on a stack.
+inline kymo::ring<16>* pointed = &app_ring;
+
+/** @brief A tracer whose channel() names no static object at compile time. */
+struct misrouted : kymo::tracer<misrouted>
+{
+	template<kymo::family F>
+#if defined(KYMO_TEST_VARIANT_NOT_CONSTEXPR)
+	static auto& channel(kymo::on<F> /*family*/)
+	{
+		return app_ring;
+	}
+#elif defined(KYMO_TEST_VARIANT_POINTED)
+	static constexpr auto& channel(kymo::on<F> /*family*/)
+	{
+		return *pointed;
+	}
+#else
+	static auto& channel(kymo::on<F> /*family*/)
+	{
+		static kymo::ring<16> local;
+		return local;
+	}
+#endif
+};
+#endif
 
 #ifdef KYMO_TEST_VARIANT_NOT_COPYABLE
 /// An event that is not copied byte for byte.
@@ -157,6 +202,10 @@ void write(std::uint32_t n)
 	{
 		auto const open = trace::scope(tick{n});
 	}
+	member_trace::emit(small{n});
+#if defined(KYMO_TEST_VARIANT_NOT_CONSTEXPR) || defined(KYMO_TEST_VARIANT_POINTED) || defined(KYMO_TEST_VARIANT_STATIC_LOCAL)
+	misrouted::emit(small{n});
+#endif
 #ifdef KYMO_TEST_VARIANT_FORGED
 	std::array<std::byte, sizeof(small)> bytes{};
 	app_ring.write(kymo::record<small>{bytes.data()});

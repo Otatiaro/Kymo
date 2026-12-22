@@ -133,7 +133,7 @@ constexpr std::size_t slots_for = sizeof(Event) <= head_payload
  * template parameter and the layout from the DWARF: keep the fields in this
  * order. A ring at namespace scope is zeroed at reset: no slot looks written.
  * The host reads static rings only: a ring is a global. The program writes to
- * it through its tracer alone (kymo.hpp), which checks the control word.
+ * it through its tracer (kymo.hpp), which checks the control word.
  */
 template<std::size_t Slots, typename Clock>
 class ring
@@ -143,8 +143,14 @@ class ring
 public:
 	/**
 	 * @brief Writes @p record: its type id is @p Type's, its timestamp the
-	 *        clock's. Called by the tracer, the only one to make a record.
-	 *        Safe from any priority, any context.
+	 *        clock's. Safe from any priority, any context.
+	 *
+	 * Called by the tracer, the only one to make a record, or by a channel
+	 * passing on the record it is given. The tracer checked that record's event
+	 * and its family's bit in the control word: write() does neither again. A
+	 * channel's call skips one check, that the ring is a static object, which
+	 * the tracer makes of the channel it routes to: a ring that is not is
+	 * written all the same, and the host does not find it.
 	 */
 	template<typename Type>
 	[[gnu::always_inline]] void write(record<Type> const& record)

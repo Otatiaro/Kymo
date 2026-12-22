@@ -385,7 +385,9 @@ if(KYMO_BOARD_H743)
 endif()
 
 # - channels: two rings in one image, each event in the ring of its family,
-#   each ring read by its name; without a name, the host lists both.
+#   each ring read by its name; without a name, the host lists both. An event
+#   reaches the channel that channel() names at compile time, not the one it
+#   would return at run time.
 foreach(cpu ${KYMO_CPUS})
 	set(name channels-${cpu}-Os)
 	kymo_qemu_image(${name} ${cpu} Os SOURCES channels/channels.cpp)
@@ -416,14 +418,17 @@ set_tests_properties(channels-unrouted PROPERTIES
 
 # A channel, ring or not, receives a kymo::record from the tracer alone,
 # checked the same for every channel: the use the README shows, a channel
-# passing its record to the ring while it writes, compiles (clean); each
+# passing its record to the ring while it writes, compiles, and so does a
+# channel that is a member of a static object (clean); each
 # misuse, with the error it must give, does not: a record made outside the
 # tracer (forged), a record kept past write() (replayed), a payload written
 # as another type to a channel that is not a ring (mismatched), an event not
 # copied byte for byte (not-copyable), a channel to the contract before
 # kymo::record (old-channel), a channel whose write() takes anything, which
 # would send the record in place of the event (generic-channel), an event
-# larger than its ring (too-large).
+# larger than its ring (too-large), a channel() the compiler cannot evaluate:
+# not constexpr (not-constexpr), returning what a pointer designates at run
+# time (pointed) or a static variable of its own (static-local).
 set(channel_misuse_errors
 	clean ""
 	forged "error: [^\n]*record[^\n]* is private within this context"
@@ -432,7 +437,10 @@ set(channel_misuse_errors
 	not-copyable "error: static assertion failed: an event is copied byte for byte"
 	old-channel "error: no matching function for call to[^\n]*write\\(kymo::record<"
 	generic-channel "error: static assertion failed: a channel's write takes a kymo::record, never the bare event"
-	too-large "error: static assertion failed: the event does not fit in the ring")
+	too-large "error: static assertion failed: the event does not fit in the ring"
+	not-constexpr "error: static assertion failed: a family's channel is a static object, which a constexpr channel\\(\\) returns"
+	pointed "error: static assertion failed: a family's channel is a static object, which a constexpr channel\\(\\) returns"
+	static-local "error: static assertion failed: a family's channel is a static object, which a constexpr channel\\(\\) returns")
 while(channel_misuse_errors)
 	list(POP_FRONT channel_misuse_errors variant expected)
 	string(TOUPPER "${variant}" macro)

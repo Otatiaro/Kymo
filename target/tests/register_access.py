@@ -19,7 +19,7 @@ exceptions = {
     # Locate the event inside the record.
     ("include/kymo/kymo.hpp", "auto* const opened_at = reinterpret_cast<std::byte*>(&event);"),
     # Pass the payload's bytes to the channel.
-    ("include/kymo/kymo.hpp", "Trace::channel(on<family_of<Type>>{}).write(record<Type>{reinterpret_cast<std::byte const*>(&payload)});"),
+    ("include/kymo/kymo.hpp", "channel.write(record<Type>{reinterpret_cast<std::byte const*>(&payload)});"),
     # Keep the idle instruction, which accesses no memory.
     ("opsy/include/kymo/opsy/hooks.hpp", 'static void idle_wait() { asm volatile("nop"); }'),
     # Convert an ISR function pointer from Zephyr's table.
