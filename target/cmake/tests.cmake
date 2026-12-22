@@ -1,10 +1,11 @@
 # What the test builds share: target/tests, opsy/tests and freertos/tests.
 
 # The tools the tests run, besides CMake's own (CMAKE_NM, CMAKE_OBJDUMP...).
-# The host is built from host/ (cargo build --release). One not found does not
-# stop the build: each test that takes it fails, naming it (kymo_test).
+# The host is this tree's, built from host/ (cargo build --release), never one
+# on the PATH. One not found does not stop the build: each test that takes it
+# fails, naming it (kymo_test).
 find_program(KYMO_QEMU qemu-system-arm HINTS "C:/Program Files/qemu")
-find_program(KYMO_HOST kymo HINTS ${CMAKE_CURRENT_LIST_DIR}/../../host/target/release)
+find_program(KYMO_HOST kymo PATHS ${CMAKE_CURRENT_LIST_DIR}/../../host/target/release NO_DEFAULT_PATH)
 find_package(Python3 COMPONENTS Interpreter)
 if(NOT Python3_Interpreter_FOUND)
 	set(Python3_EXECUTABLE Python3_EXECUTABLE-NOTFOUND)
