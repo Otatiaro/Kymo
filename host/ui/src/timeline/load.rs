@@ -15,7 +15,7 @@ use kymo::load::{self, Covered, Cpu};
 /// How the rows of the kernel's meaning are drawn: their spans, their load, or
 /// whichever suits the view.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Mode {
+pub(super) enum Mode {
     Auto,
     Bars,
     Load,
@@ -49,7 +49,7 @@ impl Mode {
 
 /// The statistic of its sub-bins a bin shows, on every row.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Statistic {
+pub(super) enum Statistic {
     Mean,
     Median,
     Min,

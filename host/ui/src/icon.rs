@@ -11,10 +11,10 @@
 use eframe::egui::{IconData, ViewportBuilder};
 
 /// The app id of the window, the `.desktop` file's name.
-pub const APP_ID: &str = "kymo-ui";
+const APP_ID: &str = "kymo-ui";
 
 /// `viewport` with Kymo's icon and app id, eframe's own icon left out.
-pub fn viewport(viewport: ViewportBuilder) -> ViewportBuilder {
+pub(crate) fn viewport(viewport: ViewportBuilder) -> ViewportBuilder {
     let viewport = viewport.with_app_id(APP_ID);
     // On Windows, an empty icon: `set` gives the window the executable's.
     #[cfg(windows)]
@@ -33,7 +33,7 @@ fn png() -> IconData {
 /// Gives the window the executable's icon, small and big, at the sizes the
 /// system asks.
 #[cfg(windows)]
-pub fn set(window: &impl raw_window_handle::HasWindowHandle) {
+pub(crate) fn set(window: &impl raw_window_handle::HasWindowHandle) {
     use raw_window_handle::RawWindowHandle;
     use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
     use windows_sys::Win32::UI::WindowsAndMessaging::{

@@ -5,7 +5,7 @@ use super::times::grouped;
 use super::{NARROWEST, TICK};
 
 /// The view's mapping between cycles and pixels.
-pub struct View {
+pub(crate) struct View {
     /// The cycles the view counts from.
     pub origin: i64,
     /// The left edge and the width, in cycles from `origin`.
@@ -18,17 +18,17 @@ pub struct View {
 
 impl View {
     /// The pixel of `cycles` from the origin.
-    pub fn x(&self, cycles: f64) -> f32 {
+    pub(crate) fn x(&self, cycles: f64) -> f32 {
         self.left + ((cycles - self.start) / self.span * self.width) as f32
     }
 
     /// The pixel column of `cycles`, absolute.
-    pub fn column(&self, cycles: i64) -> f32 {
+    pub(crate) fn column(&self, cycles: i64) -> f32 {
         self.x((cycles - self.origin) as f64).floor()
     }
 
     /// The cycles, absolute, at pixel `x`.
-    pub fn cycles(&self, x: f32) -> i64 {
+    pub(crate) fn cycles(&self, x: f32) -> i64 {
         self.origin + (self.start + f64::from(x - self.left) / self.width * self.span).round() as i64
     }
 

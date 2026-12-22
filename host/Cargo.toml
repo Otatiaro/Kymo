@@ -16,6 +16,12 @@ version = "0.0.0"
 edition = "2024"
 license = "MIT"
 
+[workspace.lints.rust]
+unreachable_pub = "warn"
+
+[lints]
+workspace = true
+
 [features]
 # The local HTTP server of the tests that fetch URLs.
 served = []

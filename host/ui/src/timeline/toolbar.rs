@@ -167,7 +167,7 @@ fn curves_choice(ui: &mut egui::Ui, values: &mut Values) {
 }
 
 /// The theme's choices, in a menu named after the one chosen.
-pub fn theme_menu(ui: &mut egui::Ui) {
+pub(crate) fn theme_menu(ui: &mut egui::Ui) {
     let choices = [
         (egui::ThemePreference::System, "System"),
         (egui::ThemePreference::Light, "Light"),

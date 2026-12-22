@@ -420,7 +420,7 @@ fn context(meaning: &Meaning, cycles: i64) -> kymo::meaning::Context {
 }
 
 /// A loss or a suspect line, described; none for an event.
-pub fn marked(element: &Element) -> Option<String> {
+pub(super) fn marked(element: &Element) -> Option<String> {
     match *element {
         Element::Lost { from, to } => {
             let slots = counted(u64::from(to.wrapping_sub(from)), "slot", "slots");

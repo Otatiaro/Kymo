@@ -18,7 +18,7 @@ use kymo::swo::Watched;
 use kymo::target::Result;
 use std::collections::HashMap;
 
-pub struct Meaning {
+pub(crate) struct Meaning {
     pub kernel: Kernel<'static>,
     /// The closed runs, interrupts and holds already in a row.
     placed: [usize; 3],
@@ -57,7 +57,7 @@ pub struct Meaning {
 
 impl Meaning {
     /// None when the image has no kernel adapter.
-    pub fn new(catalogue: &'static Catalogue, first: u32) -> Result<Option<Self>> {
+    pub(crate) fn new(catalogue: &'static Catalogue, first: u32) -> Result<Option<Self>> {
         let kernel = Kernel::new(catalogue, first)?;
         Ok(kernel.traced().then(|| Self {
             kernel,
@@ -82,7 +82,7 @@ impl Meaning {
 
     /// Takes in `elements` from `from` on. The spans of a row close in the
     /// order they start, so each comes after those its row holds.
-    pub fn add(&mut self, elements: &[Element], from: usize) {
+    pub(crate) fn add(&mut self, elements: &[Element], from: usize) {
         let instants = self.kernel.instants.len();
         self.kernel.add(elements, from);
         by_context(&mut self.instants, &self.kernel.instants[instants..]);
@@ -106,7 +106,7 @@ impl Meaning {
     /// Takes in the exceptions the SWO traced (`kymo::meaning::exceptions`),
     /// once `elements` are all in: they replace the handlers' spans. In a
     /// trace without events, of SWO alone, the capture spans the ticks.
-    pub fn exceptions(&mut self, watched: &Watched, elements: &[Element]) {
+    pub(crate) fn exceptions(&mut self, watched: &Watched, elements: &[Element]) {
         self.kernel.exceptions(watched, elements);
         // The SWO gives some of them the handler that emitted them.
         self.instants.clear();
@@ -198,7 +198,7 @@ impl Meaning {
     }
 
     /// The colour of `task`'s runs, the idle task's grey for None.
-    pub fn task_color(&self, task: Option<usize>, palette: &Palette) -> Color32 {
+    pub(crate) fn task_color(&self, task: Option<usize>, palette: &Palette) -> Color32 {
         task.map_or(palette.idle, |task| palette.task(self.shades[task]))
     }
 
@@ -215,13 +215,13 @@ impl Meaning {
 
     /// The name shown of the subject an event field points at, by its
     /// address.
-    pub fn shown_at(&self, address: u64) -> Option<&str> {
+    pub(crate) fn shown_at(&self, address: u64) -> Option<&str> {
         shown_at(&self.named(), address)
     }
 
     /// Names the subjects again as `short` gives them, once it knows every
     /// name of the image; and the subjects to come.
-    pub fn name(&mut self, short: &names::Short) {
+    pub(crate) fn name(&mut self, short: &names::Short) {
         self.short = short.clone();
         let kernel = &self.kernel;
         self.names = names::shown(
@@ -231,7 +231,7 @@ impl Meaning {
     }
 
     /// The subjects' names in full: what the short names are taken among.
-    pub fn subject_names(&self) -> impl Iterator<Item = &str> {
+    pub(crate) fn subject_names(&self) -> impl Iterator<Item = &str> {
         let kernel = &self.kernel;
         [&kernel.tasks.list, &kernel.handlers.list, &kernel.mutexes.list]
             .into_iter()
@@ -241,7 +241,7 @@ impl Meaning {
 
     /// The names shown of the subjects by their address, as `shown_at` gives
     /// them, for what reads them away from the meaning: on another thread.
-    pub fn shown_by_address(&self) -> HashMap<u64, String> {
+    pub(crate) fn shown_by_address(&self) -> HashMap<u64, String> {
         let mut shown = HashMap::new();
         for (_, list, names) in self.named() {
             for (subject, name) in list.iter().zip(names) {
@@ -255,14 +255,14 @@ impl Meaning {
     }
 
     /// The task at `address`, if one is.
-    pub fn task_at(&self, address: u64) -> Option<usize> {
+    pub(crate) fn task_at(&self, address: u64) -> Option<usize> {
         let tasks = &self.kernel.tasks.list;
         tasks.iter().position(|task| task.address == address && address != 0)
     }
 
     /// `instances` with the names shown; see [`shorten`]. A subject of
     /// another kind, a duration's type or a curve, by its short name.
-    pub fn shorten(&self, instances: Vec<Instance>) -> (Vec<Instance>, Full) {
+    pub(crate) fn shorten(&self, instances: Vec<Instance>) -> (Vec<Instance>, Full) {
         let (mut instances, mut full) = shorten(&self.named(), instances);
         for instance in &mut instances {
             if full.contains_key(&(instance.kind, instance.subject.clone())) {
@@ -284,7 +284,7 @@ type Named<'a> = [(&'static str, &'a [Subject], &'a [String]); 3];
 
 /// The names in full, by kind and name shown; a detail's under the kind
 /// `detail`.
-pub type Full = HashMap<(&'static str, String), String>;
+pub(crate) type Full = HashMap<(&'static str, String), String>;
 
 /// The name shown of the subject at `address`; none at address 0, a
 /// subject no event field gives.
@@ -340,7 +340,7 @@ fn shorten(named: &Named, instances: Vec<Instance>) -> (Vec<Instance>, Full) {
 /// handlers' to the time they are, and the CPU row: what the load view
 /// draws (ADR-061).
 #[derive(Default)]
-pub struct Load {
+pub(crate) struct Load {
     pub cpu: Cpu,
     /// The time the handlers are known in which none runs and the task on
     /// the core is unknown: in a trace of SWO alone, all of it.
@@ -407,7 +407,7 @@ impl Load {
 /// The time ready, a place in `readies`, that a run starting at `at` ends:
 /// in `ready`, the task's, the one reaching its cycles, if its activation
 /// holds the run's start.
-pub fn before_run(readies: &[Ready], ready: Option<&Spans>, at: Edge) -> Option<usize> {
+pub(crate) fn before_run(readies: &[Ready], ready: Option<&Spans>, at: Edge) -> Option<usize> {
     let which = ready?.at(at.cycles, at.cycles)?;
     let activation = readies[which].activation;
     (activation.from.element <= at.element && at.element <= activation.to.element).then_some(which)
@@ -415,7 +415,7 @@ pub fn before_run(readies: &[Ready], ready: Option<&Spans>, at: Edge) -> Option<
 
 /// The wait for the first run of the activation that time ready `which` is
 /// part of: the activation's first time ready, when it starts with it.
-pub fn waited(readies: &[Ready], which: usize) -> Option<&Ready> {
+pub(crate) fn waited(readies: &[Ready], which: usize) -> Option<&Ready> {
     let activation = readies[which].activation;
     let first = readies[..=which]
         .iter()

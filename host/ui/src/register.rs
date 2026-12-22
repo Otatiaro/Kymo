@@ -21,7 +21,7 @@ const MIME: &str = "application/x-kymo-capture";
 const MIME_ICON: &str = "application-x-kymo-capture";
 
 /// What `--register` does, said once done.
-pub fn register() -> Result<String> {
+pub(crate) fn register() -> Result<String> {
     let exe = std::env::current_exe()?;
     platform::register(&exe.to_string_lossy())?;
     Ok(format!(
@@ -31,7 +31,7 @@ pub fn register() -> Result<String> {
 }
 
 /// What `--unregister` does, said once done.
-pub fn unregister() -> Result<String> {
+pub(crate) fn unregister() -> Result<String> {
     platform::unregister()?;
     Ok("kymo-ui opens .kcap files no more for this user".to_owned())
 }
@@ -121,7 +121,7 @@ mod platform {
         run("gtk-update-icon-cache", &["-f", "-t", &path("icons/hicolor")]);
     }
 
-    pub fn register(exe: &str) -> Result<()> {
+    pub(super) fn register(exe: &str) -> Result<()> {
         let data = data()?;
         for (path, content) in files(exe) {
             let path = data.join(path);
@@ -133,7 +133,7 @@ mod platform {
         Ok(())
     }
 
-    pub fn unregister() -> Result<()> {
+    pub(super) fn unregister() -> Result<()> {
         let data = data()?;
         for (path, _) in files("") {
             match std::fs::remove_file(data.join(path)) {
@@ -252,7 +252,7 @@ mod platform {
         };
     }
 
-    pub fn register(exe: &str) -> Result<()> {
+    pub(super) fn register(exe: &str) -> Result<()> {
         set(PROG_ID, "", "Kymo capture")?;
         set(&format!(r"{PROG_ID}\DefaultIcon"), "", &format!("\"{exe}\",0"))?;
         set(
@@ -266,7 +266,7 @@ mod platform {
         Ok(())
     }
 
-    pub fn unregister() -> Result<()> {
+    pub(super) fn unregister() -> Result<()> {
         delete(PROG_ID)?;
         if get(".kcap").as_deref() == Some(PROG_ID) {
             delete(".kcap")?;
@@ -282,11 +282,11 @@ mod platform {
 mod platform {
     use kymo::target::Result;
 
-    pub fn register(_: &str) -> Result<()> {
+    pub(super) fn register(_: &str) -> Result<()> {
         Err("--register is for Windows and Linux".into())
     }
 
-    pub fn unregister() -> Result<()> {
+    pub(super) fn unregister() -> Result<()> {
         Err("--unregister is for Windows and Linux".into())
     }
 }

@@ -15,7 +15,7 @@ use kymo::meaning::{Edge, Interrupt, Run, Span};
 
 /// What a piece of the band shows.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Held {
+pub(crate) enum Held {
     Task(usize),
     /// The innermost handler open, and what it interrupts.
     Handler {
@@ -28,7 +28,7 @@ pub enum Held {
 /// What a handler interrupts: the handler it nests in, or the task on the
 /// core (the idle task for none), or what a loss hides.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Under {
+pub(crate) enum Under {
     Handler(usize),
     Task(Option<usize>),
     Unknown,
@@ -39,7 +39,7 @@ pub enum Under {
 /// at the end of the capture or not. The time unknown starts at the loss
 /// before it, or at the capture's first event, not lost.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Piece {
+pub(crate) struct Piece {
     pub from: i64,
     pub to: i64,
     pub held: Held,
@@ -49,14 +49,14 @@ pub struct Piece {
 
 /// A layer of the band, in the order they are painted.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Layer {
+pub(crate) enum Layer {
     Unknown,
     Task(usize),
     Handlers,
 }
 
 #[derive(Default)]
-pub struct Band {
+pub(crate) struct Band {
     pub pieces: Vec<Piece>,
     unknown: Spans,
     /// By task.
@@ -68,7 +68,7 @@ impl Band {
     /// The band of `runs` and `interrupts`, each with whether it is still
     /// open, its span then ended at the last event; the capture's first
     /// event and its last at `bounds`.
-    pub fn of(runs: &[(Run, bool)], interrupts: &[(Interrupt, bool)], bounds: Option<(Edge, Edge)>) -> Band {
+    pub(crate) fn of(runs: &[(Run, bool)], interrupts: &[(Interrupt, bool)], bounds: Option<(Edge, Edge)>) -> Band {
         let mut runs = runs.to_vec();
         runs.sort_by_key(|(run, _)| run.span.from.cycles);
         let mut pieces = innermost(&runs, interrupts);
@@ -139,7 +139,7 @@ impl Band {
     }
 
     /// The layers, in the order they are painted.
-    pub fn layers(&self) -> impl DoubleEndedIterator<Item = (Layer, &Spans)> {
+    pub(crate) fn layers(&self) -> impl DoubleEndedIterator<Item = (Layer, &Spans)> {
         std::iter::once((Layer::Unknown, &self.unknown))
             .chain(
                 self.tasks
@@ -152,7 +152,7 @@ impl Band {
 
     /// The piece shown at pixel column `x` of `view`: of the last layer
     /// painted there, the piece whose columns hold `x`.
-    pub fn at(&self, view: &View, x: f32) -> Option<&Piece> {
+    pub(crate) fn at(&self, view: &View, x: f32) -> Option<&Piece> {
         self.layers()
             .rev()
             .find_map(|(_, spans)| spans.at_column(view, x))
@@ -160,7 +160,7 @@ impl Band {
     }
 
     /// The most pieces a layer shows in `view`.
-    pub fn busiest(&self, view: &View) -> usize {
+    pub(crate) fn busiest(&self, view: &View) -> usize {
         self.layers()
             .map(|(_, spans)| spans.count(view))
             .max()

@@ -12,7 +12,7 @@ use windows_sys::Win32::System::Console::{
 /// Attaches to the console of the process that started kymo-ui, if it has
 /// one and one of kymo-ui's outputs goes nowhere: that one then writes
 /// there, a redirected one still where it goes.
-pub fn attach() {
+pub(crate) fn attach() {
     // SAFETY: plain calls on the process's own standard handles; a failure
     // leaves the outputs where they were.
     unsafe {

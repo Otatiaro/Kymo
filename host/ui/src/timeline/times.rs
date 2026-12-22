@@ -3,7 +3,7 @@
 
 /// `value` with `decimals` decimals, the digits of its integer part and of
 /// its decimals grouped by three, from the point, with a space.
-pub fn grouped(value: f64, decimals: usize) -> String {
+pub(crate) fn grouped(value: f64, decimals: usize) -> String {
     let text = format!("{:.decimals$}", value + 0.0);
     let (sign, text) = match text.strip_prefix('-') {
         Some(text) => ("-", text),
@@ -31,7 +31,7 @@ pub fn grouped(value: f64, decimals: usize) -> String {
 
 /// A time, `cycles` from the origin: in seconds to the nanosecond when the
 /// frequency `hz` is known, else in cycles.
-pub fn time(cycles: f64, hz: Option<f64>) -> String {
+pub(super) fn time(cycles: f64, hz: Option<f64>) -> String {
     match hz {
         Some(hz) => format!("{} s", grouped(cycles / hz, 9)),
         None => format!("{} cycles", grouped(cycles.round(), 0)),
@@ -40,7 +40,7 @@ pub fn time(cycles: f64, hz: Option<f64>) -> String {
 
 /// A duration of `cycles`, in the unit that keeps it under a thousand, to
 /// three decimals; in cycles when the frequency `hz` is not known.
-pub fn short(cycles: i64, hz: Option<f64>) -> String {
+pub(super) fn short(cycles: i64, hz: Option<f64>) -> String {
     let Some(hz) = hz else {
         return format!("{} cycles", grouped(cycles as f64, 0));
     };
@@ -52,7 +52,7 @@ pub fn short(cycles: i64, hz: Option<f64>) -> String {
 
 /// The unit of a duration of `seconds`, and its symbol: the largest that
 /// keeps it at least one once rounded to three decimals.
-pub fn unit(seconds: f64) -> (f64, &'static str) {
+fn unit(seconds: f64) -> (f64, &'static str) {
     // 999.9995 of the unit below rounds to 1000.000 of it: half a
     // thousandth of that unit short of one of this one.
     let at_least = |unit: f64| seconds / unit >= 1.0 - 5e-7;

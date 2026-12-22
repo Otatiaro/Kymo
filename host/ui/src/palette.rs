@@ -6,7 +6,7 @@ use eframe::egui::{Color32, CornerRadius, Stroke, Theme, Visuals};
 
 /// The colours the timeline draws its data with.
 #[derive(Clone, Copy, Debug)]
-pub struct Palette {
+pub(crate) struct Palette {
     /// The rows of event types, the durations and the curves.
     pub event: Color32,
     /// An application event's flag, over a task's or a handler's row: the
@@ -43,19 +43,19 @@ pub struct Palette {
 
 /// A task's place in the palette's `tasks`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Shade(usize);
+pub(crate) struct Shade(usize);
 
 /// The tries of a hash chain before a task takes the first shade free.
 const TRIES: usize = 64;
 
 impl Shade {
-    pub const COUNT: usize = 16;
+    const COUNT: usize = 16;
 
     /// The shade of the task named `name` in full, the shades `taken` by
     /// the tasks before it: the one FNV-1a of the name picks, else the hash
     /// hashed again until a free one, else the first free one; with none
     /// free, the name's.
-    pub fn of(name: &str, taken: &[Self]) -> Self {
+    pub(crate) fn of(name: &str, taken: &[Self]) -> Self {
         let mut hash = fnv1a(name.as_bytes());
         let own = Self::from(hash);
         for _ in 0..TRIES {
@@ -76,7 +76,7 @@ impl Shade {
 }
 
 /// FNV-1a, 64 bits: the same across runs and platforms.
-pub fn fnv1a(bytes: &[u8]) -> u64 {
+pub(crate) fn fnv1a(bytes: &[u8]) -> u64 {
     bytes.iter().fold(0xcbf2_9ce4_8422_2325, |hash, &byte| {
         (hash ^ u64::from(byte)).wrapping_mul(0x0000_0100_0000_01b3)
     })
@@ -158,23 +158,23 @@ const DARK: Palette = Palette {
 
 /// The opacity of a suspect line's band over the rows: the data stays
 /// readable through it.
-pub const BAND: f32 = 0.15;
+pub(crate) const BAND: f32 = 0.15;
 
 impl Palette {
     /// The palette of the theme `visuals` are of.
-    pub fn of(visuals: &Visuals) -> Self {
+    pub(crate) fn of(visuals: &Visuals) -> Self {
         if visuals.dark_mode { DARK } else { LIGHT }
     }
 
     /// The colour of a task of shade `shade`.
-    pub fn task(&self, shade: Shade) -> Color32 {
+    pub(crate) fn task(&self, shade: Shade) -> Color32 {
         self.tasks[shade.0]
     }
 }
 
 /// egui's visuals for `theme`: the backgrounds, text, grid and widgets the
 /// palette is chosen against.
-pub fn visuals(theme: Theme) -> Visuals {
+pub(crate) fn visuals(theme: Theme) -> Visuals {
     let (mut visuals, background, stripe, extreme, grid, text, weak) = match theme {
         Theme::Dark => (
             Visuals::dark(),

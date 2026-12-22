@@ -14,7 +14,7 @@ pub(super) struct Words {
 
 impl Words {
     /// Reads the words of `text`, which `self.text` becomes.
-    pub fn set(&mut self, text: &str) {
+    pub(super) fn set(&mut self, text: &str) {
         text.clone_into(&mut self.text);
         self.read();
     }
@@ -24,7 +24,7 @@ impl Words {
     /// each word after `+` of `before` is in one of `self`'s; each word after
     /// `-` of `before` holds one of `self`'s. Then the lines `before` kept
     /// are enough to filter again.
-    pub fn narrows(&self, before: &Words) -> bool {
+    pub(super) fn narrows(&self, before: &Words) -> bool {
         let holds = |longer: &String, shorter: &String| longer.contains(shorter.as_str());
         let some = before.some.is_empty()
             || (!self.some.is_empty()
@@ -44,7 +44,7 @@ impl Words {
     }
 
     /// Reads the words of `self.text`, after it was typed in.
-    pub fn read(&mut self) {
+    pub(super) fn read(&mut self) {
         self.read.clone_from(&self.text);
         self.some.clear();
         self.wanted.clear();
@@ -62,17 +62,17 @@ impl Words {
     }
 
     /// Whether a word after `-` leaves out what holds it.
-    pub fn excludes(&self) -> bool {
+    pub(super) fn excludes(&self) -> bool {
         !self.unwanted.is_empty()
     }
 
     /// Whether a word leaves a type out.
-    pub fn active(&self) -> bool {
+    pub(super) fn active(&self) -> bool {
         !self.some.is_empty() || !self.wanted.is_empty() || !self.unwanted.is_empty()
     }
 
     /// Whether the type named `name` in full stays.
-    pub fn keeps(&self, name: &str) -> bool {
+    pub(super) fn keeps(&self, name: &str) -> bool {
         let name = name.to_lowercase();
         let has = |word: &String| name.contains(word.as_str());
         (self.some.is_empty() || self.some.iter().any(has))

@@ -22,14 +22,14 @@ const RECENTS: &str = "recent captures";
 
 /// Reads an image's ELF: its bytes, what errors call it, and the SVD file
 /// that names its interrupts.
-pub type Parse = fn(&[u8], &str, Option<&Path>) -> Result<Catalogue>;
+type Parse = fn(&[u8], &str, Option<&Path>) -> Result<Catalogue>;
 
 /// Where the timeline's state is saved, none in tests.
-pub type Store<'a> = Option<&'a mut (dyn eframe::Storage + 'static)>;
+type Store<'a> = Option<&'a mut (dyn eframe::Storage + 'static)>;
 
 /// What the command line sets for every capture opened.
 #[derive(Clone, Default)]
-pub struct Options {
+pub(crate) struct Options {
     pub clock: Option<u64>,
     pub svd: Option<PathBuf>,
     pub measure: bool,
@@ -38,7 +38,7 @@ pub struct Options {
     pub background: bool,
 }
 
-pub struct App {
+pub(crate) struct App {
     options: Options,
     parse: Parse,
     shown: Shown,
@@ -191,7 +191,7 @@ impl Reader {
 }
 
 impl App {
-    pub fn new(options: Options, parse: Parse) -> Self {
+    pub(crate) fn new(options: Options, parse: Parse) -> Self {
         Self {
             options,
             parse,
@@ -210,7 +210,7 @@ impl App {
 
     /// Restores the recent captures, after those opened already, and the
     /// timeline's state, from what `saved` gives by key.
-    pub fn restore(&mut self, saved: impl Fn(&str) -> Option<String>) {
+    pub(crate) fn restore(&mut self, saved: impl Fn(&str) -> Option<String>) {
         if let Some(recent) = saved(RECENTS) {
             for place in recent.lines().filter(|line| !line.is_empty()) {
                 if !self.recent.iter().any(|recent| recent == place) {
@@ -226,7 +226,7 @@ impl App {
 
     /// Shows the curves `names` on the timeline shown, or on the one loading
     /// once it shows; an error names the first its image does not declare.
-    pub fn choose(&mut self, names: &[String]) -> Result<()> {
+    pub(crate) fn choose(&mut self, names: &[String]) -> Result<()> {
         match &mut self.shown {
             _ if self.loading.is_some() => {
                 self.values = names.to_vec();
@@ -240,7 +240,7 @@ impl App {
 
     /// Opens the timeline shown where `goto` says, or the one loading or
     /// waiting for its ELF once it shows; an error says why it cannot.
-    pub fn go(&mut self, goto: Goto) -> Result<()> {
+    pub(crate) fn go(&mut self, goto: Goto) -> Result<()> {
         match &mut self.shown {
             _ if self.loading.is_some() => {
                 self.goto = Some(goto);
@@ -268,7 +268,7 @@ impl App {
     /// `elf`, else the one it holds or names; one whose ELF is not found
     /// waits for it. The timeline shown is saved to and the new one restored
     /// from `storage`.
-    pub fn open(&mut self, place: &str, elf: Option<&str>, storage: Store<'_>) -> Result<()> {
+    pub(crate) fn open(&mut self, place: &str, elf: Option<&str>, storage: Store<'_>) -> Result<()> {
         let loaded = self.reader().prepare(place, elf)?;
         self.loaded(place, loaded, storage);
         Ok(())
@@ -277,7 +277,7 @@ impl App {
     /// Opens the capture at `place` as `open` does, on a thread of its own
     /// when the options say so: the window shows its progress meanwhile, and
     /// the capture once read.
-    pub fn open_later(&mut self, place: &str, elf: Option<&str>, storage: Store<'_>) -> Result<()> {
+    pub(crate) fn open_later(&mut self, place: &str, elf: Option<&str>, storage: Store<'_>) -> Result<()> {
         if !self.options.background {
             return self.open(place, elf, storage);
         }
@@ -444,7 +444,7 @@ impl App {
     }
 
     /// Shows the error of `result`, if any.
-    pub fn attempt<T>(&mut self, result: Result<T>) {
+    pub(crate) fn attempt<T>(&mut self, result: Result<T>) {
         if let Err(error) = result {
             self.error = Some(error.to_string());
         }

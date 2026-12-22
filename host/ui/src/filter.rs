@@ -26,7 +26,7 @@ struct Node {
 }
 
 #[derive(Default)]
-pub struct Filter {
+pub(crate) struct Filter {
     /// Depth first, each namespace's nested ones in order after it.
     nodes: Vec<Node>,
     /// The namespaces unticked, those with members only.
@@ -39,7 +39,7 @@ pub struct Filter {
 impl Filter {
     /// The tree of `namespaces`, as `names::namespace` gives them, and of the
     /// namespaces they nest in; all ticked.
-    pub fn new<'a>(namespaces: impl IntoIterator<Item = &'a str>) -> Self {
+    pub(crate) fn new<'a>(namespaces: impl IntoIterator<Item = &'a str>) -> Self {
         let members: BTreeSet<Vec<&str>> = namespaces
             .into_iter()
             .map(|path| {
@@ -83,16 +83,16 @@ impl Filter {
     }
 
     /// Whether the namespace `path` is ticked; one the tree lacks is.
-    pub fn shown(&self, path: &str) -> bool {
+    pub(crate) fn shown(&self, path: &str) -> bool {
         !self.hidden.contains(path)
     }
 
     /// Whether anything is unticked.
-    pub fn active(&self) -> bool {
+    pub(crate) fn active(&self) -> bool {
         !self.hidden.is_empty()
     }
 
-    pub fn generation(&self) -> u64 {
+    pub(crate) fn generation(&self) -> u64 {
         self.generation
     }
 
@@ -118,12 +118,12 @@ impl Filter {
 
     /// A click on node `n`'s box: unticks its subtree when all ticked, else
     /// ticks it.
-    pub fn toggle(&mut self, n: usize) {
+    pub(crate) fn toggle(&mut self, n: usize) {
         self.set(n, self.state(n) != Some(true));
     }
 
     /// Ticks node `n` and its subtree, and unticks every other node.
-    pub fn isolate(&mut self, n: usize) {
+    fn isolate(&mut self, n: usize) {
         self.hidden = self
             .nodes
             .iter()
@@ -134,26 +134,26 @@ impl Filter {
     }
 
     /// Ticks every node.
-    pub fn all(&mut self) {
+    fn all(&mut self) {
         self.hidden.clear();
         self.generation += 1;
     }
 
     /// The node of the namespace `path`.
     #[cfg(test)]
-    pub fn node(&self, path: &str) -> Option<usize> {
+    pub(crate) fn node(&self, path: &str) -> Option<usize> {
         self.nodes.iter().position(|node| node.path == path)
     }
 
     /// The namespaces unticked, a line each, to be restored.
-    pub fn saved(&self) -> String {
+    pub(crate) fn saved(&self) -> String {
         let line = |path: &String| if path.is_empty() { SAVED_GLOBAL } else { path.as_str() }.to_owned();
         self.hidden.iter().map(line).collect::<Vec<_>>().join("\n")
     }
 
     /// Unticks the namespaces `saved` gives, those the tree has with members;
     /// the others are forgotten.
-    pub fn restore(&mut self, saved: &str) {
+    pub(crate) fn restore(&mut self, saved: &str) {
         self.hidden = saved
             .lines()
             .map(|line| if line == SAVED_GLOBAL { "" } else { line })
@@ -164,7 +164,7 @@ impl Filter {
     }
 
     /// The tree, a box per node, each with a button to show it alone.
-    pub fn show(&mut self, ui: &mut egui::Ui) {
+    pub(crate) fn show(&mut self, ui: &mut egui::Ui) {
         ui.horizontal(|ui| {
             ui.strong("Namespaces");
             if ui
