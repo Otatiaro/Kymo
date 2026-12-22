@@ -60,11 +60,6 @@ add_executable(kymo_opsy_levels
 opsy_qemu_image(kymo_opsy_levels)
 target_compile_options(kymo_opsy_levels PRIVATE -g ${OPSY_OPTIMISATION})
 target_include_directories(kymo_opsy_levels BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/levels ${KYMO_OPSY_DIR}/tests/qemu ${kymo_include})
-get_directory_property(levels_machine DIRECTORY ${KYMO_OPSY_DIR}/tests/qemu DEFINITION OPSY_QEMU_MACHINE)
-add_test(NAME kymo_opsy_levels_${OPSY_TARGET}
-	COMMAND ${CMAKE_COMMAND} -DQEMU_MACHINE=${levels_machine} -DIMAGE=$<TARGET_FILE:kymo_opsy_levels>
-		-P ${KYMO_OPSY_DIR}/tests/qemu/run_qemu.cmake)
-set_tests_properties(kymo_opsy_levels_${OPSY_TARGET} PROPERTIES TIMEOUT 120)
 
 # The adapter's events read back from the ring, as a case of OpSy's suite.
 target_sources(opsy_qemu_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/ring_check.cpp)
@@ -125,8 +120,14 @@ else()
 	add_test(NAME opsy_hooked_${OPSY_TARGET} COMMAND ${KYMO_HOST} events $<TARGET_FILE:opsy_qemu_tests>)
 	set_tests_properties(opsy_hooked_${OPSY_TARGET} PROPERTIES FAIL_REGULAR_EXPRESSION "warning:")
 
-	# The call levels image recorded by the host, each fault's probable callers
-	# named by kymo decode --meaning (levels/levels.py).
+	# The call levels image's own verdict, at the pace OpSy's suite runs; then
+	# the image recorded by the host, each fault's probable callers named by
+	# kymo decode --meaning (levels/levels.py).
+	add_test(NAME kymo_opsy_levels_${OPSY_TARGET}
+		COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../../tests/run_qemu.py
+			--qemu ${KYMO_QEMU} --machine ${machine}
+			--image $<TARGET_FILE:kymo_opsy_levels> --icount-shift 5)
+	set_tests_properties(kymo_opsy_levels_${OPSY_TARGET} PROPERTIES TIMEOUT 120)
 	add_test(NAME kymo_opsy_levels_host_${OPSY_TARGET}
 		COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/levels/levels.py
 			--qemu ${KYMO_QEMU} --machine ${machine}

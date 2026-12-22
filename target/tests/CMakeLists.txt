@@ -630,7 +630,6 @@ endforeach()
 # The builds that ship: -Os and -O2, not the debug build. Clang's builds
 # (cmake/arm-none-eabi-clang.cmake) have no record: they hold the
 # application's events at the cost of the plain emit, nothing more.
-set(KYMO_COST_TOLERANCE 2 CACHE STRING "Instructions a case may cost over its record")
 foreach(cpu ${KYMO_CPUS})
 	foreach(level Os O2)
 		set(record --expected ${CMAKE_CURRENT_SOURCE_DIR}/cost/cost-${cpu}-${level}.json)
@@ -645,7 +644,6 @@ foreach(cpu ${KYMO_CPUS})
 			--nm ${KYMO_NM} --size ${KYMO_SIZE}
 			--image $<TARGET_FILE:cost-${cpu}-${level}>
 			--baseline $<TARGET_FILE:cost-baseline-${cpu}-${level}>
-			${record}
-			--tolerance ${KYMO_COST_TOLERANCE})
+			${record})
 	endforeach()
 endforeach()

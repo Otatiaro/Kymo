@@ -19,6 +19,9 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from run_qemu import passed_output  # noqa: E402
+
 TIMEOUT_SECONDS = 60
 SLOTS = 16  # ring_slots of the test images (test_trace.hpp)
 
@@ -38,14 +41,7 @@ def main() -> int:
     parser.add_argument("--host", required=True)
     args = parser.parse_args()
 
-    target = subprocess.run(
-        [args.qemu, "-machine", args.machine, "-kernel", args.image, "-nographic",
-         "-semihosting-config", "enable=on,target=native", "-monitor", "none", "-serial", "none"],
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=TIMEOUT_SECONDS)
-    if target.returncode != 0 or "RESULT: PASS" not in target.stdout:
-        print(target.stdout)
-        print("the image did not run to its end")
-        return 1
+    output = passed_output(args.qemu, args.machine, args.image)
 
     owner: dict[int, int] = {}  # physical slot -> index of the event that last took it
     lines: dict[int, str] = {}
@@ -53,7 +49,7 @@ def main() -> int:
     write_index = 0
     copies: dict[str, Copy] = {}
     live = None
-    for line in target.stdout.splitlines():
+    for line in output.splitlines():
         if line.startswith("emitted "):
             _, index, count, expected = line.split(" ", 3)
             index, count = int(index), int(count)
@@ -74,7 +70,7 @@ def main() -> int:
         elif line.startswith("live "):
             live.bytes = bytes.fromhex(line.split()[1])
     if set(copies) != {"stopped", "live"} or not all(copy.bytes for copy in copies.values()):
-        print(target.stdout)
+        print(output)
         print("the image did not report both copies")
         return 1
 
