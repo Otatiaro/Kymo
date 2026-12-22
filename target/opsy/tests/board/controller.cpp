@@ -8,8 +8,8 @@
  * runs a cycle, a duration `cycle`, and marks it done. When the next tick
  * finds the cycle not done, the handler emits an `alarm`.
  *
- * A cycle ends about five eighths of a period after its tick, the tick's
- * handler and the switch to the controller included. TIM3 interrupts every 50
+ * A cycle ends within its period, but not with a burst on top, whatever the
+ * kernel adds to its work, with NDEBUG or without. TIM3 interrupts every 50
  * periods and 368 cycles: its handler, the link's, copies a burst for about
  * 380 µs. Its phase in the period moves by 368 cycles each time: a run of
  * bursts lands in the cycle, preempts it past the next tick, and raises the
@@ -18,9 +18,6 @@
  *
  * `logger`, the lower task, works for about a quarter of a period, then
  * sleeps for 3 ms.
- *
- * Built without NDEBUG: the idle task spins on NOP, and the probe can read
- * the ring while nothing runs.
  */
 
 #include "qemu_test.hpp"
@@ -55,7 +52,7 @@ constexpr std::uint32_t link_irq = 46;  ///< TIM3
 constexpr std::uint32_t core_clock = 8'000'000;
 constexpr std::uint32_t period_cycles = core_clock / 1000;
 
-constexpr std::uint32_t cycle_work = 3600;  ///< cycles of a cycle's own work
+constexpr std::uint32_t cycle_work = 4600;  ///< cycles of a cycle's own work
 constexpr std::uint32_t burst_work = 3000;  ///< cycles the link's handler takes
 constexpr std::uint32_t logger_work = 2000; ///< cycles of the logger's work
 /// TIM3 counts every 8 cycles: 50046 counts are 50 periods and 368 cycles.
