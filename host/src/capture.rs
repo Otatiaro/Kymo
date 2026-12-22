@@ -342,6 +342,9 @@ pub fn read(bytes: &[u8]) -> Result<Capture<'_>> {
             });
         };
         match record {
+            Record::Event { index, slots: [] } => {
+                return Err(format!("event {index} has no slot in the capture").into());
+            }
             Record::Event { index, slots } => {
                 next = index.wrapping_add((slots.len() / SLOT_BYTES) as u32);
             }
