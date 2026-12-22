@@ -6,12 +6,16 @@
 Runs the image under QEMU, which reports each event's id, name, size and
 fields as the compiler laid them out (layout.cpp), then `kymo events` on the
 same image. Both must list the same events, each with the same id, size and
-fields, in the same order.
+fields, in the same order, and at least one event.
 """
 
 import argparse
+import os
 import subprocess
 import sys
+
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from run_qemu import passed_output  # noqa: E402
 
 TIMEOUT_SECONDS = 60
 
@@ -28,14 +32,7 @@ def main() -> int:
     parser.add_argument("--host", required=True)
     args = parser.parse_args()
 
-    target = subprocess.run(
-        [args.qemu, "-machine", args.machine, "-kernel", args.image, "-nographic",
-         "-semihosting-config", "enable=on,target=native", "-monitor", "none", "-serial", "none"],
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=TIMEOUT_SECONDS)
-    if target.returncode != 0 or "RESULT: PASS" not in target.stdout:
-        print(target.stdout)
-        print("the image did not run to its end")
-        return 1
+    output = passed_output(args.qemu, args.machine, args.image)
 
     host = subprocess.run([args.host, "events", args.image],
                           stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=TIMEOUT_SECONDS)
@@ -44,8 +41,11 @@ def main() -> int:
         print("kymo events failed")
         return 1
 
-    expected = sorted_by_id(catalogue(target.stdout))
+    expected = sorted_by_id(catalogue(output))
     found = catalogue(host.stdout)
+    if not expected or not found:
+        print(f"{'kymo events' if expected else 'the image'} lists no event")
+        return 1
     if expected == found:
         print("\n".join(found))
         print(f"{sum(line.startswith('event ') for line in found)} events: the DWARF agrees with the target")

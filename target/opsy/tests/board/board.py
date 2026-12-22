@@ -305,7 +305,7 @@ def ring_anchor_offset(image: str) -> int:
             if size is None or slot_size is None or count is None:
                 raise ValueError("the ring's DWARF lacks a size, the slot's size, or the slot count")
             if members["slots"] + count * slot_size.value != size.value:
-                raise ValueError(f"the ring's DWARF does not fit: {members['slots']} + {count.value} * "
+                raise ValueError(f"the ring's DWARF does not fit: {members['slots']} + {count} * "
                                  f"{slot_size.value} != {size.value}")
             return members["slots"] + words
     raise ValueError(f"no kymo::ring in {image}")
