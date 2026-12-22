@@ -53,7 +53,7 @@ function(kymo_test name)
 	endif()
 endfunction()
 
-# A test that compiles a source, C++17 with every warning an error, and passes
+# A test that compiles a source, in the build's C++ with every warning an error, and passes
 # if it compiles or, given the error it must be refused with, a regular
 # expression, if GCC gives that error ("" for none):
 #   kymo_compile_test(<name> <cpu> <source> <error> [<options>...])
@@ -66,7 +66,7 @@ function(kymo_compile_test name cpu source error)
 		return()
 	endif()
 	add_test(NAME ${name}
-		COMMAND ${CMAKE_CXX_COMPILER} -std=c++17 -mcpu=${cpu} -mthumb -fsyntax-only -Wall -Wextra -Werror
+		COMMAND ${CMAKE_CXX_COMPILER} -std=c++${CMAKE_CXX_STANDARD} -mcpu=${cpu} -mthumb -fsyntax-only -Wall -Wextra -Werror
 			-I ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/../include ${ARGN} ${CMAKE_CURRENT_SOURCE_DIR}/${source})
 	if(error)
 		set_tests_properties(${name} PROPERTIES PASS_REGULAR_EXPRESSION "${error}")
