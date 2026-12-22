@@ -5,7 +5,7 @@ cmake_minimum_required(VERSION 3.25)
 # ARM_CM33_NTZ), recorded by the host and checked (trace/trace.py):
 #   cmake -S target/freertos/tests -B build/freertos -G Ninja \
 #         -DCMAKE_TOOLCHAIN_FILE=$PWD/target/cmake/arm-none-eabi.cmake \
-#         -DKYMO_FREERTOS_DIR=<FreeRTOS-Kernel's sources>
+#         -DKYMO_FREERTOS_DIR=<FreeRTOS-Kernel's sources> -DKYMO_OPSY_DIR=<OpSy's>
 #   cmake --build build/freertos && ctest --test-dir build/freertos
 project(kymo_freertos_tests C CXX)
 enable_testing()
@@ -21,6 +21,8 @@ set(KYMO_FREERTOS_DIR "" CACHE PATH "FreeRTOS-Kernel's sources, at the commit th
 if(NOT EXISTS "${KYMO_FREERTOS_DIR}/tasks.c")
 	message(FATAL_ERROR "KYMO_FREERTOS_DIR must name FreeRTOS-Kernel's sources (no tasks.c in '${KYMO_FREERTOS_DIR}')")
 endif()
+
+set(KYMO_OPSY_DIR KYMO_OPSY_DIR-NOTFOUND CACHE PATH "OpSy's sources, for its bench/profile.py")
 
 set(target_dir ${CMAKE_CURRENT_SOURCE_DIR}/../..)
 set_property(SOURCE ${kymo_qemu_dir}/startup.cpp fault/fault.cpp APPEND PROPERTY COMPILE_OPTIONS -fno-access-control)
@@ -96,7 +98,14 @@ foreach(cpu cortex-m4 cortex-m33)
 
 	# The cost bench, untraced and traced: bench/bench.cpp, on kernels of
 	# their own built with KYMO_BENCH, which leaves the assertions out.
+	# What tracing adds to each path is held against its record.
 	kymo_freertos_bench(freertos-bench-${cpu} ${cpu} ${script_${cpu}} "KYMO_BENCH")
+	string(REPLACE "cortex-" "" core ${cpu})
+	kymo_test(freertos-overhead-${cpu} ${Python3_EXECUTABLE} ${target_dir}/tests/overhead.py
+		--profile ${KYMO_OPSY_DIR}/tests/qemu/bench/profile.py
+		--qemu ${KYMO_QEMU} --machine ${machine_${cpu}} --nm ${CMAKE_NM}
+		--plain $<TARGET_FILE:freertos-bench-${cpu}-untraced> --traced $<TARGET_FILE:freertos-bench-${cpu}-traced>
+		--expected ${CMAKE_CURRENT_SOURCE_DIR}/bench/overhead-${core}.json)
 
 	# The fault event and its call levels: fault/fault.cpp checks what the
 	# adapter wrote to the ring, so only QEMU runs it.

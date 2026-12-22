@@ -35,13 +35,13 @@ function(kymo_link_image image script)
 endfunction()
 
 # A test that runs a command. When a tool among its arguments was not found,
-# its value is <variable>-NOTFOUND: the test is registered all the same, and
+# its value is <variable>-NOTFOUND, or a path under it: the test is registered all the same, and
 # fails naming the variable.
 #   kymo_test(<name> <command> <arguments>...)
 function(kymo_test name)
 	set(missing "")
 	foreach(argument IN LISTS ARGN)
-		if(argument MATCHES "([A-Za-z0-9_]+)-NOTFOUND$")
+		if(argument MATCHES "([A-Za-z0-9_]+)-NOTFOUND(/|$)")
 			string(APPEND missing " ${CMAKE_MATCH_1}")
 		endif()
 	endforeach()

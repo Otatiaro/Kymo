@@ -2,7 +2,7 @@
 """What tracing adds to each path of a bench, held against the record.
 
 Runs OpSy's bench/profile.py on the bench image built without Kymo and on the
-one built with the adapter: OpSy's bench with bench/opsy_hooks.hpp here, or
+one built with the adapter: OpSy's bench with opsy/tests/bench/opsy_hooks.hpp, or
 target/freertos/tests/bench/bench.cpp untraced and traced. It takes, for
 each scenario, the instructions the traced image executes beyond the plain one.
 That is the adapter's cost on the path: the events it emits, times what each
@@ -12,8 +12,8 @@ the tolerance fails, which an extra event on the path or a dearer emit does,
 and so does a drop, so that the record follows the gain.
 
     overhead.py --profile <OpSy>/tests/qemu/bench/profile.py --machine mps2-an505
-                --plain build-plain/opsy_qemu_bench.elf
-                --traced build-traced/opsy/opsy_qemu_bench.elf
+                --plain build/opsy-m33/opsy_bench_plain.elf
+                --traced build/opsy-m33/opsy/opsy_qemu_bench.elf
                 --expected target/opsy/tests/bench/overhead-m33.json
                 [--tolerance 10] [--json out.json] [--qemu ...] [--nm ...]
 """

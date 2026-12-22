@@ -33,8 +33,7 @@ endforeach()
 target_include_directories(opsy_qemu_faults BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/faults ${kymo_include})
 
 # The bench, traced: its markers and the adapter's events together, ahead of
-# OpSy's own bench hooks. bench/overhead.py then holds what tracing adds to
-# each path against its record.
+# OpSy's own bench hooks.
 target_include_directories(opsy_qemu_bench BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/bench ${kymo_include})
 
 # An image of Kymo's own on OpSy, built as OpSy builds those of its suite:
@@ -118,6 +117,23 @@ set_tests_properties(kymo_opsy_levels_${OPSY_TARGET} PROPERTIES TIMEOUT 120)
 kymo_test(kymo_opsy_levels_host_${OPSY_TARGET} ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/levels/levels.py
 	--qemu ${KYMO_QEMU} --machine ${machine}
 	--image $<TARGET_FILE:kymo_opsy_levels> --host ${KYMO_HOST})
+
+# What tracing adds to each path of OpSy's bench, against its record: the
+# bench with OpSy's own hooks and the traced one. The records are of the build
+# that ships, in the configuration of OpSy's baseline: no such test in another.
+kymo_opsy_image(opsy_bench_plain ${KYMO_OPSY_DIR}/tests/qemu/bench
+	${KYMO_OPSY_DIR}/scheduler.cpp
+	${KYMO_OPSY_DIR}/tests/qemu/startup.cpp
+	${KYMO_OPSY_DIR}/tests/qemu/bench/bench.cpp)
+if(OPSY_OPTIMISATION STREQUAL "-Os;-DNDEBUG")
+	kymo_test(opsy_overhead_${OPSY_TARGET} ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../../tests/overhead.py
+		--profile ${KYMO_OPSY_DIR}/tests/qemu/bench/profile.py
+		--qemu ${KYMO_QEMU} --machine ${machine} --nm ${CMAKE_NM}
+		--plain $<TARGET_FILE:opsy_bench_plain> --traced $<TARGET_FILE:opsy_qemu_bench>
+		--expected ${CMAKE_CURRENT_SOURCE_DIR}/bench/overhead-${OPSY_TARGET}.json)
+else()
+	message(STATUS "opsy_overhead_${OPSY_TARGET} not registered: its record is of -DOPSY_OPTIMISATION=-Os;-DNDEBUG")
+endif()
 
 # The programs of a NUCLEO-H563ZI, a Cortex-M33 (board/). Built in every m33
 # tree, so that they keep compiling; recorded through the board's ST-Link and
