@@ -17,10 +17,11 @@ namespace app
 class box
 {
 public:
-	std::uint32_t opened = 0;
+	void open() { ++opened; }
 	constexpr auto& channel() { return events; }
 
 private:
+	std::uint32_t opened = 0;
 	kymo::ring<ring_slots> events;
 };
 
@@ -29,7 +30,7 @@ struct header
 {
 	std::uint32_t version = 1;
 };
-struct derived : header, box
+struct derived : header, box // NOLINT(misc-multiple-inheritance): what puts the ring's class past the start
 {
 };
 

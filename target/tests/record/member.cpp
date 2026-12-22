@@ -3,6 +3,7 @@
  * @brief   record.cpp's events, written to rings that are members of static
  *          objects (member.hpp), for the host to record each by its name.
  */
+#include "events.hpp"
 #include "member.hpp"
 #include "../qemu/qemu.hpp"
 

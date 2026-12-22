@@ -4,7 +4,12 @@
  *          an object that --gc-sections removes, with the one function that
  *          names them: their debug information stays, the host lists neither.
  */
+#include "events.hpp"
 #include "member.hpp"
+
+#include "../test_trace.hpp"
+
+#include <kymo/kymo.hpp>
 
 namespace app
 {
@@ -23,14 +28,14 @@ struct to_removed : kymo::tracer<to_removed>
 void uncalled()
 {
 	to_removed::emit(one{0});
-	++removed_box.opened;
+	removed_box.open();
 }
 
 } // namespace app
 
 void count_opened()
 {
-	++app::own.opened;
-	++app::heir.opened;
-	++app::nest.inner.opened;
+	app::own.open();
+	app::heir.open();
+	app::nest.inner.open();
 }
