@@ -340,24 +340,30 @@ fn type_ids(file: &object::File) -> Result<BTreeMap<u16, String>> {
             .map_err(|error| format!("{mangled}: {error}"))?
             .demangle()
             .map_err(|error| format!("{mangled}: {error}"))?;
-        // The demangler closes a template within a template with "> >", as
-        // the DWARF does, leaving a space before the key's ">".
-        let name = demangled
-            .strip_prefix(KEY_PREFIX)
-            .and_then(|rest| rest.strip_suffix(KEY_SUFFIX))
-            .map(str::trim_end)
-            .ok_or_else(|| match demangled.starts_with(OLD_KEY_PREFIX) {
-                true => {
-                    "the image was built with Kymo 0.3 or earlier: read it, or its capture, with kymo 0.3.0".to_owned()
-                }
-                false => format!("{demangled}: not a kymo::detail::type_key"),
-            })?;
+        let name = keyed_type(&demangled)?;
         let id = u16::try_from(symbol.address() - section.address())?;
         if let Some(other) = ids.insert(id, name.to_owned()) {
             return Err(format!("id {id} names both {other} and {name}").into());
         }
     }
     Ok(ids)
+}
+
+/// The type a demangled id symbol names.
+fn keyed_type(demangled: &str) -> Result<&str> {
+    // The demangler closes a template within a template with "> >", as the
+    // DWARF does, leaving a space before the key's ">".
+    let name = demangled
+        .strip_prefix(KEY_PREFIX)
+        .and_then(|rest| rest.strip_suffix(KEY_SUFFIX))
+        .map(str::trim_end);
+    match name {
+        Some(name) => Ok(name),
+        None if demangled.starts_with(OLD_KEY_PREFIX) => {
+            Err("the image was built with Kymo 0.3 or earlier: read it, or its capture, with kymo 0.3.0".into())
+        }
+        None => Err(format!("{demangled}: not a kymo::detail::type_key").into()),
+    }
 }
 
 type Slice<'a> = EndianSlice<'a, RunTimeEndian>;
@@ -1211,6 +1217,26 @@ mod tests {
             size: Some(size),
             kind: Kind::Base(encoding),
         }
+    }
+
+    #[test]
+    fn an_image_of_kymo_0_3_is_named_as_such() {
+        let of = |symbol| keyed_type(symbol).map_err(|error| error.to_string());
+        assert_eq!(of("kymo::detail::type_key<batch>::name"), Ok("batch"));
+        assert_eq!(
+            of("kymo::detail::type_key<kymo::begin_of<batch> >::name"),
+            Ok("kymo::begin_of<batch>")
+        );
+        assert!(
+            of("kymo::anchor<batch>::name")
+                .unwrap_err()
+                .contains("Kymo 0.3 or earlier")
+        );
+        assert!(
+            of("other<batch>::name")
+                .unwrap_err()
+                .contains("not a kymo::detail::type_key")
+        );
     }
 
     #[test]

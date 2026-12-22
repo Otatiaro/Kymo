@@ -656,23 +656,34 @@ the host are taken at the same release. A commit raises the version by a
 word in its message, from the last release on: `+semver: minor` (or
 `feature`) for a feature or a break, `+semver: none` (or `skip`) for no
 release; with none of them, the patch. The strongest of the commits since the
-last release wins (`.github/version.sh`). `+semver: major` (or `breaking`) is
-refused as long as the project is in 0.x: no release until that script is
-edited to allow 1.0.
+last release wins (`.github/version.sh`): one plain commit among them, and
+`none` holds nothing back. `+semver: major` (or `breaking`) is refused as
+long as the project is in 0.x: no release until that script is edited to allow
+1.0.
 
 ### Breaking in the next release
 
+From 0.3.0:
+
 - `kymo` no longer reads an image built with Kymo 0.3 or earlier, nor its captures: it
   says so. Keep kymo 0.3.0 for them.
+- A channel's `write(type, timestamp, event)` is `write(kymo::record<Type> const&)`:
+  the record gives the type id and the payload, and the channel reads its own
+  clock ([Channels](#channels)).
 - A tracer's `channel()` is `constexpr` and returns a static object: write
   `static constexpr auto& channel(kymo::on<F>) { return os; }`. A route chosen
   at run time no longer compiles.
-- `kymo::record::bytes()` is gone: a channel calls `record.copy_to(buffer)` or
-  `record.each_byte(sink)` ([Channels](#channels)). `&record` does not compile.
-- `kymo::dwt::start<TraceClock, Baud>()`, which returned the session in a
-  `std::optional`, is `kymo::dwt::start<TraceClock>(configure)`: it passes the
-  session to `configure`, a `bool(kymo::dwt::session<Baud>)`, once, and returns
-  what `configure` returns, false on a later call.
+- `kymo::enable(family)` and `kymo::disable(family)` take the family as a
+  template argument: `kymo::enable<kymo::family::kernel>()`.
+- `kymo::timestamp()` is `kymo::cycle_clock::now()`.
+- `kymo::dwt::start({trace_clock, baud})` is `kymo::dwt::start<trace_clock>(configure)`,
+  and the free functions `anchor(ring)`, `watch(variable)`, `exceptions()` and
+  `ticks()` are members of the session it passes to `configure`:
+  `swo.anchor<&ring>()`, `swo.watch<&variable>()`
+  ([Variables on SWO](#variables-on-swo)).
+- The library's state and workings are private or in `kymo::detail`: the
+  control word `kymo::control`, `kymo::dwt::swo_baud` and `ctrl_set`, the
+  members of `kymo::ring`, `kymo::type_id()`, `kymo::bit()`, `kymo::slot`.
 - OpSy adapter: `task_added`, `task_priority_changed` and `task_ready` end
   with a `padding` field of three zero bytes, and `task_sleep` has a `padding`
   word between `task` and `until`, where the compiler left bytes of the stack:
