@@ -16,7 +16,7 @@ inline kymo::ring<64> faults;
 struct trace : kymo::tracer<trace>
 {
 	template<kymo::family F>
-	static auto& channel(kymo::on<F> /*family*/)
+	static constexpr auto& channel(kymo::on<F> /*family*/)
 	{
 		return faults;
 	}

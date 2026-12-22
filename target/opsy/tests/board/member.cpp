@@ -108,12 +108,12 @@ void a_while()
 void start_swo()
 {
 	reg(dbgmcu_cr) |= (1u << 5) | (1u << 4); // TRACE_EN, TRACE_IOEN; TRACE_MODE 0: asynchronous
-	auto const swo = kymo::dwt::start<core_clock, swo_baud>();
-	if (swo && swo->anchor<&trace_ring>() && swo->watch<&g_obj, &watched_object::x>() && swo->ticks() &&
-	    swo->retune<core_clock>())
-	{
+	bool const started = kymo::dwt::start<core_clock>([](kymo::dwt::session<swo_baud> swo) {
+		return swo.anchor<&trace_ring>() && swo.watch<&g_obj, &watched_object::x>() && swo.ticks() &&
+		       swo.retune<core_clock>();
+	});
+	if (started)
 		g_dwt_started = 1;
-	}
 }
 
 } // namespace

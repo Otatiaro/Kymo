@@ -7,29 +7,29 @@
  *
  * The program configures the chip's SWO pin and trace clock, then calls
  * start(), which configures the ITM and the TPIU (asynchronous NRZ at the
- * given baud rate) and gives the session through which it chooses what they
- * send:
+ * given baud rate) and passes the session, through which it chooses what they
+ * send, to the function it is given:
  *
  *     kymo::ring<1024> os;
  *     std::uint32_t speed;   // a static variable of 1, 2 or 4 bytes
  *     struct motor { std::int16_t current; std::uint16_t steps; } axis;
  *
  *     // Trace clock and baud rate, checked at compile time: a whole divisor.
- *     auto const swo = kymo::dwt::start<8'000'000, 2'000'000>();
- *     bool const on = swo && swo->anchor<&os>() && swo->watch<&speed>()   // in any order
- *                     && swo->watch<&axis, &motor::steps>()   // a member of a static object
- *                     && swo->exceptions()   // optional: every exception
- *                     && swo->ticks();       // optional: a tick every 16384 cycles
+ *     bool const on = kymo::dwt::start<8'000'000>([](kymo::dwt::session<2'000'000> swo) {
+ *         return swo.anchor<&os>() && swo.watch<&speed>()   // in any order
+ *                && swo.watch<&axis, &motor::steps>()   // a member of a static object
+ *                && swo.exceptions()   // optional: every exception
+ *                && swo.ticks();       // optional: a tick every 16384 cycles
+ *     });
  *
  * Nothing configures the DWT but through the session, and start() gives it
- * once: a later call touches nothing and gives none. `->` on an empty
- * session is undefined: test it first; a call that runs before start()
- * returns false and sets nothing. The session is an empty token, copied
- * freely; dropping it stops nothing, the configuration lives in the
- * hardware. Its type carries the baud rate start() set: after the trace clock
- * changes, retune<TraceClock>() sets the TPIU's divisor again for that rate,
- * checked at compile time, and leaves the comparators; the host keeps reading
- * the line. Changing the baud rate takes a restart.
+ * once: a later call touches nothing, calls nothing and returns false. The
+ * session is an empty token, copied freely; dropping it stops nothing, the
+ * configuration lives in the hardware. Its type carries the baud rate start()
+ * set: after the trace clock changes, retune<TraceClock>(), on a copy kept,
+ * sets the TPIU's divisor again for that rate, checked at compile time, and
+ * leaves the comparators; the host keeps reading the line. Changing the baud
+ * rate takes a restart.
  *
  * SWO needs no ring: without one, the ticks date the stream (the host's
  * `kymo record --swo-only`).
@@ -70,6 +70,7 @@
 #include <initializer_list>
 #include <optional>
 #include <type_traits>
+#include <utility>
 
 namespace kymo::dwt
 {
@@ -83,6 +84,24 @@ constexpr bool armv8m = true;
 #else
 constexpr bool armv8m = false;
 #endif
+#if defined(__ARM_ARCH_7M__) || defined(__ARM_ARCH_7EM__)
+constexpr bool armv7m = true;
+#else
+constexpr bool armv7m = false;
+#endif
+
+/**
+ * @brief Does not compile on a core without the DWT's data trace, once it is
+ *        called: by dwt.hpp where it is included, by start() where it is
+ *        called, for kymo.hpp brings start() on every core. @p User only
+ *        delays the check to that call.
+ */
+template<typename User, bool HasDataTrace = armv8m || armv7m>
+[[nodiscard]] constexpr bool needs_data_trace()
+{
+	static_assert(HasDataTrace, "kymo/dwt.hpp needs ARMv7-M or ARMv8-M Mainline: the DWT data trace");
+	return true;
+}
 
 // The registers, each named core::... (core::dwt_ctrl): registers.hpp's
 // table, the one place their addresses are written. A register declared
@@ -329,19 +348,40 @@ template<auto* Object, auto Member>
 template<std::uint32_t Baud>
 class session;
 
+namespace detail
+{
+
+// The baud rate of the session a function, or a lambda's operator(), takes.
+template<std::uint32_t Baud>
+std::integral_constant<std::uint32_t, Baud> baud_of(bool (*)(session<Baud>));
+template<typename Lambda, std::uint32_t Baud>
+std::integral_constant<std::uint32_t, Baud> baud_of(bool (Lambda::*)(session<Baud>) const);
+
+// The same for start()'s argument, a function or a lambda; void when it is
+// neither, or not a bool(session<Baud>).
+template<typename Function>
+decltype(baud_of(std::declval<Function const&>())) configured_baud(Function const&);
+template<typename Lambda>
+decltype(baud_of(&Lambda::operator())) configured_baud(Lambda const&);
+void configured_baud(...);
+
+} // namespace detail
+
 /**
  * @brief Starts SWO: the ITM, the TPIU (asynchronous NRZ, formatter off), and
  *        frees the comparators and turns off the fields of DWT_CTRL that send
  *        trace packets: a system reset keeps what the program before set, its
- *        tick and its exceptions' trace among them.
+ *        tick and its exceptions' trace among them. Then passes the session
+ *        to @p configure, a function or a lambda bool(session<Baud>), and
+ *        returns what it returns.
  *
- * @p TraceClock is the TPIU's TRACECLKIN in Hz, @p Baud the line's rate in
+ * @p TraceClock is the TPIU's TRACECLKIN in Hz, Baud the line's rate in
  * bit/s: a whole divisor of 1 to 8192, checked at compile time. The program
  * configures the SWO pin and the trace clock before. Gives the session once:
- * a later call touches nothing and gives none.
+ * a later call touches nothing, calls nothing and returns false.
  */
-template<std::uint32_t TraceClock, std::uint32_t Baud>
-[[nodiscard]] std::optional<session<Baud>> start();
+template<std::uint32_t TraceClock, typename Configure>
+[[nodiscard]] bool start(Configure const& configure);
 
 namespace detail
 {
@@ -355,26 +395,12 @@ class session_state
 {
 	template<std::uint32_t Baud>
 	friend class ::kymo::dwt::session;
-	template<std::uint32_t TraceClock, std::uint32_t Baud>
-	friend std::optional<::kymo::dwt::session<Baud>> kymo::dwt::start();
+	template<std::uint32_t TraceClock, typename Configure>
+	friend bool ::kymo::dwt::start(Configure const& configure);
 
 	[[nodiscard, gnu::always_inline]] static std::uint32_t volatile& writable(std::uintptr_t address) noexcept
 	{
 		return core::registers::writable(address);
-	}
-
-	/**
-	 * @brief @p set's result, @p set run once start() has given the session;
-	 *        false, nothing run, before: the session's one guard. Each @p set
-	 *        is a lambda always inline: no call more than the guard written in
-	 *        place, at every level of optimisation.
-	 */
-	template<typename Set>
-	[[nodiscard, gnu::always_inline]] static bool once_started(Set const& set)
-	{
-		if (!started.load(std::memory_order_relaxed))
-			return false;
-		return set();
 	}
 
 	/**
@@ -445,24 +471,23 @@ class session
 public:
 	/**
 	 * @brief Puts the anchor on the timestamp word of *@p Ring's slot 0, @p Ring
-	 *        a static kymo::ring. False, nothing set, before start() or when no
-	 *        comparator can send data values.
+	 *        a static kymo::ring. False, nothing set, when no comparator can
+	 *        send data values.
 	 */
 	template<auto* Ring>
 	[[nodiscard]] bool anchor() const
 	{
 		static_assert(kymo::detail::is_ring<std::remove_cv_t<std::remove_pointer_t<decltype(Ring)>>>,
 		              "anchor<&ring>() takes a kymo::ring");
-		return state::once_started(
-			[] __attribute__((always_inline)) { return state::set_comparator(detail::role::anchor, kymo::detail::anchor_address(*Ring), sizeof(std::uint32_t)); });
+		return state::set_comparator(detail::role::anchor, kymo::detail::anchor_address(*Ring), sizeof(std::uint32_t));
 	}
 
 	/**
 	 * @brief Sends each write to *@p Variable on SWO, its value and a local
-	 *        timestamp; false, nothing set, before start() or when no
-	 *        comparator is left. @p Variable is a static variable of its own,
-	 *        not an element (refused in C++17, not in C++20), of 1, 2 or 4
-	 *        bytes, aligned on its size; a member is watched by the form below.
+	 *        timestamp; false, nothing set, when no comparator is left.
+	 *        @p Variable is a static variable of its own, not an element
+	 *        (refused in C++17, not in C++20), of 1, 2 or 4 bytes, aligned on
+	 *        its size; a member is watched by the form below.
 	 */
 	template<auto* Variable>
 	[[nodiscard]] bool watch() const
@@ -500,7 +525,7 @@ public:
 
 	/**
 	 * @brief Sends every exception's entry, exit and return on SWO, each with
-	 *        a local timestamp; false, nothing set, before start().
+	 *        a local timestamp; true.
 	 *
 	 * The DWT traces all exceptions or none: SWO's load follows the program's
 	 * interrupts. A packet is about 6 bytes with its timestamp; at an 8 MHz core
@@ -510,16 +535,12 @@ public:
 	// NOLINTNEXTLINE(readability-convert-member-functions-to-static): called through the session alone
 	[[nodiscard]] bool exceptions() const
 	{
-		return state::once_started(
-			[] __attribute__((always_inline))
-			{
-				// Published before it is written: a host putting it back meanwhile
-				// writes what the program is about to.
-				std::uint32_t const ctrl = detail::core::word_at(detail::core::dwt_ctrl) | detail::dwt_exctrcena;
-				state::ctrl_set.store(ctrl, std::memory_order_relaxed);
-				state::writable(detail::core::dwt_ctrl) = ctrl;
-				return true;
-			});
+		// Published before it is written: a host putting it back meanwhile
+		// writes what the program is about to.
+		std::uint32_t const ctrl = detail::core::word_at(detail::core::dwt_ctrl) | detail::dwt_exctrcena;
+		state::ctrl_set.store(ctrl, std::memory_order_relaxed);
+		state::writable(detail::core::dwt_ctrl) = ctrl;
+		return true;
 	}
 
 	/**
@@ -531,32 +552,26 @@ public:
 	 * @p Cycles is 64 or 1024 times 1 to 16. The default, 16384, the longest,
 	 * keeps the load lowest: a tick takes about 4 bytes with its timestamp, so
 	 * the load follows the core clock, 2 KB/s at 8 MHz and 60 KB/s at 250 MHz.
-	 * A shorter period cuts less of the stream around a loss. False, nothing
-	 * set, before start().
+	 * A shorter period cuts less of the stream around a loss. Returns true.
 	 */
 	template<std::uint32_t Cycles = detail::longest_tick>
 	[[nodiscard]] bool ticks() const
 	{
 		constexpr std::uint32_t fields = detail::tick_fields(Cycles);
 		static_assert(fields != 0, "a tick period is 64 or 1024 cycles times 1 to 16");
-		return state::once_started(
-			[] __attribute__((always_inline))
-			{
-				// The counter's fields are written with the tick off: POSTINIT takes only then.
-				std::uint32_t const ctrl = detail::core::word_at(detail::core::dwt_ctrl) & ~detail::dwt_tick_fields;
-				state::ctrl_set.store(ctrl | fields, std::memory_order_relaxed); // published first, as in exceptions()
-				state::writable(detail::core::dwt_ctrl) = ctrl;
-				state::writable(detail::core::dwt_ctrl) = ctrl | (fields & ~detail::dwt_cycevtena);
-				state::writable(detail::core::dwt_ctrl) = ctrl | fields;
-				return true;
-			});
+		// The counter's fields are written with the tick off: POSTINIT takes only then.
+		std::uint32_t const ctrl = detail::core::word_at(detail::core::dwt_ctrl) & ~detail::dwt_tick_fields;
+		state::ctrl_set.store(ctrl | fields, std::memory_order_relaxed); // published first, as in exceptions()
+		state::writable(detail::core::dwt_ctrl) = ctrl;
+		state::writable(detail::core::dwt_ctrl) = ctrl | (fields & ~detail::dwt_cycevtena);
+		state::writable(detail::core::dwt_ctrl) = ctrl | fields;
+		return true;
 	}
 
 	/**
 	 * @brief Sets the TPIU's divisor again for a trace clock of @p TraceClock
 	 *        and the baud rate start() set, checked as start() checks them;
-	 *        the comparators and DWT_CTRL untouched. False, nothing set,
-	 *        before start().
+	 *        the comparators and DWT_CTRL untouched. Returns true.
 	 *
 	 * Call it right after the trace clock changes; the packets sent meanwhile
 	 * are lost. The baud rate stays, so a host already recording keeps reading
@@ -567,13 +582,9 @@ public:
 	[[nodiscard]] bool retune() const
 	{
 		constexpr std::uint32_t prescaler = detail::tpiu_prescaler<TraceClock, Baud>();
-		return state::once_started(
-			[] __attribute__((always_inline))
-			{
-				state::set_prescaler(prescaler);
-				state::writable(detail::core::itm_tcr) = detail::itm_on;
-				return true;
-			});
+		state::set_prescaler(prescaler);
+		state::writable(detail::core::itm_tcr) = detail::itm_on;
+		return true;
 	}
 
 private:
@@ -581,9 +592,9 @@ private:
 
 	/**
 	 * @brief watch()'s body for a @p Type at @p address: its checks, then the
-	 *        comparator set; false, nothing set, before start() or when no
-	 *        comparator is left. Always inline: out of line, it adds a frame
-	 *        to set_comparator()'s, and watch() its stack.
+	 *        comparator set; false, nothing set, when no comparator is left.
+	 *        Always inline: out of line, it adds a frame to
+	 *        set_comparator()'s, and watch() its stack.
 	 */
 	template<typename Type>
 	[[nodiscard, gnu::always_inline]] static bool watch_at(std::uintptr_t address)
@@ -591,39 +602,49 @@ private:
 		static_assert(std::is_trivially_copyable_v<Type>, "the host reads the value's bytes");
 		static_assert(sizeof(Type) == 1 || sizeof(Type) == 2 || sizeof(Type) == 4, "a comparator watches 1, 2 or 4 bytes");
 		static_assert(alignof(Type) >= sizeof(Type), "a comparator watches an address aligned on its size");
-		return state::once_started([address] __attribute__((always_inline))
-		                           { return state::set_comparator(detail::role::variable, address, sizeof(Type)); });
+		return state::set_comparator(detail::role::variable, address, sizeof(Type));
 	}
 
-	template<std::uint32_t TraceClock, std::uint32_t StartBaud>
-	friend std::optional<session<StartBaud>> start();
+	template<std::uint32_t TraceClock, typename Configure>
+	friend bool start(Configure const& configure);
 };
 
-template<std::uint32_t TraceClock, std::uint32_t Baud>
-std::optional<session<Baud>> start()
+template<std::uint32_t TraceClock, typename Configure>
+bool start(Configure const& configure)
 {
+	static_assert(detail::needs_data_trace<Configure>());
 	using state = detail::session_state;
-	constexpr std::uint32_t prescaler = detail::tpiu_prescaler<TraceClock, Baud>();
-	if (state::started.exchange(true, std::memory_order_relaxed))
-		return std::nullopt; // the session was given: nothing touched
-	enable_cycle_counter();   // the DWT on and unlocked, its cycle counter running
-	state::writable(detail::core::itm_lar) = detail::core::coresight_unlock;
-	state::set_prescaler(prescaler);
-	state::writable(detail::core::tpiu_cspsr) = 1; // a one-bit port
-	state::writable(detail::core::tpiu_sppr) = detail::tpiu_nrz;
-	state::writable(detail::core::tpiu_ffcr) = detail::tpiu_formatter_off;
-	// A comparator keeps its function across a system reset: the trace of the
-	// program that ran before, freed.
-	for (std::uint32_t n = 0; n < (detail::core::word_at(detail::core::dwt_ctrl) >> detail::dwt_numcomp_shift); ++n)
-		if (detail::sends_trace(detail::function_register(n)))
-			state::writable(detail::comparator(n) + detail::core::dwt_function_offset) = 0;
-	// So does DWT_CTRL: its tick, the exceptions' trace, PC sampling, the
-	// event counters' and the synchronisation packets, off.
-	state::writable(detail::core::dwt_ctrl) &= ~detail::dwt_packet_fields;
-	state::ctrl_set.store(detail::core::word_at(detail::core::dwt_ctrl), std::memory_order_relaxed);
-	state::writable(detail::core::itm_tcr) = detail::itm_on;
-	state::swo_baud.store(Baud, std::memory_order_relaxed); // published last
-	return session<Baud>{};
+	using baud = decltype(detail::configured_baud(configure));
+	static_assert(!std::is_void_v<baud>,
+	              "start<TraceClock>(configure): configure is a function or a lambda bool(kymo::dwt::session<Baud>)");
+	if constexpr (!std::is_void_v<baud>)
+	{
+		constexpr std::uint32_t prescaler = detail::tpiu_prescaler<TraceClock, baud::value>();
+		if (state::started.exchange(true, std::memory_order_relaxed))
+			return false; // the session was given: nothing touched
+		enable_cycle_counter();   // the DWT on and unlocked, its cycle counter running
+		state::writable(detail::core::itm_lar) = detail::core::coresight_unlock;
+		state::set_prescaler(prescaler);
+		state::writable(detail::core::tpiu_cspsr) = 1; // a one-bit port
+		state::writable(detail::core::tpiu_sppr) = detail::tpiu_nrz;
+		state::writable(detail::core::tpiu_ffcr) = detail::tpiu_formatter_off;
+		// A comparator keeps its function across a system reset: the trace of the
+		// program that ran before, freed.
+		for (std::uint32_t n = 0; n < (detail::core::word_at(detail::core::dwt_ctrl) >> detail::dwt_numcomp_shift); ++n)
+			if (detail::sends_trace(detail::function_register(n)))
+				state::writable(detail::comparator(n) + detail::core::dwt_function_offset) = 0;
+		// So does DWT_CTRL: its tick, the exceptions' trace, PC sampling, the
+		// event counters' and the synchronisation packets, off.
+		state::writable(detail::core::dwt_ctrl) &= ~detail::dwt_packet_fields;
+		state::ctrl_set.store(detail::core::word_at(detail::core::dwt_ctrl), std::memory_order_relaxed);
+		state::writable(detail::core::itm_tcr) = detail::itm_on;
+		state::swo_baud.store(baud::value, std::memory_order_relaxed); // published last, before the session is used
+		return configure(session<baud::value>{});
+	}
+	else
+	{
+		return false;
+	}
 }
 
 } // namespace kymo::dwt

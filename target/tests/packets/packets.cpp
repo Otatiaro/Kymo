@@ -13,7 +13,8 @@
  * against the event the test emitted: its type id, its timestamp (the
  * channel's clock steps by 10) and its payload; that the event of another
  * family reached the ring and not the packets; and that nothing was sent
- * once the family was disabled.
+ * once the family was disabled. A third channel reads its events the other
+ * ways a record allows: byte by byte, and into a C array.
  */
 #include "../qemu/qemu.hpp"
 #include "inspect.hpp"
@@ -65,13 +66,32 @@ uart_channel<step_clock> packets;
 /// The ring of every family but the application's.
 packet_ring os_ring;
 
-/** @brief Routes the application family to the packets, every other to the ring. */
+/** @brief Keeps the bytes of its last event, as each_byte() and as copy_to() gave them. */
+struct last_channel
+{
+	template<typename Type>
+	void write(kymo::record<Type> const& record)
+	{
+		count = 0;
+		record.each_byte([this](std::byte value) { stepped[count++] = value; });
+		record.copy_to(copied);
+	}
+
+	std::size_t count = 0;
+	std::array<std::byte, 8> stepped{};
+	std::uint8_t copied[8]{};   // NOLINT(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays): copy_to() takes one
+};
+
+last_channel last;
+
+/** @brief Routes the application family to the packets, the exclusion one to `last`, every other to the ring. */
 struct trace : kymo::tracer<trace>
 {
-	static auto& channel(kymo::on<kymo::family::application> /*family*/) { return packets; }
+	static constexpr auto& channel(kymo::on<kymo::family::application> /*family*/) { return packets; }
+	static constexpr auto& channel(kymo::on<kymo::family::exclusion> /*family*/) { return last; }
 
 	template<kymo::family F>
-	static auto& channel(kymo::on<F> /*family*/)
+	static constexpr auto& channel(kymo::on<F> /*family*/)
 	{
 		return os_ring;
 	}
@@ -94,6 +114,20 @@ struct switched
 {
 	static constexpr kymo::family kymo_family = kymo::family::scheduling;
 	std::uint32_t task;
+};
+
+/// An exclusion event: to `last`.
+struct locked
+{
+	static constexpr kymo::family kymo_family = kymo::family::exclusion;
+	std::uint32_t mutex;
+	std::uint32_t owner;
+};
+
+/// An empty exclusion event: no byte.
+struct unlocked
+{
+	static constexpr kymo::family kymo_family = kymo::family::exclusion;
 };
 
 constexpr std::uint32_t key = 0xC0FFEEU;
@@ -173,6 +207,16 @@ void test_main()
 		fail("a packet after the application family was disabled, or of another family");
 	if (write_index(os_ring) != 1)
 		fail("the scheduling event in the ring");
+
+	locked const taken{0x01020304, 0x05060708};
+	trace::emit(taken);
+	if (last.count != sizeof taken || std::memcmp(last.stepped.data(), &taken, sizeof taken) != 0)
+		fail("each_byte");
+	if (std::memcmp(&last.copied[0], &taken, sizeof taken) != 0)
+		fail("copy_to a C array");
+	trace::emit(unlocked{});
+	if (last.count != 0 || std::memcmp(&last.copied[0], &taken, sizeof taken) != 0)
+		fail("an empty event gives no byte");
 	qemu::write("packets: ");
 	qemu::write_unsigned(static_cast<std::uint32_t>(cursor));
 	qemu::write(" bytes, as emitted\n");

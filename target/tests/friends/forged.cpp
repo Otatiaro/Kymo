@@ -82,12 +82,15 @@ struct impostor
 {
 	using result = decltype(kymo::tracer<Trace>::emit_as<Trace>(Trace{}));
 };
+#elif defined(RING)
+template<std::size_t Slots, typename Clock>
+class kymo::ring {};
 #elif defined(SESSION)
 template<std::uint32_t Baud>
 class kymo::dwt::session {};
 #elif defined(START)
-template<std::uint32_t Clock, std::uint32_t Baud>
-std::optional<kymo::dwt::session<Baud>> kymo::dwt::start() { return {}; }
+template<std::uint32_t Clock, typename Configure>
+bool kymo::dwt::start(Configure const&) { return false; }
 #else
 #error "unknown friend"
 #endif

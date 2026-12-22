@@ -197,10 +197,12 @@ kymo_readme_block("/// Each family to its channel:" uart_routing.hpp)
 # Only these units inspect private state. In particular packets.cpp, which
 # compiles the README examples, keeps the application's access checks.
 set_property(SOURCE
-	channels/channels.cpp control/control.cpp decode/decode.cpp durations/durations.cpp dwt/dwt.cpp
+	channels/channels.cpp control/control.cpp decode/decode.cpp durations/durations.cpp dwt/dwt.cpp dwt/second_start.cpp
 	emit/empty.cpp emit/lap.cpp emit/padding.cpp emit/preemption.cpp packets/inspect.cpp
 	qemu/startup.cpp record/lap.cpp record/record.cpp text/text.cpp values/values.cpp
 	APPEND PROPERTY COMPILE_OPTIONS -fno-access-control)
+# Counts the register accesses, inlined ones too (access_counter.hpp).
+set_property(SOURCE dwt/second_start.cpp APPEND PROPERTY COMPILE_OPTIONS -finstrument-functions)
 
 foreach(cpu ${KYMO_CPUS})
 	foreach(level Og Os O2)
@@ -222,10 +224,12 @@ foreach(cpu ${KYMO_CPUS})
 		kymo_qemu_test(control-${cpu}-${level} ${cpu} ${level} ICOUNT
 			SOURCES control/control.cpp qemu/preempt.cpp)
 		# The DWT data trace: the comparator chosen against real chips' registers,
-		# whatever the order of anchor() and watch() (at compile time); every
-		# call before start() refused, start() giving its session once, and
-		# anchor() and watch() refusing under QEMU, which models no comparator.
+		# whatever the order of anchor() and watch() (at compile time); start()
+		# returning what configure returns, and anchor() and watch() refusing under QEMU,
+		# which models no comparator.
 		kymo_qemu_test(dwt-${cpu}-${level} ${cpu} ${level} SOURCES dwt/dwt.cpp)
+		# A second start(): false, its configure not called, no register accessed.
+		kymo_qemu_test(dwt-second-start-${cpu}-${level} ${cpu} ${level} SOURCES dwt/second_start.cpp)
 	endforeach()
 	# A channel that is not a ring, the README's uart_channel, beside a ring
 	# in one image: each event its packet, byte for byte, in its family's
@@ -381,7 +385,9 @@ if(KYMO_BOARD_H743)
 endif()
 
 # - channels: two rings in one image, each event in the ring of its family,
-#   each ring read by its name; without a name, the host lists both.
+#   each ring read by its name; without a name, the host lists both. An event
+#   reaches the channel that channel() names at compile time, not the one it
+#   would return at run time.
 foreach(cpu ${KYMO_CPUS})
 	set(name channels-${cpu}-Os)
 	kymo_qemu_image(${name} ${cpu} Os SOURCES channels/channels.cpp)
@@ -412,14 +418,21 @@ set_tests_properties(channels-unrouted PROPERTIES
 
 # A channel, ring or not, receives a kymo::record from the tracer alone,
 # checked the same for every channel: the use the README shows, a channel
-# passing its record to the ring while it writes, compiles (clean); each
+# passing its record to the ring while it writes, compiles, and so does a
+# channel that is a member of a static object (clean); each
 # misuse, with the error it must give, does not: a record made outside the
 # tracer (forged), a record kept past write() (replayed), a payload written
 # as another type to a channel that is not a ring (mismatched), an event not
 # copied byte for byte (not-copyable), a channel to the contract before
 # kymo::record (old-channel), a channel whose write() takes anything, which
 # would send the record in place of the event (generic-channel), an event
-# larger than its ring (too-large).
+# larger than its ring (too-large), a channel() the compiler cannot evaluate:
+# not constexpr (not-constexpr), returning what a pointer designates at run
+# time (pointed) or a static variable of its own (static-local), a pointer to
+# the record's bytes (kept-bytes) or to the record (kept-address), a payload
+# copied past the end of its buffer (too-small, past-end), to elements wider
+# than a byte (wide-buffer), to const ones (const-buffer) or through a view,
+# whose number of elements its type does not give (view-buffer).
 set(channel_misuse_errors
 	clean ""
 	forged "error: [^\n]*record[^\n]* is private within this context"
@@ -428,7 +441,17 @@ set(channel_misuse_errors
 	not-copyable "error: static assertion failed: an event is copied byte for byte"
 	old-channel "error: no matching function for call to[^\n]*write\\(kymo::record<"
 	generic-channel "error: static assertion failed: a channel's write takes a kymo::record, never the bare event"
-	too-large "error: static assertion failed: the event does not fit in the ring")
+	too-large "error: static assertion failed: the event does not fit in the ring"
+	not-constexpr "error: static assertion failed: a family's channel is a static object, which a constexpr channel\\(\\) returns"
+	pointed "error: static assertion failed: a family's channel is a static object, which a constexpr channel\\(\\) returns"
+	static-local "error: static assertion failed: a family's channel is a static object, which a constexpr channel\\(\\) returns"
+	kept-bytes "error: [^\n]*bytes[^\n]* is private within this context"
+	kept-address "error: use of deleted function[^\n]*operator&"
+	too-small "error: static assertion failed: the payload does not fit in the buffer"
+	past-end "error: static assertion failed: the payload does not fit in the buffer"
+	wide-buffer "error: static assertion failed: a payload is copied to an array of std::byte, std::uint8_t or char, not const"
+	const-buffer "error: static assertion failed: a payload is copied to an array of std::byte, std::uint8_t or char, not const"
+	view-buffer "error: no matching function for call to '[^\n]*copy_to\\(")
 while(channel_misuse_errors)
 	list(POP_FRONT channel_misuse_errors variant expected)
 	string(TOUPPER "${variant}" macro)
@@ -442,7 +465,7 @@ while(channel_misuse_errors)
 	endif()
 endwhile()
 
-# The DWT is configured through the session start() gives, once, and only as
+# The DWT is configured through the session start() passes, once, and only as
 # its checks allow: the use the README shows compiles (started); each misuse,
 # with the error it must give, does not. retune() keeps start()'s baud rate
 # (retune-baud); a member is watched in a static object only (member-*); the
@@ -450,9 +473,10 @@ endwhile()
 set(dwt_session_errors
 	started ""
 	forged "error: [^\n]*session[^\n]* is private within this context"
-	forged-optional "error: no matching function for call to 'std::optional<kymo::dwt::session<2000000> >::optional\\("
 	static-call "error: cannot call member function[^\n]*without object"
 	started-written "error: [^\n]*started[^\n]* is private within this context"
+	no-configuration "error: no matching function for call to 'start<"
+	generic "static assertion failed: start<TraceClock>\\(configure\\): configure is a function or a lambda bool\\(kymo::dwt::session<Baud>\\)"
 	discarded "error: ignoring return value[^\n]*start"
 	unchecked "error: ignoring return value[^\n]*watch"
 	local "error: [^\n]*local[^\n]*(static storage duration|not a constant expression)"
@@ -489,6 +513,22 @@ while(dwt_session_errors)
 		set_tests_properties(dwt-session-${variant} PROPERTIES PASS_REGULAR_EXPRESSION "${expected}")
 	endif()
 endwhile()
+
+# On a core without the DWT's data trace, a Cortex-M23, kymo.hpp compiles as
+# long as start() is not called (without-start); start(), which it brings
+# (start), and dwt.hpp (header) do not compile.
+foreach(variant without-start start header)
+	string(TOUPPER "${variant}" macro)
+	string(REPLACE "-" "_" macro "${macro}")
+	add_test(NAME dwt-core-${variant}
+		COMMAND ${CMAKE_CXX_COMPILER} -std=c++17 -mcpu=cortex-m23 -mthumb -fsyntax-only
+			-Wall -Wextra -Werror -DKYMO_TEST_VARIANT_${macro}
+			-I ${CMAKE_CURRENT_SOURCE_DIR}/../include ${CMAKE_CURRENT_SOURCE_DIR}/dwt/core.cpp)
+	if(NOT variant STREQUAL without-start)
+		set_tests_properties(dwt-core-${variant} PROPERTIES PASS_REGULAR_EXPRESSION
+			"static assertion failed: kymo/dwt.hpp needs ARMv7-M or ARMv8-M Mainline: the DWT data trace")
+	endif()
+endforeach()
 
 # The fault capture the adapters share, and the check of their events'
 # padding: their use compiles (clean); each misuse, with the error it must
@@ -590,7 +630,6 @@ endforeach()
 # The builds that ship: -Os and -O2, not the debug build. Clang's builds
 # (cmake/arm-none-eabi-clang.cmake) have no record: they hold the
 # application's events at the cost of the plain emit, nothing more.
-set(KYMO_COST_TOLERANCE 2 CACHE STRING "Instructions a case may cost over its record")
 foreach(cpu ${KYMO_CPUS})
 	foreach(level Os O2)
 		set(record --expected ${CMAKE_CURRENT_SOURCE_DIR}/cost/cost-${cpu}-${level}.json)
@@ -605,7 +644,6 @@ foreach(cpu ${KYMO_CPUS})
 			--nm ${KYMO_NM} --size ${KYMO_SIZE}
 			--image $<TARGET_FILE:cost-${cpu}-${level}>
 			--baseline $<TARGET_FILE:cost-baseline-${cpu}-${level}>
-			${record}
-			--tolerance ${KYMO_COST_TOLERANCE})
+			${record})
 	endforeach()
 endforeach()

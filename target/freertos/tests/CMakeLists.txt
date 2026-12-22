@@ -126,11 +126,11 @@ foreach(cpu cortex-m4 cortex-m33)
 	kymo_freertos_image(freertos-fault-${cpu} ${cpu} ${script_${cpu}} ${kernel}
 		${target_dir}/freertos/kymo_freertos.cpp fault/fault.cpp)
 	target_include_directories(freertos-fault-${cpu} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${target_dir}/tests/include)
-	if(KYMO_QEMU)
+	if(KYMO_QEMU AND Python3_EXECUTABLE)
 		add_test(NAME freertos-fault-${cpu}
-			COMMAND ${KYMO_QEMU} -machine ${machine_${cpu}} -kernel $<TARGET_FILE:freertos-fault-${cpu}>
-				-nographic -semihosting-config enable=on,target=native -monitor none -serial none)
-		set_tests_properties(freertos-fault-${cpu} PROPERTIES PASS_REGULAR_EXPRESSION "RESULT: PASS" TIMEOUT 60)
+			COMMAND ${Python3_EXECUTABLE} ${target_dir}/tests/run_qemu.py
+				--qemu ${KYMO_QEMU} --machine ${machine_${cpu}} --image $<TARGET_FILE:freertos-fault-${cpu}>)
+		set_tests_properties(freertos-fault-${cpu} PROPERTIES TIMEOUT 60)
 	endif()
 
 	if(missing)

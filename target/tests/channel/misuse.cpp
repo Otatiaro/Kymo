@@ -44,12 +44,47 @@ struct packet_channel
 		std::array<std::byte, 2 + kymo::record<Type>::size> packet{};
 		std::uint16_t const id = record.id();
 		std::memcpy(packet.data(), &id, sizeof id);
-		std::memcpy(packet.data() + 2, record.bytes(), kymo::record<Type>::size);
+		record.template copy_to<2>(packet);
 		last = packet[0];
 		app_ring.write(record);   // passed on while write() runs: allowed
 #ifdef KYMO_TEST_VARIANT_REPLAYED
 		static std::optional<kymo::record<Type>> kept;
 		kept.emplace(record);
+#endif
+#ifdef KYMO_TEST_VARIANT_KEPT_BYTES
+		[[maybe_unused]] static std::byte const* kept = nullptr;
+		kept = record.bytes();
+#endif
+#ifdef KYMO_TEST_VARIANT_KEPT_ADDRESS
+		[[maybe_unused]] static kymo::record<Type> const* kept = nullptr;
+		kept = &record;
+#endif
+#ifdef KYMO_TEST_VARIANT_TOO_SMALL
+		std::array<std::byte, 2 + kymo::record<Type>::size - 1> small_buffer{};
+		record.template copy_to<2>(small_buffer);
+#endif
+#ifdef KYMO_TEST_VARIANT_PAST_END
+		std::array<std::byte, kymo::record<Type>::size> passed{};
+		record.template copy_to<kymo::record<Type>::size + 1>(passed);
+#endif
+#ifdef KYMO_TEST_VARIANT_WIDE_BUFFER
+		std::array<std::uint32_t, 2 + kymo::record<Type>::size> wide{};
+		record.copy_to(wide);
+#endif
+#ifdef KYMO_TEST_VARIANT_CONST_BUFFER
+		std::array<std::byte const, 2 + kymo::record<Type>::size> constant{};
+		record.copy_to(constant);
+#endif
+#ifdef KYMO_TEST_VARIANT_VIEW_BUFFER
+		// Its elements are elsewhere, as a std::span's: its own size says nothing of their number.
+		struct
+		{
+			std::byte* first;
+			std::size_t count;
+			std::byte* data() { return first; }
+			std::size_t size() const { return count; }
+		} view{packet.data(), packet.size()};
+		record.copy_to(view);
 #endif
 	}
 
@@ -101,14 +136,14 @@ struct kernel_event
 
 struct trace : kymo::tracer<trace>
 {
-	static auto& channel(kymo::on<kymo::family::application> /*family*/) { return packets; }
+	static constexpr auto& channel(kymo::on<kymo::family::application> /*family*/) { return packets; }
 
 #if defined(KYMO_TEST_VARIANT_OLD_CHANNEL) || defined(KYMO_TEST_VARIANT_GENERIC_CHANNEL)
-	static auto& channel(kymo::on<kymo::family::kernel> /*family*/) { return old; }
+	static constexpr auto& channel(kymo::on<kymo::family::kernel> /*family*/) { return old; }
 #endif
 
 	template<kymo::family F>
-	static auto& channel(kymo::on<F> /*family*/)
+	static constexpr auto& channel(kymo::on<F> /*family*/)
 	{
 		return app_ring;
 	}
@@ -118,6 +153,51 @@ struct trace : kymo::tracer<trace>
 	static void mismatched(std::uint32_t n) { emit_as<small>(large{{n}}); }
 #endif
 };
+
+/** @brief A static object that holds a channel, which a tracer routes to as to any other. */
+struct board
+{
+	packet_channel serial;
+};
+
+inline board held;
+
+struct member_trace : kymo::tracer<member_trace>
+{
+	template<kymo::family F>
+	static constexpr auto& channel(kymo::on<F> /*family*/)
+	{
+		return held.serial;
+	}
+};
+
+#if defined(KYMO_TEST_VARIANT_NOT_CONSTEXPR) || defined(KYMO_TEST_VARIANT_POINTED) || defined(KYMO_TEST_VARIANT_STATIC_LOCAL)
+/// The ring of the moment, known at run time alone: it may be on a stack.
+inline kymo::ring<16>* pointed = &app_ring;
+
+/** @brief A tracer whose channel() names no static object at compile time. */
+struct misrouted : kymo::tracer<misrouted>
+{
+	template<kymo::family F>
+#if defined(KYMO_TEST_VARIANT_NOT_CONSTEXPR)
+	static auto& channel(kymo::on<F> /*family*/)
+	{
+		return app_ring;
+	}
+#elif defined(KYMO_TEST_VARIANT_POINTED)
+	static constexpr auto& channel(kymo::on<F> /*family*/)
+	{
+		return *pointed;
+	}
+#else
+	static auto& channel(kymo::on<F> /*family*/)
+	{
+		static kymo::ring<16> local;
+		return local;
+	}
+#endif
+};
+#endif
 
 #ifdef KYMO_TEST_VARIANT_NOT_COPYABLE
 /// An event that is not copied byte for byte.
@@ -157,6 +237,10 @@ void write(std::uint32_t n)
 	{
 		auto const open = trace::scope(tick{n});
 	}
+	member_trace::emit(small{n});
+#if defined(KYMO_TEST_VARIANT_NOT_CONSTEXPR) || defined(KYMO_TEST_VARIANT_POINTED) || defined(KYMO_TEST_VARIANT_STATIC_LOCAL)
+	misrouted::emit(small{n});
+#endif
 #ifdef KYMO_TEST_VARIANT_FORGED
 	std::array<std::byte, sizeof(small)> bytes{};
 	app_ring.write(kymo::record<small>{bytes.data()});

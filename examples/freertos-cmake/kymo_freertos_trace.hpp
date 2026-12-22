@@ -12,7 +12,7 @@ inline kymo::ring<256> trace_ring;
 struct trace : kymo::tracer<trace>
 {
 	template<kymo::family F>
-	static auto& channel(kymo::on<F> /*family*/)
+	static constexpr auto& channel(kymo::on<F> /*family*/)
 	{
 		return trace_ring;
 	}

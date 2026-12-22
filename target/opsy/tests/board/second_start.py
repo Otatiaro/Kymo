@@ -1,23 +1,22 @@
 #!/usr/bin/env python3
-"""Check that retune() before start() writes nothing, its registers read back.
+"""Check that a second start() writes nothing, its registers read back.
 
-    retune.py --image I --probe-rs P --probe-id SERIAL --nm NM
+    second_start.py --image I --probe-rs P --probe-id SERIAL --nm NM
 
-Flashes the image with probe-rs and resets it. The program powers the trace
-and clears what a session could have left — DWT_CTRL, the comparators'
-registers and functions, ITM_TCR — to their reset values, so that the call's
-effect is read against a clean state. A system reset keeps the DWT's state, so
-what the session before left is really there; DWT_CTRL's POSTINIT takes only
+Flashes the image with probe-rs and resets it. The program calls start(), then
+clears what it or a session before could have left - DWT_CTRL, the comparators'
+registers and functions, ITM_TCR - to their reset values, so that the second
+call's effect is read against a clean state. A system reset keeps the DWT's
+state, so what the session before left is really there; DWT_CTRL's POSTINIT takes only
 with the tick off, so the program turns the tick off before clearing; and each
 function's MATCHED, a match of the session before and read-only, clears on
 read, so the program empties it with a read before snapshotting. It then
-snapshots the registers retune() could set — DWT_CTRL, the four comparators'
-functions and addresses, DEMCR, ITM_TCR and TPIU's divisor - before calling retune() on a
-session start() never gave, stores the call's result, snapshots them again,
-and holds.
+snapshots the registers start() could set - DWT_CTRL, the four comparators'
+functions and addresses, DEMCR, ITM_TCR and TPIU's divisor - before calling
+start() again, stores the call's result, snapshots them again, and holds.
 This reads all of it through the probe, once the program is done, and checks:
 
-- the call returned false;
+- the call returned false, and configure was called once, by the first start();
 - the register accessor ran once per snapshot word and never during the call,
   even for a write of the same value;
 - the program's before and after snapshots are equal, word for word;
@@ -25,11 +24,11 @@ This reads all of it through the probe, once the program is done, and checks:
   them between the call and the read;
 - the cleared registers are at their reset values, so the call had a clean
   state to leave alone: DWT_CTRL at 0x40000000 and the functions at 0x58000000,
-  0xd0000000, 0x50000000 and 0xf0000000 — the reset values of the Cortex-M33,
-  their read-only fields alone surviving the program's clear — and ITM_TCR at
-  zero. DEMCR and TPIU's divisor are not cleared: the program powers the trace
-  through DEMCR, and a divisor a previous image left is covered by the
-  before-after equality.
+  0xd0000000, 0x50000000 and 0xf0000000 - the reset values of the Cortex-M33,
+  their read-only fields alone surviving the program's clear - and ITM_TCR at
+  zero. DEMCR and TPIU's divisor are not cleared: the first start() powers the
+  trace through DEMCR and sets the divisor, both covered by the before-after
+  equality.
 """
 
 import argparse
@@ -46,10 +45,10 @@ REGISTERS = (0xE0001000, 0xE0001028, 0xE0001038, 0xE0001048, 0xE0001058, 0xE000E
              0xE0001020, 0xE0001030, 0xE0001040, 0xE0001050)
 # The reset values of the registers the program clears, by index: the Cortex-M33's
 # own (its TRM's DWT register summary), the read-only fields alone surviving the
-# clear — DWT_CTRL's comparator count, each function's comparator id. The program
+# clear - DWT_CTRL's comparator count, each function's comparator id. The program
 # clears ITM_TCR to zero, where it stays. DEMCR (5) and TPIU's divisor (7) are
 # not cleared, and so have no reset value here: the before-after equality covers
-# what a previous image left.
+# what the first start() left.
 RESET = {0: 0x40000000, 1: 0x58000000, 2: 0xD0000000, 3: 0x50000000, 4: 0xF0000000, 6: 0,
          8: 0, 9: 0, 10: 0, 11: 0}
 
@@ -91,6 +90,7 @@ def main() -> int:
         before_at = found["app::(anonymous namespace)::g_before"]
         after_at = found["app::(anonymous namespace)::g_after"]
         result_at = found["app::(anonymous namespace)::g_result"]
+        configured_at = found["app::(anonymous namespace)::g_configure_calls"]
         accesses_at = found["g_accesses"]
         call_at = found["g_call_accesses"]
     except (KeyError, ValueError, subprocess.CalledProcessError) as error:
@@ -111,15 +111,18 @@ def main() -> int:
     call, = read_words(args.probe_rs, probe, call_at, 1)
     live = [read_words(args.probe_rs, probe, address, 1)[0] for address in REGISTERS]
     result, = read_words(args.probe_rs, probe, result_at, 1)
+    configured, = read_words(args.probe_rs, probe, configured_at, 1)
 
     errors = []
-    print(f"register accesses: {total - call} in snapshots, {call} in retune()")
+    print(f"register accesses: {total - call} in snapshots, {call} in the second start()")
     if total - call != 2 * len(REGISTERS):
         errors.append("the access counter did not see exactly one read per snapshot word")
     if call:
-        errors.append("retune() accessed hardware before start()")
+        errors.append("the second start() accessed hardware")
     if result != 0:
-        errors.append(f"retune() before start() returned true: the call ran what start() had not given")
+        errors.append("the second start() returned true")
+    if configured != 1:
+        errors.append(f"configure was called {configured} times, not once")
     if before != after:
         errors.append(f"the call wrote: before {[hex(word) for word in before]}, after {[hex(word) for word in after]}")
     if live != before:

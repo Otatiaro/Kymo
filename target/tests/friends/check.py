@@ -26,9 +26,9 @@ cases = [
     ("fault", "FAULT_WITHOUT_TASK", "fault capture_fault_without_task(void const* frame, std::uint32_t exc_return) noexcept"),
     ("kymo", "TRACER", "struct tracer", "tracer"),
     ("kymo", "TRACE", "Trace"),
+    ("kymo", "RING", "class ring"),
     (state, "SESSION", "class ::kymo::dwt::session"),
-    (state, "START", "std::optional<::kymo::dwt::session<Baud>> kymo::dwt::start()",
-     "std::optional<session<StartBaud>> start()"),
+    (state, "START", "bool ::kymo::dwt::start(Configure const& configure)", "bool start(Configure const& configure)"),
 ]
 
 

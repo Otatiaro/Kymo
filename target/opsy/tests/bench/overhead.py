@@ -6,10 +6,10 @@ one built with the adapter: OpSy's bench with bench/opsy_hooks.hpp here, or
 target/freertos/tests/bench/bench.cpp untraced and traced. It takes, for
 each scenario, the instructions the traced image executes beyond the plain one.
 That is the adapter's cost on the path: the events it emits, times what each
-costs. The expected costs are in overhead-<target>.json; a path that costs
-more than its record plus the tolerance fails, which an extra event on the
-path or a dearer emit does. A drop beyond the tolerance is reported too, so
-that the record follows the gain.
+costs. The expected costs are in overhead-<target>.json, for the scenarios
+the images run and no other; a path whose cost is further from its record than
+the tolerance fails, which an extra event on the path or a dearer emit does,
+and so does a drop, so that the record follows the gain.
 
     overhead.py --profile <OpSy>/tests/qemu/bench/profile.py --machine mps2-an505
                 --plain build-plain/opsy_qemu_bench.elf
@@ -58,15 +58,17 @@ def main() -> int:
 
     expected = json.loads(args.expected.read_text()) if args.expected else {}
     failed = False
+    unmeasured = sorted(set(expected) - set(plain))
+    if unmeasured:
+        print(f"{args.expected}: records scenarios the images do not run: {', '.join(unmeasured)}")
+        failed = True
     for name in plain:
         line = f"{name:30} {plain[name]:5} -> {traced[name]:5}  +{cost[name]:4}  ({100 * cost[name] / plain[name]:5.1f} %)"
         if name in expected:
             difference = cost[name] - expected[name]
-            if difference > args.tolerance:
-                line += f"  GREW by {difference} over the recorded {expected[name]}"
+            if abs(difference) > args.tolerance:
+                line += f"  {difference:+} from the recorded {expected[name]}: update the record if meant"
                 failed = True
-            elif difference < -args.tolerance:
-                line += f"  dropped by {-difference} under the recorded {expected[name]}: update the record"
         elif args.expected:
             line += "  not recorded"
             failed = True

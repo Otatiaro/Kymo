@@ -26,6 +26,9 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
+from run_qemu import passed_output  # noqa: E402
+
 TIMEOUT_SECONDS = 60
 RINGS = {"os::ring": 16, "app::ring": 32}
 SLOT_BYTES = 16
@@ -52,19 +55,12 @@ def main() -> int:
     parser.add_argument("--host", required=True)
     args = parser.parse_args()
 
-    target = subprocess.run(
-        [args.qemu, "-machine", args.machine, "-kernel", args.image, "-nographic",
-         "-semihosting-config", "enable=on,target=native", "-monitor", "none", "-serial", "none"],
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=TIMEOUT_SECONDS)
-    if target.returncode != 0 or "RESULT: PASS" not in target.stdout:
-        print(target.stdout)
-        print("the image did not run to its end")
-        return 1
+    output = passed_output(args.qemu, args.machine, args.image)
 
     lines: dict[str, list[tuple[int, str]]] = {ring: [] for ring in RINGS}
     copies: dict[str, bytes] = {}
     slots_offset = None
-    for line in target.stdout.splitlines():
+    for line in output.splitlines():
         if line.startswith("emitted "):
             _, ring, index, slots, rest = line.split(" ", 4)
             last = int(index) + int(slots) - 1
@@ -76,7 +72,7 @@ def main() -> int:
             _, ring, data = line.split()
             copies[ring] = bytes.fromhex(data)
     if set(copies) != set(RINGS) or slots_offset is None:
-        print(target.stdout)
+        print(output)
         print("the image did not report both rings")
         return 1
 

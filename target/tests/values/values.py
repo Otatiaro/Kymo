@@ -24,8 +24,10 @@ import subprocess
 import sys
 import tempfile
 
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), ".."))
 sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "record"))
 from record import record_to_exit  # noqa: E402
+from run_qemu import passed_output  # noqa: E402
 
 TIMEOUT_SECONDS = 60
 
@@ -158,14 +160,11 @@ def main() -> int:
     parser.add_argument("--host", required=True)
     args = parser.parse_args()
 
-    target = subprocess.run(
-        [args.qemu, "-machine", args.machine, "-kernel", args.image, "-nographic",
-         "-semihosting-config", "enable=on,target=native", "-monitor", "none", "-serial", "none"],
-        stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=TIMEOUT_SECONDS)
-    curves = expected_of(target.stdout)
-    if target.returncode != 0 or "RESULT: PASS" not in target.stdout or not curves:
-        print(target.stdout)
-        print("the image did not run to its end")
+    output = passed_output(args.qemu, args.machine, args.image)
+    curves = expected_of(output)
+    if not curves:
+        print(output)
+        print("the image did not report its values")
         return 1
 
     errors = []

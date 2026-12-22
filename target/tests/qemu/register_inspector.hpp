@@ -5,7 +5,7 @@
 namespace kymo::detail
 {
 
-/// Register access for test startup, timing and checks before start().
+/// Register access for test startup and timing.
 struct register_inspector
 {
 	[[nodiscard]] static std::uint32_t volatile& word_at(std::uintptr_t address) noexcept

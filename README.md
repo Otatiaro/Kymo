@@ -86,12 +86,14 @@ and gives up what a check gave:
   writes them to channels without the control word or the checks;
 - specialising `kymo::dwt::session<Baud>`: a friend of the session's state,
   it reads and writes it, the guard of `start()` and what the host reads;
-- specialising `kymo::dwt::start<TraceClock, Baud>()`: it gives a session
+- specialising `kymo::dwt::start<TraceClock>(configure)`: it gives a session
   again, or none of the checks;
 - a channel's generic `write()` made private, `kymo::tracer` its friend: it
   is given the record in place of the event ([Channels](#channels));
-- keeping a `kymo::record`, or its address, past `write()`: undefined
-  behaviour, which nothing detects.
+- specialising `kymo::ring`: a friend of `kymo::record`, it makes one and reads
+  its bytes where they lie;
+- keeping a reference to a `kymo::record`, or its `std::addressof`, past
+  `write()`: undefined behaviour, which nothing detects.
 
 The public headers grant no access to test code. Only test translation
 units that use an inspector are built with `-fno-access-control`. Do not
@@ -110,7 +112,7 @@ inline kymo::ring<256> os;
 struct trace : kymo::tracer<trace>
 {
     template<kymo::family F>
-    static auto& channel(kymo::on<F>) { return os; }
+    static constexpr auto& channel(kymo::on<F>) { return os; }
 };
 
 struct sample { std::uint16_t channel; std::int32_t value; };
@@ -348,12 +350,20 @@ void write(kymo::record<Type> const& record);
 
 The record gives the event's type id, `record.id()`, its size,
 `kymo::record<Type>::size`, a compile-time constant (0 for an empty event, the
-key alone for a keyed begin of one), and its bytes,
-`record.bytes()`. Nothing but the tracer makes a record, so an event that
-reaches a channel has passed the tracer's checks, whatever the channel. The
-bytes are valid until `write()` returns: a channel that sends later copies
-them, and may send several events as a group, when it decides to (buffer full,
-a background task, a timer, the DMA free); Kymo adds no flush. The record
+key alone for a keyed begin of one), and its bytes, never a pointer to them:
+
+- `record.copy_to(buffer)` copies them into a `std::array` or a C array of
+  `std::byte`, `std::uint8_t` or `char`; `record.template copy_to<6>(buffer)`
+  puts the first at the buffer's element 6. A buffer they do not fit in does
+  not compile.
+- `record.each_byte(sink)` calls `sink` with each `std::byte`, in order: a
+  channel that sends them as they come needs no buffer.
+
+Nothing but the tracer makes a record, so an event that reaches a channel has
+passed the tracer's checks, whatever the channel. A record dies when `write()`
+returns: a channel that sends later keeps a copy of the bytes, and may send
+several events as a group, when it decides to (buffer full, a background task,
+a timer, the DMA free); Kymo adds no flush. The record
 carries no timestamp: each channel reads its own clock, `kymo::cycle_clock` by
 default, as a ring does. `write()` is called from any context and may be
 interrupted by another `write()` to the same channel: the channel makes itself
@@ -379,11 +389,17 @@ struct uart_channel
         std::uint32_t const time = Clock::now();
         std::memcpy(packet.data(), &id, sizeof id);
         std::memcpy(packet.data() + 2, &time, sizeof time);
-        std::memcpy(packet.data() + 6, record.bytes(), kymo::record<Type>::size);
+        record.template copy_to<6>(packet);
         uart_send(packet.data(), packet.size());   // the application's: safe from any context, may group
     }
 };
 ```
+
+A channel may also pass its record on to a ring, `os.write(record)`, while its
+own `write()` runs. The control word and the event were checked before the
+channel was given the record, and are not again. Nothing checks that this ring
+is a static object, as the tracer does of a channel it routes to: the host
+does not find one that is not.
 
 The tracer routes the application family to it, every other family to a ring
 (the same test compiles this too):
@@ -395,11 +411,15 @@ inline uart_channel<> serial;
 
 struct trace : kymo::tracer<trace>
 {
-    static auto& channel(kymo::on<kymo::family::application>) { return serial; }
+    static constexpr auto& channel(kymo::on<kymo::family::application>) { return serial; }
     template<kymo::family F>
-    static auto& channel(kymo::on<F>) { return os; }
+    static constexpr auto& channel(kymo::on<F>) { return os; }
 };
 ```
+
+Each `channel()` is `constexpr` and returns a static object: the tracer
+evaluates it once, at compile time, and a route chosen at run time does not
+compile. To record or not at run time, enable and disable families.
 
 The host reads rings only; reading a stream is planned.
 
@@ -425,22 +445,24 @@ std::int32_t position;   // a static variable of 1, 2 or 4 bytes, aligned on its
 struct motor { std::int16_t current; std::uint16_t steps; } axis;   // or a member of a static object
 
 // Trace clock and baud rate, checked at compile time: a whole divisor. The session is given once.
-auto const swo = kymo::dwt::start<8'000'000, 2'000'000>();
-bool const on = swo && swo->anchor<&trace_ring>() && swo->watch<&position>()   // in any order
-                && swo->watch<&axis, &motor::steps>()   // the object, then the member
-                && swo->exceptions()   // optional: every exception
-                && swo->ticks();       // optional: a tick every 16384 cycles
+bool const on = kymo::dwt::start<8'000'000>([](kymo::dwt::session<2'000'000> swo) {
+    return swo.anchor<&trace_ring>() && swo.watch<&position>()   // in any order
+           && swo.watch<&axis, &motor::steps>()   // the object, then the member
+           && swo.exceptions()   // optional: every exception
+           && swo.ticks();       // optional: a tick every 16384 cycles
+});
 ```
 
 SWO and SWD are two interfaces, used apart or together. `start()` configures
-the ITM and the TPIU (asynchronous NRZ, formatter off), and gives the session
-through which everything else is configured: nothing compiles without it.
-It gives it once; a later call touches nothing and gives none, so test the
-session before `->`. A call that runs before `start()` all the same returns
-false and sets nothing. Its baud rate divides the trace clock exactly, by 1 to
-8192, or it does not compile. The session's type carries that baud rate:
-after the trace clock changes, `swo->retune<64'000'000>()` sets the divisor
-again for it, checked the same way, and returns false before `start()`. The
+the ITM and the TPIU (asynchronous NRZ, formatter off), then passes the session,
+through which everything else is configured, to the function or lambda it is
+given, a `bool(kymo::dwt::session<Baud>)`, and returns what that returns:
+nothing compiles without the session. It passes it once; a later call touches
+nothing, calls nothing and returns false. The session's type carries the baud
+rate, which divides the trace clock exactly, by 1 to 8192, or it does not
+compile. After the trace clock changes, `swo.retune<64'000'000>()`, on a copy
+of the session kept for that, sets the divisor again for the same baud rate,
+checked the same way. The
 comparators stay, and so does the baud rate, which a host already recording
 read when it started; changing the baud rate takes a restart.
 `start()` needs no ring: a program with SWO alone calls the session's
@@ -464,12 +486,12 @@ sampling, the event counters and the synchronisation packets, for the program
 to turn on its own. On ARMv8-M only the first four
 comparators send data values; on ARMv7-M the anchor takes the last one. None
 is in the path of an emit: in -Os, `start()`, `anchor()` and `watch()`, with
-all they call, take 560 bytes of flash on a Cortex-M33 and 520 on a Cortex-M4;
+all they call but `configure`, take 524 bytes of flash on a Cortex-M33 and 488 on a Cortex-M4;
 `anchor()` or `watch()` takes 32 bytes of stack at most with all it calls,
 `start()` 24.
 
 The session's `exceptions()` also sends every
-exception's entry, exit and return on SWO, with no code in the handlers: 40
+exception's entry, exit and return on SWO, with no code in the handlers: 28
 bytes of flash, no stack. The DWT traces all exceptions or none, so SWO's load
 follows the program's interrupts, about 6 bytes per packet with its timestamp.
 **Size the baud rate to that load**, measured on OpSy's board image
@@ -496,7 +518,7 @@ cycles, the longest period, which keeps the load lowest; `ticks<Cycles>()`
 takes another, 64 or 1024 times 1 to 16.
 The local timestamps between two ticks add up to the period, a reference that
 needs neither the ring nor the debug port: the host is to date and check SWO
-by the ticks alone when the probe cannot read the target. 64 bytes of flash, no
+by the ticks alone when the probe cannot read the target. 52 bytes of flash, no
 stack. A tick is about 4 bytes, so the load follows the core clock: 2 KB/s at
 8 MHz, 60 KB/s at 250 MHz.
 
@@ -603,18 +625,31 @@ them.
 ## Versions
 
 Each push to `main` that changes the host or the target is released once CI
-passes, at a [SemVer](https://semver.org) version that covers both sides: the
+passes, and only then: a run of the workflow by hand publishes nothing. It is
+released at a [SemVer](https://semver.org) version that covers both sides: the
 `kymo` and `kymo-ui` command lines and exit codes, the capture format, the
 JSON of `stats` and `check`, and the target's headers, adapters and event
-layout. Before 1.0, as Cargo reads it, the minor is the breaking digit:
-0.3.2 to 0.4.0 may break, 0.3.2 to 0.3.3 does not. A commit raises the
-version by a word in its message, from the last release on: `+semver: major`
-(or `breaking`), `+semver: minor` (or `feature`), `+semver: none` (or `skip`,
-no release for it); with none of them, the patch. The strongest of the
-commits since the last release wins (`.github/version.sh`).
+layout. Before 1.0 none of them is promised: the minor marks a feature or a
+break, 0.3.2 to 0.4.0 may break, 0.3.2 to 0.3.3 only fixes; the target and
+the host are taken at the same release. A commit raises the version by a
+word in its message, from the last release on: `+semver: minor` (or
+`feature`) for a feature or a break, `+semver: none` (or `skip`) for no
+release; with none of them, the patch. The strongest of the commits since the
+last release wins (`.github/version.sh`). `+semver: major` (or `breaking`) is
+refused as long as the project is in 0.x: no release until that script is
+edited to allow 1.0.
 
 ### Breaking in the next release
 
+- A tracer's `channel()` is `constexpr` and returns a static object: write
+  `static constexpr auto& channel(kymo::on<F>) { return os; }`. A route chosen
+  at run time no longer compiles.
+- `kymo::record::bytes()` is gone: a channel calls `record.copy_to(buffer)` or
+  `record.each_byte(sink)` ([Channels](#channels)). `&record` does not compile.
+- `kymo::dwt::start<TraceClock, Baud>()`, which returned the session in a
+  `std::optional`, is `kymo::dwt::start<TraceClock>(configure)`: it passes the
+  session to `configure`, a `bool(kymo::dwt::session<Baud>)`, once, and returns
+  what `configure` returns, false on a later call.
 - OpSy adapter: `task_added`, `task_priority_changed` and `task_ready` end
   with a `padding` field of three zero bytes, and `task_sleep` has a `padding`
   word between `task` and `until`, where the compiler left bytes of the stack:

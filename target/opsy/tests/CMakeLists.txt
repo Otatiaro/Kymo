@@ -60,11 +60,6 @@ add_executable(kymo_opsy_levels
 opsy_qemu_image(kymo_opsy_levels)
 target_compile_options(kymo_opsy_levels PRIVATE -g ${OPSY_OPTIMISATION})
 target_include_directories(kymo_opsy_levels BEFORE PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/levels ${KYMO_OPSY_DIR}/tests/qemu ${kymo_include})
-get_directory_property(levels_machine DIRECTORY ${KYMO_OPSY_DIR}/tests/qemu DEFINITION OPSY_QEMU_MACHINE)
-add_test(NAME kymo_opsy_levels_${OPSY_TARGET}
-	COMMAND ${CMAKE_COMMAND} -DQEMU_MACHINE=${levels_machine} -DIMAGE=$<TARGET_FILE:kymo_opsy_levels>
-		-P ${KYMO_OPSY_DIR}/tests/qemu/run_qemu.cmake)
-set_tests_properties(kymo_opsy_levels_${OPSY_TARGET} PROPERTIES TIMEOUT 120)
 
 # The adapter's events read back from the ring, as a case of OpSy's suite.
 target_sources(opsy_qemu_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/ring_check.cpp)
@@ -125,8 +120,14 @@ else()
 	add_test(NAME opsy_hooked_${OPSY_TARGET} COMMAND ${KYMO_HOST} events $<TARGET_FILE:opsy_qemu_tests>)
 	set_tests_properties(opsy_hooked_${OPSY_TARGET} PROPERTIES FAIL_REGULAR_EXPRESSION "warning:")
 
-	# The call levels image recorded by the host, each fault's probable callers
-	# named by kymo decode --meaning (levels/levels.py).
+	# The call levels image's own verdict, at the pace OpSy's suite runs; then
+	# the image recorded by the host, each fault's probable callers named by
+	# kymo decode --meaning (levels/levels.py).
+	add_test(NAME kymo_opsy_levels_${OPSY_TARGET}
+		COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/../../tests/run_qemu.py
+			--qemu ${KYMO_QEMU} --machine ${machine}
+			--image $<TARGET_FILE:kymo_opsy_levels> --icount-shift 5)
+	set_tests_properties(kymo_opsy_levels_${OPSY_TARGET} PROPERTIES TIMEOUT 120)
 	add_test(NAME kymo_opsy_levels_host_${OPSY_TARGET}
 		COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/levels/levels.py
 			--qemu ${KYMO_QEMU} --machine ${machine}
@@ -242,23 +243,23 @@ if(KYMO_OPSY_BOARD)
 			--probe-rs ${KYMO_PROBE_RS} --probe-id ${KYMO_OPSY_BOARD} --nm ${CMAKE_NM})
 	set_tests_properties(opsy_board_order_h563 PROPERTIES TIMEOUT 120)
 
-	# retune() before start() writes nothing, its registers read back
-	# (board/retune.py): a session start() never gave, the call's result and
-	# the registers it could have set read by the program and by the probe.
-	add_executable(opsy_board_retune
+	# A second start() writes nothing, its registers read back
+	# (board/second_start.py): the call's result, configure's calls and the
+	# registers it could have set read by the program and by the probe.
+	add_executable(opsy_board_second_start
 		${KYMO_OPSY_DIR}/scheduler.cpp
 		${KYMO_OPSY_DIR}/tests/qemu/startup.cpp
-		${CMAKE_CURRENT_SOURCE_DIR}/board/retune.cpp)
-	opsy_qemu_image(opsy_board_retune)
-	target_compile_options(opsy_board_retune PRIVATE -g ${OPSY_OPTIMISATION})
+		${CMAKE_CURRENT_SOURCE_DIR}/board/second_start.cpp)
+	opsy_qemu_image(opsy_board_second_start)
+	target_compile_options(opsy_board_second_start PRIVATE -g ${OPSY_OPTIMISATION})
 	# Count register accesses even when the accessor is inlined.
-	set_property(SOURCE board/retune.cpp APPEND PROPERTY COMPILE_OPTIONS -finstrument-functions -fno-access-control)
-	target_include_directories(opsy_board_retune PRIVATE ${KYMO_OPSY_DIR}/tests/qemu ${kymo_include})
-	add_test(NAME opsy_board_retune_h563
-		COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/board/retune.py
-			--image $<TARGET_FILE:opsy_board_retune>
+	set_property(SOURCE board/second_start.cpp APPEND PROPERTY COMPILE_OPTIONS -finstrument-functions -fno-access-control)
+	target_include_directories(opsy_board_second_start PRIVATE ${KYMO_OPSY_DIR}/tests/qemu ${kymo_include})
+	add_test(NAME opsy_board_second_start_h563
+		COMMAND ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/board/second_start.py
+			--image $<TARGET_FILE:opsy_board_second_start>
 			--probe-rs ${KYMO_PROBE_RS} --probe-id ${KYMO_OPSY_BOARD} --nm ${CMAKE_NM})
-	set_tests_properties(opsy_board_retune_h563 PROPERTIES TIMEOUT 120)
+	set_tests_properties(opsy_board_second_start_h563 PROPERTIES TIMEOUT 120)
 
 	# A watched member gets its comparator and fires (board/member.py): a
 	# value curve of g_obj.x in `kymo stats`, its samples the written values,
@@ -296,6 +297,6 @@ if(KYMO_OPSY_BOARD)
 
 	# One board and one probe: the tests take them one at a time, even under ctest -j.
 	set_tests_properties(opsy_board_h563 opsy_board_swo_h563 opsy_board_fault_h563 opsy_board_controller_h563
-		opsy_board_order_h563 opsy_board_retune_h563 opsy_board_member_h563 opsy_board_fault_free_h563
+		opsy_board_order_h563 opsy_board_second_start_h563 opsy_board_member_h563 opsy_board_fault_free_h563
 		PROPERTIES RESOURCE_LOCK nucleo_h563)
 endif()

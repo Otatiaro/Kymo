@@ -1,7 +1,7 @@
 /**
  * @file    session_inspector.hpp
- * @brief   What a kymo::dwt session published for the host, read by Kymo's own
- *          tests built with -fno-access-control.
+ * @brief   What a kymo::dwt session published for the host, and start()'s guard,
+ *          for Kymo's own tests built with -fno-access-control.
  */
 #pragma once
 
@@ -27,11 +27,10 @@ struct session_inspector
 		return session_state::ctrl_set.load(std::memory_order_relaxed);
 	}
 
-	/** @brief A session start() did not give: what reaches a call before start(), as `->` on an empty one would. */
-	template<std::uint32_t Baud>
-	[[nodiscard]] static session<Baud> unstarted()
+	/** @brief The guard as a reset leaves it: the next start() gives the session. */
+	static void forget_start()
 	{
-		return session<Baud>{};
+		session_state::started.store(false, std::memory_order_relaxed);
 	}
 };
 

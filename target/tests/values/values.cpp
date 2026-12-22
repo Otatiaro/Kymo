@@ -69,7 +69,7 @@ kymo::ring<2048, test_clock<10>> values_ring;
 struct trace : kymo::tracer<trace>
 {
 	template<kymo::family F>
-	static auto& channel(kymo::on<F> /*family*/)
+	static constexpr auto& channel(kymo::on<F> /*family*/)
 	{
 		return values_ring;
 	}

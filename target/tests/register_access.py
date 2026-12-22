@@ -1,4 +1,4 @@
-"""Keep memory-mapped register accesses on the path counted by the retune board test."""
+"""Keep memory-mapped register accesses on the path counted by the second-start tests."""
 
 import re
 import sys
@@ -10,6 +10,8 @@ TARGET = Path(__file__).resolve().parents[1]
 exceptions = {
     # Forward the accessor's reference, without dereferencing an address.
     ("include/kymo/detail/session_state.hpp", "[[nodiscard, gnu::always_inline]] static std::uint32_t volatile& writable(std::uintptr_t address) noexcept"),
+    # Name the type of a lambda's call operator.
+    ("include/kymo/detail/session_state.hpp", "std::integral_constant<std::uint32_t, Baud> baud_of(bool (Lambda::*)(session<Baud>) const);"),
     # Read a word of the faulting thread's stack.
     ("include/kymo/fault.hpp", "std::uint32_t const word = *reinterpret_cast<std::uint32_t const volatile*>(start + (n * 4));"),
     # Locate the record's first byte.
@@ -17,7 +19,7 @@ exceptions = {
     # Locate the event inside the record.
     ("include/kymo/kymo.hpp", "auto* const opened_at = reinterpret_cast<std::byte*>(&event);"),
     # Pass the payload's bytes to the channel.
-    ("include/kymo/kymo.hpp", "Trace::channel(on<family_of<Type>>{}).write(record<Type>{reinterpret_cast<std::byte const*>(&payload)});"),
+    ("include/kymo/kymo.hpp", "channel.write(record<Type>{reinterpret_cast<std::byte const*>(&payload)});"),
     # Keep the idle instruction, which accesses no memory.
     ("opsy/include/kymo/opsy/hooks.hpp", 'static void idle_wait() { asm volatile("nop"); }'),
     # Convert an ISR function pointer from Zephyr's table.
