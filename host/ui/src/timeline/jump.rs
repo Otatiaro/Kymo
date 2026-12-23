@@ -18,7 +18,7 @@ use super::view::centred;
 use crate::spans::Spans;
 use eframe::egui;
 use kymo::meaning::Spans as Open;
-use kymo::model::Element;
+use kymo::model::{Element, nearest};
 
 /// The shortcuts, as `?` lists them: keys and what they do.
 pub(super) const SHORTCUTS: [(&str, &str); 17] = [
@@ -86,7 +86,7 @@ impl Timeline {
         }
         // M bookmarks the instant under the pointer, or the view's middle.
         if ui.input(|input| input.modifiers.is_none() && input.key_pressed(egui::Key::M)) {
-            let middle = self.origin() + (self.start + self.span / 2.0).round() as i64;
+            let middle = self.origin() + nearest(self.start + self.span / 2.0);
             self.bookmark(at.unwrap_or(middle));
         }
         let (right, left, shift, frame, help) = ui.input(|input| {

@@ -176,7 +176,7 @@ fn adapted() -> &'static kymo::events::Catalogue {
     let event = |id, hook: &str, fields: Vec<Field>| Event {
         id,
         name: format!("kymo::opsy::{hook}"),
-        size: 4 * fields.len() as u64,
+        size: 4 * fields.len() as u32,
         fields,
         text: None,
     };

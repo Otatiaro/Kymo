@@ -2,21 +2,23 @@
 //! the trace ring of a running target through a debug probe, keeps captures,
 //! and decodes them. The `kymo` command line is built on it.
 
+// Tests cast small values of their own; the build without them checks the rest.
+#![cfg_attr(test, allow(clippy::cast_possible_truncation))]
+
 pub mod capture;
 pub mod check;
-pub mod code;
+mod code;
 pub mod decode;
 pub mod durations;
-pub mod elf;
 pub mod events;
-pub mod exceptions;
-pub mod fault;
-pub mod format;
+mod exceptions;
+mod fault;
+mod format;
 mod freertos;
-pub mod interrupts;
-pub mod intervals;
+mod interrupts;
+mod intervals;
 pub mod itm;
-pub mod lines;
+mod lines;
 pub mod load;
 pub mod mcp;
 pub mod meaning;
@@ -29,11 +31,11 @@ pub mod served;
 pub mod snapshot;
 pub mod stats;
 pub mod swo;
-pub mod symbols;
+mod symbols;
 pub mod target;
-pub mod text;
-pub mod time;
+mod text;
+mod time;
 pub mod values;
-pub mod wire;
-pub mod words;
+mod wire;
+mod words;
 mod zephyr;

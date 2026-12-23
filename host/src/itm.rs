@@ -11,7 +11,7 @@
 
 /// A packet of the stream, read past or not.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Packet {
+pub(crate) enum Packet {
     /// A synchronisation packet: at least 47 zero bits, then a one.
     Sync,
     /// The ITM lost packets: its output was full.
@@ -64,18 +64,19 @@ const EXCEPTION_SIZE: usize = 2;
 const EVENT_COUNTER: u8 = 0;
 /// An event counter packet's bit for `POSTCNT` reaching zero: the DWT's
 /// periodic tick.
-pub const CYC: u8 = 1 << 5;
+pub(crate) const CYC: u8 = 1 << 5;
 
 /// The packets of `bytes` in order, and whether the last one is cut short at
 /// the end of the bytes, then left out.
-pub fn packets(bytes: &[u8]) -> (Vec<Packet>, bool) {
+#[cfg(test)]
+fn packets(bytes: &[u8]) -> (Vec<Packet>, bool) {
     let (packets, cut) = placed(bytes);
     (packets.into_iter().map(|(_, packet)| packet).collect(), cut)
 }
 
 /// The packets of `bytes` in order, each with the offset of its header, and
 /// whether the last one is cut short at the end of the bytes, then left out.
-pub fn placed(bytes: &[u8]) -> (Vec<(usize, Packet)>, bool) {
+pub(crate) fn placed(bytes: &[u8]) -> (Vec<(usize, Packet)>, bool) {
     let mut packets = Vec::new();
     let mut at = 0;
     while at < bytes.len() {
@@ -108,7 +109,8 @@ fn packet(bytes: &[u8]) -> Option<(Packet, usize)> {
     }
     let size = header & 0b11;
     if size != 0 {
-        let length = usize::from(1u8 << (size - 1));
+        let size = 1u8 << (size - 1);
+        let length = usize::from(size);
         let payload = bytes.get(1..=length)?;
         let value = payload
             .iter()
@@ -121,7 +123,7 @@ fn packet(bytes: &[u8]) -> Option<(Packet, usize)> {
                 comparator: (id >> 1) & 0b11,
                 write: id & 1 != 0,
                 value,
-                size: length as u8,
+                size,
             }
         } else if header & 0b100 != 0 && id == EXCEPTION_TRACE && length == EXCEPTION_SIZE {
             // The number's low eight bits, then its ninth in bit 0 and the
@@ -143,7 +145,7 @@ fn packet(bytes: &[u8]) -> Option<(Packet, usize)> {
                 _ => Packet::Malformed,
             }
         } else if header & 0b100 != 0 && id == EVENT_COUNTER && length == 1 {
-            Packet::Counter { wrapped: value as u8 }
+            Packet::Counter { wrapped: payload[0] }
         } else {
             Packet::Source
         };

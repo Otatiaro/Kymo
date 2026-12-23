@@ -7,15 +7,7 @@ use std::collections::{BTreeMap, HashMap};
 fn parse(_: &[u8], _: &str, _: Option<&Path>) -> Result<Catalogue> {
     Ok(Catalogue {
         events: BTreeMap::new(),
-        rings: vec![Ring {
-            name: "os".to_owned(),
-            address: 0x2000_0000,
-            slots: 16,
-            size: 16 * 32 + 16,
-            write_index_offset: 0,
-            lapped_offset: 4,
-            slots_offset: 16,
-        }],
+        rings: vec![Ring::new("os".to_owned(), 0x2000_0000, 16).unwrap()],
         symbols: Default::default(),
         interrupts: Default::default(),
         lines: Default::default(),

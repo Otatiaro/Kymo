@@ -13,7 +13,7 @@ type Slice<'a> = EndianSlice<'a, RunTimeEndian>;
 
 /// A file and line of source.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
-pub struct Line {
+pub(crate) struct Line {
     pub file: String,
     pub line: u64,
 }
@@ -100,7 +100,7 @@ impl Lines {
     }
 
     /// The line of the code at `address`, a Thumb address or not.
-    pub fn at(&self, address: u64) -> Option<&Line> {
+    pub(crate) fn at(&self, address: u64) -> Option<&Line> {
         let address = address & !1;
         let sequence = self.sequences[..self.sequences.partition_point(|sequence| sequence.start <= address)]
             .iter()

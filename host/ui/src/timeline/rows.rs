@@ -1,7 +1,7 @@
 //! The lines of the timeline, and the rows of event types they show.
 
 use super::tree::{self, Guide, Kind};
-use super::{CPU, GAP, LANE, ROW, TASK, Timeline, VALUE};
+use super::{CPU, GAP, LANE, ROW, TASK, Timeline, VALUE, position};
 use crate::levels::Levels;
 use crate::meaning::Meaning;
 use crate::names;
@@ -291,7 +291,7 @@ pub(super) fn lane((high, low): (f32, f32), lane: usize, lanes: usize) -> (f32, 
 /// The lane of `lanes` at `y`, in a line's bars from `high` to `low`.
 pub(super) fn lane_at((high, low): (f32, f32), y: f32, lanes: usize) -> usize {
     let step = (low - high + GAP) / lanes.max(1) as f32;
-    (((y - high) / step).max(0.0) as usize).min(lanes.saturating_sub(1))
+    position(f64::from((y - high) / step)).min(lanes.saturating_sub(1))
 }
 
 /// The line `y` pixels below the top of the first, of those whose `tops`

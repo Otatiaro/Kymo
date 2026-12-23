@@ -18,6 +18,7 @@ pub fn unthrottle() -> std::io::Result<()> {
         ControlMask: PROCESS_POWER_THROTTLING_EXECUTION_SPEED | PROCESS_POWER_THROTTLING_IGNORE_TIMER_RESOLUTION,
         StateMask: 0,
     };
+    let size = u32::try_from(size_of_val(&unthrottled)).map_err(std::io::Error::other)?;
     // SAFETY: the pseudo handle of the current process is always valid; the
     // state passed is the structure ProcessPowerThrottling takes, with its
     // size.
@@ -26,7 +27,7 @@ pub fn unthrottle() -> std::io::Result<()> {
             GetCurrentProcess(),
             ProcessPowerThrottling,
             (&raw const unthrottled).cast(),
-            size_of::<PROCESS_POWER_THROTTLING_STATE>() as u32,
+            size,
         )
     };
     if done == 0 {

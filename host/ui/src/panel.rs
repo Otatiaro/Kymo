@@ -8,12 +8,12 @@ use crate::timeline::{counted, grouped};
 use eframe::egui;
 use egui_extras::{Column as Size, TableBuilder};
 use kymo::load::Covered;
-use kymo::model::Trace;
+use kymo::model::{Trace, nearest};
 use kymo::stats::{self, Group, Instance, Point, Range, Report};
 use std::collections::HashMap;
 
 /// What the kernel found besides its instances, as the report counts it.
-pub struct Found<'a> {
+pub(crate) struct Found<'a> {
     pub contradictions: &'a [usize],
     /// The elements that are faults.
     pub faults: &'a [usize],
@@ -24,7 +24,7 @@ pub struct Found<'a> {
 const WORST: usize = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Column {
+pub(crate) enum Column {
     Subject,
     Metric,
     Count,
@@ -39,7 +39,7 @@ pub enum Column {
 }
 
 impl Column {
-    pub const ALL: [Self; 11] = [
+    const ALL: [Self; 11] = [
         Self::Subject,
         Self::Metric,
         Self::Count,
@@ -92,7 +92,7 @@ impl Column {
 }
 
 /// Whether a subject is shown, by its kind and its name in full.
-pub type Shown<'a> = &'a dyn Fn(&str, &str) -> bool;
+type Shown<'a> = &'a dyn Fn(&str, &str) -> bool;
 
 /// What tells a group from the others, whatever the range.
 type Key = (&'static str, String, &'static str, Option<String>);
@@ -106,7 +106,7 @@ fn key(group: &Group) -> Key {
     )
 }
 
-pub struct Panel {
+pub(crate) struct Panel {
     instances: Vec<Instance>,
     report: Option<(Range, Report)>,
     pub sort: Column,
@@ -121,7 +121,7 @@ pub struct Panel {
 }
 
 impl Panel {
-    pub fn new(instances: Vec<Instance>) -> Self {
+    fn new(instances: Vec<Instance>) -> Self {
         Self {
             instances,
             report: None,
@@ -135,7 +135,7 @@ impl Panel {
 
     /// The panel, its instances named short, with their names in full
     /// by kind and name shown.
-    pub fn named(instances: Vec<Instance>, full: Full) -> Self {
+    pub(crate) fn named(instances: Vec<Instance>, full: Full) -> Self {
         Self {
             full,
             ..Self::new(instances)
@@ -144,7 +144,7 @@ impl Panel {
 
     /// The report over `range`, computed again only when the range is not
     /// the last one's.
-    pub fn report(&mut self, trace: &Trace, found: Found, range: Range) -> &Report {
+    pub(crate) fn report(&mut self, trace: &Trace, found: Found, range: Range) -> &Report {
         if self.report.as_ref().is_none_or(|(last, _)| *last != range) {
             let found = stats::Found {
                 instances: &self.instances,
@@ -159,13 +159,13 @@ impl Panel {
     }
 
     /// The range of the report last computed.
-    pub fn range(&self) -> Option<Range> {
+    pub(crate) fn range(&self) -> Option<Range> {
         self.report.as_ref().map(|(range, _)| *range)
     }
 
     /// Sorts by `column`, the other way round when it already sorts by it;
     /// a number highest first, a name in order.
-    pub fn sort_by(&mut self, column: Column) {
+    fn sort_by(&mut self, column: Column) {
         if self.sort == column {
             self.descending = !self.descending;
         } else {
@@ -177,7 +177,7 @@ impl Panel {
     /// The groups of `report` in the table's order, those whose subject
     /// `shown` hides left out, and those without an instance unless `empty_groups`
     /// lists them; equals keep the report's.
-    pub fn order(&self, report: &Report, shown: Shown) -> Vec<usize> {
+    fn order(&self, report: &Report, shown: Shown) -> Vec<usize> {
         let mut order: Vec<usize> = (0..report.groups.len())
             .filter(|&n| {
                 let group = &report.groups[n];
@@ -199,7 +199,7 @@ impl Panel {
     }
 
     /// The instance that `point` of `group` starts.
-    pub fn instance(&self, group: &Group, point: &Point) -> Option<&Instance> {
+    fn instance(&self, group: &Group, point: &Point) -> Option<&Instance> {
         self.instances.iter().find(|instance| {
             instance.from.element == point.element
                 && instance.kind == group.kind
@@ -212,7 +212,7 @@ impl Panel {
     /// The faults of the range, each described, the table of the groups
     /// `shown` keeps, then the chosen group's worst instances. Returns the
     /// instance clicked, if any.
-    pub fn show(&mut self, ui: &mut egui::Ui, title: &str, faults: &[String], shown: Shown) -> Option<Instance> {
+    pub(crate) fn show(&mut self, ui: &mut egui::Ui, title: &str, faults: &[String], shown: Shown) -> Option<Instance> {
         let Some((_, report)) = &self.report else {
             return None;
         };
@@ -399,7 +399,7 @@ fn sorted(group: &Group, column: Column) -> Option<i64> {
         Column::Excluded => Some((group.excluded_loss + group.excluded_suspect) as i64),
         Column::Min => distribution.map(|distribution| distribution.min.value),
         Column::P50 => distribution.map(|distribution| distribution.p50),
-        Column::Mean => distribution.map(|distribution| distribution.mean.round() as i64),
+        Column::Mean => distribution.map(|distribution| nearest(distribution.mean)),
         Column::P99 => distribution.map(|distribution| distribution.p99),
         Column::Max => distribution.map(|distribution| distribution.max.value),
         Column::Total | Column::Share => distribution
@@ -411,7 +411,7 @@ fn sorted(group: &Group, column: Column) -> Option<i64> {
 
 /// What a metric measures, for its hover; none for one this panel does not
 /// know.
-pub fn meaning(metric: &str) -> Option<&'static str> {
+fn meaning(metric: &str) -> Option<&'static str> {
     Some(match metric {
         "wake_latency" => "A task's activation: from its wake to its first run",
         "response" => "A task's activation: from its wake to its end",
@@ -436,7 +436,7 @@ pub fn meaning(metric: &str) -> Option<&'static str> {
 }
 
 /// The instance a cell leads to: the min's or the max's.
-pub fn point(group: &Group, column: Column) -> Option<&Point> {
+fn point(group: &Group, column: Column) -> Option<&Point> {
     let distribution = group.distribution.as_ref()?;
     match column {
         Column::Min => Some(&distribution.min),
@@ -448,7 +448,7 @@ pub fn point(group: &Group, column: Column) -> Option<&Point> {
 /// A cell of a numeric column: the p99, the max and the total marked "≥"
 /// when instances were excluded, as they may have been higher; the share
 /// in percent of the time `known`.
-pub fn cell(group: &Group, column: Column, frequency: Option<f64>, known: i64) -> String {
+fn cell(group: &Group, column: Column, frequency: Option<f64>, known: i64) -> String {
     let bound = if group.lower_bound() { "≥ " } else { "" };
     match column {
         Column::Count => group.count.to_string(),

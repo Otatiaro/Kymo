@@ -17,7 +17,7 @@ enum Word {
 
 /// The words of a filter, sorted by their sign.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Words {
+pub(crate) struct Words {
     some: Vec<Word>,
     wanted: Vec<Word>,
     unwanted: Vec<Word>,
@@ -26,7 +26,7 @@ pub struct Words {
 impl Words {
     /// The words of `text`; an error names a `field=value` whose value is
     /// not an integer.
-    pub fn parse(text: &str) -> Result<Self, String> {
+    pub(crate) fn parse(text: &str) -> Result<Self, String> {
         let mut words = Self::default();
         for word in text.split_whitespace() {
             let (list, word) = match (word.strip_prefix('+'), word.strip_prefix('-')) {
@@ -51,13 +51,13 @@ impl Words {
     }
 
     /// Whether a word leaves anything out.
-    pub fn active(&self) -> bool {
+    pub(crate) fn active(&self) -> bool {
         !self.some.is_empty() || !self.wanted.is_empty() || !self.unwanted.is_empty()
     }
 
     /// Whether the event `decoded` stays, its pointer fields named from
     /// `symbols`.
-    pub fn keeps(&self, symbols: &Symbols, decoded: &Decoded) -> bool {
+    pub(crate) fn keeps(&self, symbols: &Symbols, decoded: &Decoded) -> bool {
         if !self.active() {
             return true;
         }

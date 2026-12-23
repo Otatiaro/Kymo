@@ -2,7 +2,7 @@
 
 use super::{Captures, Instant, Loaded, Options};
 use crate::meaning::{Edge, Meaning, Span};
-use crate::model::Element;
+use crate::model::{Element, nearest};
 use crate::words::Words;
 use crate::{check, durations, events, intervals, meaning, record, stats};
 use serde_json::{Map, Value, json};
@@ -78,7 +78,7 @@ const TO: Argument = argument("to", Kind::Instant, "Where to stop, excluded: an 
 const LIMIT_ARGUMENT: Argument = argument("limit", Kind::Count, "The lines to give at most; 200 by default.");
 
 /// A tool: its name, what it does, its arguments besides the capture's.
-pub struct Tool {
+pub(crate) struct Tool {
     name: &'static str,
     description: &'static str,
     arguments: &'static [Argument],
@@ -325,7 +325,7 @@ person's. Needs a desktop where kymo-ui runs: beside kymo, on the path, or named
 ];
 
 /// The tools as `tools/list` gives them.
-pub fn list() -> Vec<Value> {
+pub(crate) fn list() -> Vec<Value> {
     TOOLS
         .iter()
         .map(|tool| {
@@ -359,7 +359,7 @@ pub fn list() -> Vec<Value> {
 }
 
 /// The tool named `name`.
-pub fn find_tool(name: &str) -> Option<&'static Tool> {
+pub(crate) fn find_tool(name: &str) -> Option<&'static Tool> {
     TOOLS.iter().find(|tool| tool.name == name)
 }
 
@@ -1303,7 +1303,7 @@ fn intervals(captures: &mut Captures, arguments: &Arguments) -> Result<String, S
         distribution.mean,
         loaded.trace.frequency.map_or_else(String::new, |_| format!(
             " ({})",
-            stats::duration(distribution.mean.round() as i64, loaded.trace.frequency)
+            stats::duration(nearest(distribution.mean), loaded.trace.frequency)
         ))
     ));
     lines.push("worst:".to_owned());

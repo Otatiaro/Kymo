@@ -17,6 +17,7 @@
 //! slope over 20 ms counts the turns: a silence longer than half a turn
 //! before the events span 20 ms is not told from a shorter one.
 
+use crate::model::nearest;
 use std::collections::VecDeque;
 
 /// One turn of the 32-bit counter.
@@ -32,7 +33,7 @@ const MEASURED_SPAN_NS: f64 = 1e9;
 const PROVISIONAL_SPAN_NS: f64 = 20e6;
 const PROVISIONAL_HOSTS: u32 = 10;
 
-pub struct Timeline {
+pub(crate) struct Timeline {
     given: Option<f64>,
     /// The host time of the first pass, which host times count from.
     base_ns: Option<u64>,
@@ -106,7 +107,7 @@ impl Fit {
 
 impl Timeline {
     /// A timeline at `clock` hertz, or at the frequency it measures.
-    pub fn new(clock: Option<u64>) -> Self {
+    pub(crate) fn new(clock: Option<u64>) -> Self {
         Self {
             given: clock.map(|hz| hz as f64),
             base_ns: None,
@@ -118,7 +119,7 @@ impl Timeline {
     }
 
     /// A pass of a recording: its host time, and the write index it read.
-    pub fn pass(&mut self, host_ns: u64, write_index: u32) {
+    pub(crate) fn pass(&mut self, host_ns: u64, write_index: u32) {
         let base = *self.base_ns.get_or_insert(host_ns);
         let host = host_ns.saturating_sub(base) as f64;
         // Of the passes that read one write index, the first is the best
@@ -145,7 +146,7 @@ impl Timeline {
 
     /// The cycles of the event at `index`, its timestamp extended to 64 bits;
     /// events come in index order.
-    pub fn event(&mut self, index: u32, timestamp: u32) -> i64 {
+    pub(crate) fn event(&mut self, index: u32, timestamp: u32) -> i64 {
         let host = self.host(index);
         let cycles = match self.last {
             None => {
@@ -159,7 +160,7 @@ impl Timeline {
                     (Some(hz), Some(now), Some(then)) => ((now - then) * hz / 1e9 - delta as f64) / TURN,
                     _ => 0.0,
                 };
-                last.cycles + delta + ((turns.round() as i64) << 32)
+                last.cycles + delta + (nearest(turns) << 32)
             }
         };
         if let Some(host) = host {
@@ -174,19 +175,19 @@ impl Timeline {
     }
 
     /// The frequency given, or else the one measured so far.
-    pub fn frequency(&self) -> Option<f64> {
+    pub(crate) fn frequency(&self) -> Option<f64> {
         self.given.or_else(|| self.fit.frequency())
     }
 
     /// The frequency measured over the events so far, and the seconds they span.
-    pub fn measured(&self) -> Option<(f64, f64)> {
+    pub(crate) fn measured(&self) -> Option<(f64, f64)> {
         self.fit
             .frequency()
             .map(|hz| (hz, (self.fit.last - self.fit.first) / 1e9))
     }
 
     /// The seconds from the first event to `cycles`, at `frequency`.
-    pub fn seconds(&self, cycles: i64, frequency: Option<f64>) -> Option<f64> {
+    pub(crate) fn seconds(&self, cycles: i64, frequency: Option<f64>) -> Option<f64> {
         frequency.map(|hz| (cycles - self.origin) as f64 / hz)
     }
 }

@@ -1,7 +1,8 @@
 //! The catalogue of event types, read from the target's ELF: each type id the
 //! linker assigned, the type it stands for, and that type's layout from the
 //! DWARF; and every trace ring, each static object of type
-//! `kymo::ring<Slots, Clock>`.
+//! `kymo::ring<Slots, Clock>`, a variable or a data member of one, its layout
+//! checked against wire.rs.
 //! Nothing about an event is known to the host in advance.
 //!
 //! A type id is the offset of a symbol `kymo::detail::type_key<Event>::name.kymo_id`
@@ -16,6 +17,7 @@ use crate::symbols::{Numeric, Symbols};
 use crate::target::Result;
 use crate::text::{self, Text};
 use crate::values::Reading;
+use crate::wire;
 use gimli::{AttributeValue, DebugInfoOffset, DwAte, EndianSlice, Operation, RunTimeEndian, UnitOffset};
 use object::{Object, ObjectSection, ObjectSymbol};
 use std::borrow::Cow;
@@ -34,7 +36,7 @@ const RING_PREFIX: &str = "kymo::ring<";
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Type {
     pub name: String,
-    pub size: Option<u64>,
+    pub size: Option<u32>,
     pub kind: Kind,
 }
 
@@ -46,7 +48,7 @@ pub enum Kind {
     Enum(Vec<(i64, String)>),
     Pointer(Pointee),
     /// An array, by the length of each dimension.
-    Array(Box<Type>, Vec<u64>),
+    Array(Box<Type>, Vec<u32>),
     /// A `std::chrono::duration`, or a `time_point` by its duration since its
     /// clock's epoch: the count's type, and the seconds one count lasts as a
     /// ratio, numerator then denominator.
@@ -69,7 +71,7 @@ pub enum Pointee {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Field {
     pub name: String,
-    pub offset: u64,
+    pub offset: u32,
     pub ty: Type,
 }
 
@@ -77,7 +79,7 @@ pub struct Field {
 pub struct Event {
     pub id: u16,
     pub name: String,
-    pub size: u64,
+    pub size: u32,
     pub fields: Vec<Field>,
     /// The text the type declares, `kymo_text` (text.rs).
     pub text: Option<Text>,
@@ -86,7 +88,7 @@ pub struct Event {
 /// The member of a duration's begin that holds the event it is of.
 const DURATION_EVENT: &str = "event";
 /// The member of a keyed duration's begin and end that holds its key.
-pub const DURATION_KEY: &str = "kymo_key";
+pub(crate) const DURATION_KEY: &str = "kymo_key";
 
 /// An edge of a duration: an event of type `kymo::begin_of<Event>`,
 /// `kymo::end_of<Event>`, or their keyed variants (target/include/kymo/kymo.hpp).
@@ -97,7 +99,7 @@ pub struct Duration {
     /// The qualified name of the event the duration is of.
     pub of: String,
     pub begins: bool,
-    pub keyed: bool,
+    pub(crate) keyed: bool,
 }
 
 impl Duration {
@@ -120,18 +122,50 @@ impl Duration {
     }
 }
 
-/// A static object of type `kymo::ring<Slots, Clock>`, its clock whatever it is.
+/// A static object of type `kymo::ring<Slots, Clock>`, a variable, `app::ring`,
+/// or a member of one, `app::box.events`, its clock whatever it is, laid out as
+/// wire.rs says: a power of two of slots, at least two, whole in 32-bit
+/// addresses.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ring {
+    name: String,
+    address: u32,
+    slots: u32,
+}
+
+impl Ring {
+    pub fn new(name: String, address: u64, slots: u32) -> Result<Self> {
+        if slots < 2 || !slots.is_power_of_two() {
+            return Err(format!("{name}: a ring of {slots} slots, not a power of two from 2 up").into());
+        }
+        // An address past 32 bits is refused below.
+        let ring = Self {
+            name,
+            address: u32::try_from(address).unwrap_or(u32::MAX),
+            slots,
+        };
+        if address.saturating_add(ring.size()) > 1 << 32 {
+            return Err(format!(
+                "{}: a ring of {slots} slots at {address:#x} goes past 32-bit addresses",
+                ring.name
+            )
+            .into());
+        }
+        Ok(ring)
+    }
+
     /// The object's qualified name.
-    pub name: String,
-    pub address: u64,
-    pub slots: u32,
-    pub size: u64,
-    pub write_index_offset: u64,
-    /// The writers lapped by the ring, the word right after the write index.
-    pub lapped_offset: u64,
-    pub slots_offset: u64,
+    pub fn name(&self) -> &str {
+        &self.name
+    }
+
+    pub(crate) fn address(&self) -> u32 {
+        self.address
+    }
+
+    pub fn slots(&self) -> u32 {
+        self.slots
+    }
 }
 
 pub struct Catalogue {
@@ -188,12 +222,6 @@ pub fn parse_with_svd(data: &[u8], name: &str, svd: Option<&Path>) -> Result<Cat
     Ok(catalogue)
 }
 
-/// The catalogue of the image at `path`.
-pub fn read(path: &Path) -> Result<Catalogue> {
-    let data = std::fs::read(path).map_err(|error| format!("{}: {error}", path.display()))?;
-    parse(&data, &path.display().to_string())
-}
-
 /// The catalogue of the image `data`, called `image` in errors.
 pub fn parse(data: &[u8], image: &str) -> Result<Catalogue> {
     let file = object::File::parse(data).map_err(|error| format!("{image}: {error}"))?;
@@ -242,10 +270,12 @@ pub fn parse(data: &[u8], image: &str) -> Result<Catalogue> {
                     .ok_or_else(|| format!("{name}: no member {DURATION_EVENT}"))?;
                 let (_, inner, text) = layout(&duration.of, id)?;
                 fields.retain(|field| field.name != DURATION_EVENT);
-                fields.extend(inner.into_iter().map(|field| Field {
-                    offset: event + field.offset,
-                    ..field
-                }));
+                for field in inner {
+                    let offset = event
+                        .checked_add(field.offset)
+                        .ok_or_else(|| format!("{name}: {} lies past 32 bits", field.name))?;
+                    fields.push(Field { offset, ..field });
+                }
                 template = text;
             }
             // A text that does not suit the fields is warned of, and the event
@@ -368,7 +398,7 @@ fn keyed_type(demangled: &str) -> Result<&str> {
 
 type Slice<'a> = EndianSlice<'a, RunTimeEndian>;
 /// A structure's size, its data members, and the text it declares.
-type Layout = (u64, Vec<Field>, Option<String>);
+type Layout = (u32, Vec<Field>, Option<String>);
 
 type Unit<'a> = gimli::Unit<Slice<'a>>;
 type Names = HashMap<DebugInfoOffset, String>;
@@ -504,40 +534,50 @@ fn debug_info(file: &object::File, wanted: Vec<&str>) -> Result<DebugInfo> {
         }
     }
 
+    let at_zero: Vec<&str> = file
+        .symbols()
+        .filter(|symbol| symbol.kind() == object::SymbolKind::Data && symbol.address() == 0)
+        .filter_map(|symbol| symbol.name().ok())
+        .collect();
     let mut bases = BTreeMap::new();
     let mut numbers = BTreeMap::new();
     let mut rings: Vec<Ring> = Vec::new();
     for (address, variable) in variables {
+        // The linker moves to 0 the variables it removes (--gc-sections),
+        // where memory may start: one that is there has its symbol.
+        if address == 0
+            && !variable_name(&units, &variable_names, variable)?
+                .is_some_and(|name| at_zero.iter().any(|symbol| is_symbol_of(symbol, &name)))
+        {
+            continue;
+        }
         let Some(ty) = variable_type(&units, variable)? else {
             continue;
         };
         let ty = strip(&units, ty)?;
-        let (unit, offset) = locate(&units, ty)?;
-        if unit.entry(offset)?.tag() == gimli::DW_TAG_base_type {
-            if let Some(reading) = Reading::of(&describe(&dwarf, unit, &names, offset, true)?) {
-                numbers.entry(address).or_insert(Numeric { reading, member: None });
+        if let Some(name) = names.get(&ty) {
+            let mut found = Vec::new();
+            base_classes(&units, &names, &definitions, name, 0, &mut found)?;
+            if !found.is_empty() {
+                bases.insert(address, found);
             }
-            continue;
         }
-        let Some(name) = names.get(&ty) else {
-            continue;
-        };
-        if name.starts_with(RING_PREFIX) && !rings.iter().any(|ring| ring.address == address) {
-            let object = variable_name(&units, &variable_names, variable)?
-                .ok_or_else(|| format!("a {name} at {address:#x} without a name"))?;
-            let (unit, offset) = locate(&units, ty)?;
-            rings.push(ring_layout(&dwarf, unit, offset, object, address)?);
-        }
-        let mut found = Vec::new();
-        base_classes(&units, &names, &definitions, name, 0, &mut found)?;
-        if !found.is_empty() {
-            bases.insert(address, found);
-        }
-        let mut fields = Vec::new();
-        numeric_members(&dwarf, &units, &names, &definitions, name, 0, &mut fields)?;
-        for (offset, member, reading) in fields {
-            let member = Some((address, member));
-            numbers.entry(address + offset).or_insert(Numeric { reading, member });
+        for (offset, path, part) in parts_of(&dwarf, &units, &names, &definitions, ty)? {
+            let at = address + offset;
+            match part {
+                Part::Number(reading) => {
+                    let member = (!path.is_empty()).then_some((address, path));
+                    numbers.entry(at).or_insert(Numeric { reading, member });
+                }
+                // An object is described by each unit that defines it.
+                Part::Ring(_) if rings.iter().any(|ring| u64::from(ring.address) == at) => {}
+                Part::Ring(ty) => {
+                    let object = variable_name(&units, &variable_names, variable)?
+                        .ok_or_else(|| format!("a kymo::ring at {at:#x} in an object without a name"))?;
+                    let (unit, offset) = locate(&units, ty)?;
+                    rings.push(ring_layout(&dwarf, unit, offset, joined(object, &path), at)?);
+                }
+            }
         }
     }
     rings.sort_by(|a, b| a.name.cmp(&b.name));
@@ -635,6 +675,14 @@ fn variable_name(units: &[Unit], variable_names: &Names, mut offset: DebugInfoOf
     Ok(None)
 }
 
+/// Whether `symbol` is that of the variable `name`, qualified: its own name,
+/// mangled after its length, or as it is outside a namespace, before the
+/// suffix the compiler may add (`.lto_priv.0`).
+fn is_symbol_of(symbol: &str, name: &str) -> bool {
+    let own = name.rsplit("::").next().unwrap_or(name);
+    symbol.split('.').next() == Some(own) || symbol.contains(&format!("{}{own}", own.len()))
+}
+
 /// The type at `offset` with its qualifiers and typedefs removed.
 fn strip(units: &[Unit], mut offset: DebugInfoOffset) -> Result<DebugInfoOffset> {
     loop {
@@ -702,68 +750,88 @@ fn base_classes(
     Ok(())
 }
 
-/// The numeric data members of the class `name`, by offset from `at`, name
-/// and reading, a base class's included, as one definition of the class gives
-/// them: what a comparator set on a member of a static object watches.
-fn numeric_members(
+/// What the host reads in a static object: a number, which a comparator may
+/// watch, or a ring, by its type.
+enum Part {
+    Number(Reading),
+    Ring(DebugInfoOffset),
+}
+
+/// The numbers and the rings in an object of the type `ty`, qualifiers and
+/// typedefs removed: each by its offset and its path, `inner.member`, empty
+/// for the object itself. A base class's members are the object's. Arrays,
+/// unions, bit-fields and virtual bases are left out, and what a ring holds is
+/// its own.
+fn parts_of(
     dwarf: &gimli::Dwarf<Slice>,
     units: &[Unit],
     names: &Names,
     definitions: &BTreeMap<String, Vec<DebugInfoOffset>>,
-    name: &str,
-    at: u64,
-    found: &mut Vec<(u64, String, Reading)>,
-) -> Result<()> {
-    let Some(&definition) = definitions.get(name).and_then(|list| list.first()) else {
-        return Ok(());
+    ty: DebugInfoOffset,
+) -> Result<Vec<(u64, String, Part)>> {
+    // A type declared here is defined elsewhere, under the same name.
+    let (unit, local) = locate(units, ty)?;
+    let ty = match unit.entry(local)?.attr(gimli::DW_AT_declaration) {
+        Some(_) => match names.get(&ty).and_then(|name| definitions.get(name)?.first()) {
+            Some(&definition) => definition,
+            None => return Ok(Vec::new()),
+        },
+        None => ty,
     };
-    let (unit, local) = locate(units, definition)?;
-    if !matches!(
-        unit.entry(local)?.tag(),
-        gimli::DW_TAG_structure_type | gimli::DW_TAG_class_type
-    ) {
-        return Ok(());
+    let (unit, local) = locate(units, ty)?;
+    match unit.entry(local)?.tag() {
+        gimli::DW_TAG_base_type => {
+            let reading = Reading::of(&describe(dwarf, unit, names, local, true)?);
+            let number = reading.map(|reading| (0, String::new(), Part::Number(reading)));
+            return Ok(number.into_iter().collect());
+        }
+        gimli::DW_TAG_structure_type | gimli::DW_TAG_class_type => {}
+        _ => return Ok(Vec::new()),
     }
+    if names.get(&ty).is_some_and(|name| name.starts_with(RING_PREFIX)) {
+        return Ok(vec![(0, String::new(), Part::Ring(ty))]);
+    }
+    let mut found = Vec::new();
     let mut tree = unit.entries_tree(Some(local))?;
     let mut children = tree.root()?.children();
-    let mut bases = Vec::new();
     while let Some(child) = children.next()? {
         let entry = child.entry();
-        // A virtual base, or a member at no fixed offset, is left aside.
+        let member = match entry.tag() {
+            gimli::DW_TAG_inheritance => String::new(),
+            gimli::DW_TAG_member
+                if entry.attr(gimli::DW_AT_declaration).is_none() && entry.attr(gimli::DW_AT_bit_size).is_none() =>
+            {
+                let Some(name) = entry.attr_value(gimli::DW_AT_name) else {
+                    continue;
+                };
+                dwarf.attr_string(unit, name)?.to_string_lossy().into_owned()
+            }
+            _ => continue,
+        };
+        // A virtual base, or a member at no fixed offset, is left out.
         let offset = entry
             .attr_value(gimli::DW_AT_data_member_location)
             .map_or(Some(0), |value| value.udata_value());
         let (Some(offset), Some(ty)) = (offset, entry.attr_value(gimli::DW_AT_type)) else {
             continue;
         };
-        let Some(ty) = reference(unit, ty)? else {
-            continue;
-        };
-        match entry.tag() {
-            gimli::DW_TAG_inheritance => bases.push((at + offset, ty)),
-            gimli::DW_TAG_member
-                if entry.attr(gimli::DW_AT_declaration).is_none() && entry.attr(gimli::DW_AT_bit_size).is_none() =>
-            {
-                let Some(member) = entry.attr_value(gimli::DW_AT_name) else {
-                    continue;
-                };
-                let member = dwarf.attr_string(unit, member)?.to_string_lossy().into_owned();
-                let (type_unit, type_offset) = locate(units, strip(units, ty)?)?;
-                if type_unit.entry(type_offset)?.tag() == gimli::DW_TAG_base_type
-                    && let Some(reading) = Reading::of(&describe(dwarf, type_unit, names, type_offset, true)?)
-                {
-                    found.push((at + offset, member, reading));
-                }
+        if let Some(ty) = reference(unit, ty)? {
+            let ty = strip(units, ty)?;
+            for (at, path, part) in parts_of(dwarf, units, names, definitions, ty)? {
+                found.push((offset + at, joined(member.clone(), &path), part));
             }
-            _ => {}
         }
     }
-    for (offset, base) in bases {
-        if let Some(base) = names.get(&strip(units, base)?) {
-            numeric_members(dwarf, units, names, definitions, base, offset, found)?;
-        }
+    Ok(found)
+}
+
+/// `object.path`, or the one that is not empty.
+fn joined(object: String, path: &str) -> String {
+    match (object.is_empty(), path.is_empty()) {
+        (true, _) => path.to_owned(),
+        (_, true) => object,
+        _ => format!("{object}.{path}"),
     }
-    Ok(())
 }
 
 /// The ring `name` at `address`, of the type `kymo::ring<Slots, Clock>` at
@@ -815,23 +883,43 @@ fn ring_layout(
             .copied()
             .ok_or_else(|| format!("{name}: no {wanted} in the DWARF"))
     };
-    let ring = Ring {
-        slots: u32::try_from(get(&parameters, "Slots")?)?,
-        size,
-        lapped_offset: get(&members, "lapped")?,
-        write_index_offset: get(&members, "write_index")?,
-        slots_offset: get(&members, "slots")?,
-        name,
-        address,
-    };
-    if ring.slots < 2
-        || !ring.slots.is_power_of_two()
-        || ring.lapped_offset != ring.write_index_offset + 4
-        || ring.size < ring.slots_offset + u64::from(ring.slots * crate::wire::SLOT_BYTES)
-    {
-        return Err(format!("{}: unexpected geometry {ring:?}", ring.name).into());
-    }
+    let slots = u32::try_from(get(&parameters, "Slots")?)?;
+    let offsets = [
+        get(&members, "write_index")?,
+        get(&members, "lapped")?,
+        get(&members, "slots")?,
+    ];
+    let ring = Ring::new(name, address, slots)?;
+    check_layout(&ring, offsets, size)?;
     Ok(ring)
+}
+
+/// Refuses `ring` if the DWARF does not lay it out as wire.rs says: `offsets`
+/// are those of its write index, count of writers lapped and slots.
+fn check_layout(ring: &Ring, offsets: [u64; 3], size: u64) -> Result<()> {
+    let expected = [wire::WRITE_INDEX_OFFSET, wire::LAPPED_OFFSET, wire::SLOTS_OFFSET].map(u64::from);
+    if offsets != expected || size != ring.size() {
+        return Err(format!(
+            "{}: write_index, lapped and slots at {offsets:?} in {size} bytes, \
+             this kymo reads them at {expected:?} in {}",
+            ring.name,
+            ring.size()
+        )
+        .into());
+    }
+    Ok(())
+}
+
+/// A size, an offset or a length the DWARF gives: the target's addresses are
+/// 32 bits, and so are these.
+fn word(value: u64) -> Result<u32> {
+    u32::try_from(value).map_err(|_| format!("{value:#x} in the DWARF: past 32 bits").into())
+}
+
+/// The length of the array dimension whose last index is `upper`: GCC gives
+/// a pointed-to array of no element an `upper` of -1, unsigned in 32 bits.
+fn length(upper: u64) -> Result<u32> {
+    Ok(word(upper)?.wrapping_add(1))
 }
 
 /// The size, the data members and the text of the structure at `offset`.
@@ -841,6 +929,7 @@ fn record(dwarf: &gimli::Dwarf<Slice>, unit: &Unit, names: &Names, offset: UnitO
         .attr_value(gimli::DW_AT_byte_size)
         .and_then(|value| value.udata_value())
         .ok_or("a structure without a size")?;
+    let size = word(size)?;
     let mut fields = Vec::new();
     let mut template = None;
     let mut tree = unit.entries_tree(Some(offset))?;
@@ -866,9 +955,11 @@ fn record(dwarf: &gimli::Dwarf<Slice>, unit: &Unit, names: &Names, offset: UnitO
             return Err(format!("{name}: bit-fields are not supported").into());
         }
         let offset = match member.attr_value(gimli::DW_AT_data_member_location) {
-            Some(value) => value
-                .udata_value()
-                .ok_or_else(|| format!("{name}: offset is not a constant"))?,
+            Some(value) => word(
+                value
+                    .udata_value()
+                    .ok_or_else(|| format!("{name}: offset is not a constant"))?,
+            )?,
             None => 0,
         };
         let type_offset = type_of(member)?.ok_or_else(|| format!("{name}: no type"))?;
@@ -926,9 +1017,11 @@ fn describe(
     };
     let own_size = entry
         .attr_value(gimli::DW_AT_byte_size)
-        .and_then(|value| value.udata_value());
+        .and_then(|value| value.udata_value())
+        .map(word)
+        .transpose()?;
     let inner = type_of(&entry)?;
-    let address_size = u64::from(unit.encoding().address_size);
+    let address_size = u32::from(unit.encoding().address_size);
     let unnamed = || name.clone().unwrap_or_else(|| "<unnamed>".to_owned());
     Ok(match entry.tag() {
         gimli::DW_TAG_const_type | gimli::DW_TAG_volatile_type => {
@@ -993,8 +1086,8 @@ fn describe(
                         .attr_value(gimli::DW_AT_upper_bound)
                         .and_then(|value| value.udata_value()),
                 ) {
-                    (Some(count), _) => lengths.push(count),
-                    (None, Some(upper)) => lengths.push(upper + 1),
+                    (Some(count), _) => lengths.push(word(count)?),
+                    (None, Some(upper)) => lengths.push(length(upper)?),
                     (None, None) => {
                         known = false;
                         lengths.push(0);
@@ -1008,7 +1101,14 @@ fn describe(
             let size = element
                 .size
                 .filter(|_| known)
-                .map(|size| size * lengths.iter().product::<u64>());
+                .map(|size| {
+                    word(
+                        lengths
+                            .iter()
+                            .fold(u64::from(size), |size, &length| size.saturating_mul(u64::from(length))),
+                    )
+                })
+                .transpose()?;
             let kind = if known {
                 Kind::Array(Box::new(element.clone()), lengths)
             } else {
@@ -1094,7 +1194,7 @@ fn describe(
 /// one: a single member, `_M_elems` (libstdc++) or `__elems_` (libc++), a C
 /// array that fills it. An empty `std::array` holds no C array and stays a
 /// structure.
-fn standard_array(qualified: Option<&String>, size: u64, fields: &[Field]) -> Option<Kind> {
+fn standard_array(qualified: Option<&String>, size: u32, fields: &[Field]) -> Option<Kind> {
     if !standard(qualified?)?.starts_with("array<") {
         return None;
     }
@@ -1109,7 +1209,7 @@ fn standard_array(qualified: Option<&String>, size: u64, fields: &[Field]) -> Op
 /// the count, `__r` (libstdc++) or `__rep_` (libc++), an integer; the
 /// duration of a time point, `__d` or `__d_`. The period is read from the
 /// duration's name, `ratio<1, 1000>` and the like.
-fn standard_chrono(qualified: Option<&String>, size: u64, fields: &[Field]) -> Option<Kind> {
+fn standard_chrono(qualified: Option<&String>, size: u32, fields: &[Field]) -> Option<Kind> {
     let name = standard(qualified?)?.strip_prefix("chrono::")?;
     if name.starts_with("duration<") {
         let rep = match only_member(size, fields, &["__r", "__rep_"])? {
@@ -1153,7 +1253,7 @@ fn standard(qualified: &str) -> Option<&str> {
 
 /// The kind of the single member of a structure of `size` bytes, when it
 /// fills it and has one of the `names`.
-fn only_member<'a>(size: u64, fields: &'a [Field], names: &[&str]) -> Option<&'a Kind> {
+fn only_member<'a>(size: u32, fields: &'a [Field], names: &[&str]) -> Option<&'a Kind> {
     let [field] = fields else {
         return None;
     };
@@ -1211,12 +1311,69 @@ mod tests {
         }
     }
 
-    fn base(encoding: gimli::DwAte, size: u64) -> Type {
+    fn base(encoding: gimli::DwAte, size: u32) -> Type {
         Type {
             name: "long long int".to_owned(),
             size: Some(size),
             kind: Kind::Base(encoding),
         }
+    }
+
+    #[test]
+    fn a_ring_has_a_power_of_two_of_slots_whole_in_32_bit_addresses() {
+        let ring = |address, slots| Ring::new("app::ring".to_owned(), address, slots);
+        for slots in [0, 1, 3] {
+            let refused = ring(0x2000_0000, slots).unwrap_err().to_string();
+            assert!(
+                refused.contains(&format!("app::ring: a ring of {slots} slots")),
+                "{refused}"
+            );
+        }
+        // Two slots after the counters: 40 bytes.
+        let last = (1 << 32) - 40;
+        assert_eq!(ring(last, 2).unwrap().slots(), 2);
+        // The last ring's slots take 2^32 bytes: 0 if counted in 32 bits.
+        for (address, slots) in [(last + 4, 2), (1 << 32, 2), (u64::MAX, 2), (0, 1 << 28)] {
+            let refused = ring(address, slots).unwrap_err().to_string();
+            assert!(refused.contains("past 32-bit addresses"), "{refused}");
+        }
+    }
+
+    #[test]
+    fn a_ring_laid_out_otherwise_is_refused() {
+        let ring = Ring::new("app::ring".to_owned(), 0x2000_0000, 2).unwrap();
+        assert!(check_layout(&ring, [0, 4, 8], 40).is_ok());
+        for (offsets, size) in [([4, 0, 8], 40), ([4, 8, 12], 44), ([0, 4, 16], 48), ([0, 4, 8], 56)] {
+            let refused = check_layout(&ring, offsets, size).unwrap_err().to_string();
+            assert!(
+                refused.contains(&format!(
+                    "app::ring: write_index, lapped and slots at {offsets:?} in {size}"
+                )),
+                "{refused}"
+            );
+        }
+    }
+
+    #[test]
+    fn a_variable_is_known_by_its_symbol() {
+        for (symbol, name) in [
+            ("_ZN3app4ringE", "app::ring"),
+            ("_ZN12_GLOBAL__N_14ringE", "(anonymous namespace)::ring"),
+            ("_ZZ10test_entryvE4ring.lto_priv.0", "ring"),
+            ("ring", "ring"),
+            ("ring.0", "ring"),
+        ] {
+            assert!(is_symbol_of(symbol, name), "{symbol}");
+        }
+        assert!(!is_symbol_of("ring_vectors", "app::ring"));
+        assert!(!is_symbol_of("_ZN3app8own_ringE", "app::ring"));
+    }
+
+    #[test]
+    fn an_array_bounded_by_minus_one_has_no_element() {
+        assert_eq!(length(7).unwrap(), 8);
+        assert_eq!(length(0xffff_ffff).unwrap(), 0);
+        assert!(length(1 << 32).is_err());
     }
 
     #[test]

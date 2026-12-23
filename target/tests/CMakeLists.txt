@@ -450,6 +450,20 @@ foreach(cpu ${KYMO_CPUS})
 	endforeach()
 endforeach()
 
+# - record-member: rings that are members of static objects, private,
+#   inherited or nested, each named and recorded by the host as record does.
+set_property(SOURCE record/member.cpp APPEND PROPERTY COMPILE_OPTIONS -fno-access-control)
+foreach(cpu ${KYMO_CPUS})
+	foreach(level Og Os Os-lto)
+		set(name record-member-${cpu}-${level})
+		kymo_qemu_image(${name} ${cpu} ${level} SOURCES record/member.cpp record/member_unit.cpp)
+		kymo_test(${name} ${Python3_EXECUTABLE} ${CMAKE_CURRENT_SOURCE_DIR}/record.py
+			--qemu ${KYMO_QEMU} --machine ${machine_${cpu}}
+			--image $<TARGET_FILE:${name}> --host ${KYMO_HOST}
+			--channels app::heir.events app::nest.inner.events app::own.events)
+	endforeach()
+endforeach()
+
 # - record-lap: writers held for more than a lap while the host records,
 #   which follows (it reads each held writer before the lap) or falls behind
 #   (the lap comes between two of its reads).

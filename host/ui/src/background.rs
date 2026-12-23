@@ -9,7 +9,7 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{GCLP_HBRBACKGROUND, SetClassLo
 
 /// Gives the window's class a background of `color`, before the window is
 /// shown.
-pub fn set(window: &impl HasWindowHandle, color: Color32) {
+pub(crate) fn set(window: &impl HasWindowHandle, color: Color32) {
     let Ok(handle) = window.window_handle() else {
         return;
     };

@@ -15,6 +15,7 @@
 //! a min, a percentile, a max or a mean; its regression a percentage. Numbers
 //! compare as 64-bit floating-point.
 
+use crate::model::nearest;
 use crate::stats::{self, Group, Point, Report, Sampled};
 use crate::values::{self, Curve};
 use serde::Deserialize;
@@ -30,7 +31,7 @@ pub enum Outcome {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Verdict {
-    pub outcome: Outcome,
+    pub(crate) outcome: Outcome,
     pub line: String,
 }
 
@@ -341,7 +342,7 @@ fn value_rule(
 }
 
 /// The rules of a rules file, and the reference it names, as written.
-pub fn rules(text: &str) -> Result<(Vec<Rule>, Option<String>), String> {
+pub(crate) fn rules(text: &str) -> Result<(Vec<Rule>, Option<String>), String> {
     let file: File = serde_json::from_str(text).map_err(|error| error.to_string())?;
     let rules = file
         .rules
@@ -404,7 +405,7 @@ struct BaselinePoint {
     value: f64,
 }
 
-pub fn baseline(text: &str) -> Result<Baseline, String> {
+fn baseline(text: &str) -> Result<Baseline, String> {
     let baseline: Baseline = serde_json::from_str(text).map_err(|error| error.to_string())?;
     if baseline.schema != "kymo-stats" || baseline.version != 1 {
         return Err(format!(
@@ -529,7 +530,7 @@ fn show(stat: Option<Stat>, value: f64, frequency: Option<f64>) -> String {
     match stat {
         Some(Stat::Share) => format!("{:.2} %", value * 100.0),
         Some(Stat::Count) | None => format!("{value}"),
-        Some(_) => stats::duration(value.round() as i64, frequency),
+        Some(_) => stats::duration(nearest(value), frequency),
     }
 }
 

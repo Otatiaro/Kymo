@@ -15,7 +15,7 @@ use crate::swo::{Exception, Watched};
 /// Where an exception's span starts or ends: the cycles of its packet, or a
 /// bound of the coverage, `lost`, where the packet is not in the stream.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct At {
+pub(crate) struct At {
     pub cycles: i64,
     pub lost: bool,
 }
@@ -28,7 +28,7 @@ pub struct At {
 /// that one is delayed, and up to `to`, from `sure`, the timestamp before
 /// its exit when that one is.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Line {
+pub(crate) struct Line {
     pub exception: u16,
     pub depth: Option<usize>,
     pub from: At,
@@ -40,12 +40,13 @@ pub struct Line {
 
 impl Line {
     /// Whether the handler may run at `cycles`.
-    pub fn may_hold(&self, cycles: i64) -> bool {
+    #[cfg(test)]
+    fn may_hold(&self, cycles: i64) -> bool {
         self.earliest <= cycles && cycles < self.to.cycles
     }
 
     /// Whether the handler surely runs at `cycles`.
-    pub fn holds(&self, cycles: i64) -> bool {
+    pub(crate) fn holds(&self, cycles: i64) -> bool {
         self.from.cycles <= cycles && cycles < self.sure
     }
 }
@@ -53,14 +54,14 @@ impl Line {
 /// The exceptions' spans, in the order they end, and the cycles of the
 /// packets that contradict the nesting.
 #[derive(Debug, Default, PartialEq, Eq)]
-pub struct Nested {
+pub(crate) struct Nested {
     pub lines: Vec<Line>,
     pub contradictions: Vec<i64>,
 }
 
 /// The stretches of `watched`'s stream whose packets are dated, in cycles:
 /// from its first anchor to its last, less its gaps.
-pub fn coverage(watched: &Watched) -> Vec<(i64, i64)> {
+pub(crate) fn coverage(watched: &Watched) -> Vec<(i64, i64)> {
     let Some((first, last)) = watched.span else {
         return Vec::new();
     };
@@ -80,7 +81,7 @@ pub fn coverage(watched: &Watched) -> Vec<(i64, i64)> {
 
 /// The handlers' spans `exceptions`, in the order of the stream, give
 /// within `coverage`.
-pub fn nest(exceptions: &[Exception], coverage: &[(i64, i64)]) -> Nested {
+pub(crate) fn nest(exceptions: &[Exception], coverage: &[(i64, i64)]) -> Nested {
     let mut nesting = Nesting::default();
     let mut stretches = coverage.iter().copied();
     let mut stretch = stretches.next();

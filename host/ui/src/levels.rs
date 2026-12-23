@@ -11,7 +11,7 @@ use crate::timeline::View;
 /// thirds of them: events appended near that bound do not rebuild it over
 /// and over, and the levels together hold at most twice as many entries as
 /// there are events.
-pub struct Levels {
+pub(crate) struct Levels {
     cycles: Vec<i64>,
     /// The neighbouring events whose cycles first differ at each bit, plus
     /// one; at 0, the equal ones. Two neighbours share their bucket of 2^k
@@ -34,7 +34,7 @@ impl Default for Levels {
 
 impl Levels {
     /// Appends `cycles`, sorted, none before the last event already held.
-    pub fn extend(&mut self, cycles: &[i64]) {
+    pub(crate) fn extend(&mut self, cycles: &[i64]) {
         let Some(&next) = cycles.first() else {
             return;
         };
@@ -97,7 +97,7 @@ impl Levels {
         }
     }
 
-    pub fn cycles(&self) -> &[i64] {
+    pub(crate) fn cycles(&self) -> &[i64] {
         &self.cycles
     }
 
@@ -106,9 +106,9 @@ impl Levels {
     /// is no wider than a pixel: a bucket's first and last event then fall
     /// in the same column or in two adjacent ones, and no column between
     /// them can be empty.
-    pub fn columns(&self, view: &View) -> Vec<(f32, f32)> {
+    pub(crate) fn columns(&self, view: &View) -> Vec<(f32, f32)> {
         let low = view.cycles(view.left);
-        let high = view.origin + (view.start + view.span).ceil() as i64;
+        let high = view.end();
         let per_pixel = view.span / view.width;
         let coarsest = self
             .levels
@@ -203,7 +203,7 @@ mod tests {
             {
                 coarse += 1;
             }
-            let right = view.left + view.width as f32;
+            let right = view.right();
             let mut expected: Vec<f32> = cycles
                 .iter()
                 .map(|&at| view.x((at - view.origin) as f64).floor())

@@ -3,9 +3,10 @@
 use super::rows::Mark;
 use super::times::grouped;
 use super::{NARROWEST, TICK};
+use kymo::model::nearest;
 
 /// The view's mapping between cycles and pixels.
-pub struct View {
+pub(crate) struct View {
     /// The cycles the view counts from.
     pub origin: i64,
     /// The left edge and the width, in cycles from `origin`.
@@ -16,28 +17,55 @@ pub struct View {
     pub width: f64,
 }
 
+/// `value` in the precision egui draws with.
+pub(crate) fn single(value: f64) -> f32 {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "no conversion but `as` goes from f64 to f32; it rounds to the nearest"
+    )]
+    let single = value as f32;
+    single
+}
+
+/// The position `value` falls in, counted from 0, the first for one before it.
+pub(crate) fn position(value: f64) -> usize {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "no conversion but `as` goes from f64 to usize; it saturates"
+    )]
+    let position = value as usize;
+    position
+}
+
 impl View {
+    /// The right edge, in pixels.
+    pub(crate) fn right(&self) -> f32 {
+        self.left + single(self.width)
+    }
+
+    /// The last cycle in view, absolute.
+    pub(crate) fn end(&self) -> i64 {
+        self.origin + nearest((self.start + self.span).ceil())
+    }
+
     /// The pixel of `cycles` from the origin.
-    pub fn x(&self, cycles: f64) -> f32 {
-        self.left + ((cycles - self.start) / self.span * self.width) as f32
+    pub(crate) fn x(&self, cycles: f64) -> f32 {
+        self.left + single((cycles - self.start) / self.span * self.width)
     }
 
     /// The pixel column of `cycles`, absolute.
-    pub fn column(&self, cycles: i64) -> f32 {
+    pub(crate) fn column(&self, cycles: i64) -> f32 {
         self.x((cycles - self.origin) as f64).floor()
     }
 
     /// The cycles, absolute, at pixel `x`.
-    pub fn cycles(&self, x: f32) -> i64 {
-        self.origin + (self.start + f64::from(x - self.left) / self.width * self.span).round() as i64
+    pub(crate) fn cycles(&self, x: f32) -> i64 {
+        self.origin + nearest(self.start + f64::from(x - self.left) / self.width * self.span)
     }
 
     /// The marks in view, at least a pixel wide, merged where they touch.
     pub(super) fn bands(&self, marks: impl Iterator<Item = Mark>) -> Vec<(f32, f32)> {
-        let (low, high) = (
-            self.cycles(self.left),
-            self.origin + (self.start + self.span).ceil() as i64,
-        );
+        let (low, high) = (self.cycles(self.left), self.end());
         let mut bands: Vec<(f32, f32)> = Vec::new();
         for mark in marks.filter(|mark| mark.to >= low && mark.from <= high) {
             let from = self.x((mark.from - self.origin) as f64).floor().max(self.left - 1.0);
@@ -103,7 +131,7 @@ pub(super) fn ticks(start: f64, span: f64, width: f64, frequency: Option<f64>) -
         Some(_) => " s",
     };
     // A step of 1e-6 may read as 0.99999…e-6: the tolerance keeps its decimals at 6.
-    let decimals = (-step.log10() - 1e-6).ceil().max(0.0) as usize;
+    let decimals = position((-step.log10() - 1e-6).ceil());
     let mut ticks = Vec::new();
     let mut tick = (start / hz / step).ceil();
     loop {

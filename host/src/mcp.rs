@@ -18,8 +18,9 @@ mod tools;
 
 use crate::capture;
 use crate::events::{self, Catalogue};
-use crate::model::{Element, Trace};
+use crate::model::{Element, Trace, cycles_at};
 use crate::target;
+use crate::wire::index_after;
 use serde_json::{Map, Value, json};
 use std::collections::VecDeque;
 use std::io::{BufRead, Write};
@@ -45,7 +46,7 @@ cut at its limit says how many lines are left and where to go on. To show the pe
 
 /// Reads the catalogue of an image: its bytes, its name for errors, and an
 /// SVD file naming its interrupts.
-pub type Parse = fn(&[u8], &str, Option<&Path>) -> target::Result<Catalogue>;
+type Parse = fn(&[u8], &str, Option<&Path>) -> target::Result<Catalogue>;
 
 /// Answers each message of `input` on `output`, until `input` ends.
 pub fn serve(input: impl BufRead, mut output: impl Write) -> std::io::Result<()> {
@@ -64,13 +65,13 @@ pub fn serve(input: impl BufRead, mut output: impl Write) -> std::io::Result<()>
 }
 
 /// The server: the captures it read.
-pub struct Server {
+struct Server {
     captures: Captures,
 }
 
 impl Server {
     /// A server reading catalogues with `parse`.
-    pub fn new(parse: Parse) -> Self {
+    fn new(parse: Parse) -> Self {
         Self {
             captures: Captures {
                 parse,
@@ -82,14 +83,15 @@ impl Server {
     }
 
     /// The server, `show` starting kymo-ui with `launch`.
-    pub fn launching(mut self, launch: Launch) -> Self {
+    #[cfg(test)]
+    fn launching(mut self, launch: Launch) -> Self {
         self.captures.launch = launch;
         self
     }
 
     /// The response to the message `line`, none to a notification or a
     /// response.
-    pub fn message(&mut self, line: &str) -> Option<String> {
+    fn message(&mut self, line: &str) -> Option<String> {
         let message: Value = match serde_json::from_str(line) {
             Ok(message) => message,
             Err(error) => return Some(failure(Value::Null, -32700, &format!("not JSON: {error}"))),
@@ -184,7 +186,7 @@ struct Key {
 }
 
 /// How a tool asks for a capture.
-pub struct Options<'a> {
+struct Options<'a> {
     pub path: &'a str,
     pub elf: Option<&'a str>,
     pub svd: Option<&'a Path>,
@@ -192,7 +194,7 @@ pub struct Options<'a> {
 }
 
 /// A capture read, and where its elements stand.
-pub struct Loaded {
+struct Loaded {
     /// The catalogue of its image, as the trace borrows it.
     pub catalogue: &'static Catalogue,
     pub trace: Trace<'static>,
@@ -223,12 +225,12 @@ type Image = (u64, usize, Option<PathBuf>);
 
 /// Starts kymo-ui with these arguments, apart from the server: its process
 /// id, or why it did not start.
-pub type Launch = fn(&[String]) -> std::io::Result<u32>;
+type Launch = fn(&[String]) -> std::io::Result<u32>;
 
 /// Starts kymo-ui: the program `KYMO_UI` names, else the one beside this
 /// one, else the one on the path; its standard streams away from the
 /// server's, which speak the protocol; reaped on a thread when it ends.
-pub fn launch_ui(arguments: &[String]) -> std::io::Result<u32> {
+fn launch_ui(arguments: &[String]) -> std::io::Result<u32> {
     let name = if cfg!(windows) { "kymo-ui.exe" } else { "kymo-ui" };
     let program = std::env::var_os("KYMO_UI").map(PathBuf::from).unwrap_or_else(|| {
         std::env::current_exe()
@@ -414,11 +416,11 @@ impl Loaded {
             .trace
             .frequency
             .ok_or("a time needs the capture's frequency: give the clock, in hertz")?;
-        Ok(self.origin.unwrap_or(0) + (seconds * hz).round() as i64)
+        cycles_at(self.origin.unwrap_or(0), seconds, hz)
     }
 
     /// The position of the first element at or after `at`.
-    pub fn start(&self, at: Instant) -> Result<usize, String> {
+    fn start(&self, at: Instant) -> Result<usize, String> {
         Ok(match at {
             Instant::Index(index) => {
                 let place = u64::from(index.wrapping_sub(self.trace.first));
@@ -433,7 +435,7 @@ impl Loaded {
 
     /// The position of the last element at or before `at`: none before the
     /// first.
-    pub fn last_at(&self, at: Instant) -> Result<Option<usize>, String> {
+    fn last_at(&self, at: Instant) -> Result<Option<usize>, String> {
         let after = match at {
             Instant::Index(index) => {
                 let place = u64::from(index.wrapping_sub(self.trace.first));
@@ -449,7 +451,7 @@ impl Loaded {
 
     /// The cycles of `at`: those of the first element at or after an index,
     /// none past the last element.
-    pub fn cycles_of(&self, at: Instant) -> Result<Option<i64>, String> {
+    fn cycles_of(&self, at: Instant) -> Result<Option<i64>, String> {
         match at {
             Instant::Index(_) => Ok(self.cycles.get(self.start(at)?).copied()),
             Instant::Seconds(seconds) => self.time(seconds).map(Some),
@@ -457,12 +459,12 @@ impl Loaded {
     }
 
     /// The index an element is given by, to go on from it.
-    pub fn index(&self, position: usize) -> u32 {
-        self.trace.first.wrapping_add(self.places[position] as u32)
+    fn index(&self, position: usize) -> u32 {
+        index_after(self.trace.first, self.places[position])
     }
 
     /// Whether the elements at `left` and `right` share their place.
-    pub fn same_place(&self, left: usize, right: usize) -> bool {
+    fn same_place(&self, left: usize, right: usize) -> bool {
         self.places[left] == self.places[right]
     }
 }

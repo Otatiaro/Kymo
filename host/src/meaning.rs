@@ -137,9 +137,9 @@ pub struct Interrupt {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Cost {
     /// The SWO's handler.
-    pub handler: usize,
-    pub entry: Span,
-    pub exit: Span,
+    pub(crate) handler: usize,
+    pub(crate) entry: Span,
+    pub(crate) exit: Span,
 }
 
 /// A mutex held by a task, or waited for by it.
@@ -168,16 +168,16 @@ pub enum Cause {
 /// event that makes it not ready. Started at a loss, it has neither.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Activation {
-    pub task: usize,
-    pub reason: Option<String>,
-    pub cause: Option<Cause>,
-    pub span: Span,
+    pub(crate) task: usize,
+    pub(crate) reason: Option<String>,
+    pub(crate) cause: Option<Cause>,
+    pub(crate) span: Span,
 }
 
 /// A task_ready.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Wake {
-    pub task: usize,
+    pub(crate) task: usize,
     pub reason: String,
     pub cause: Cause,
     pub edge: Edge,
@@ -215,7 +215,7 @@ pub enum Context {
 /// A hardware fault, where it came and when.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Faulted {
-    pub fault: Fault,
+    pub(crate) fault: Fault,
     pub context: Context,
     pub edge: Edge,
 }
@@ -359,7 +359,7 @@ impl Subjects {
     }
 
     /// Whether `subject` is a handler the SWO traces.
-    pub fn is_hardware(&self, subject: usize) -> bool {
+    pub(crate) fn is_hardware(&self, subject: usize) -> bool {
         self.by_exception.values().any(|&hardware| hardware == subject)
     }
 
@@ -457,7 +457,7 @@ impl Field {
     fn priority(&self, payload: &[u8]) -> i32 {
         let value = self.read(payload);
         if self.signed {
-            let unused = 64 - 8 * self.size as u32;
+            let unused = 64 - 8 * self.size;
             let value = ((value << unused) as i64) >> unused;
             i32::try_from(value).unwrap_or(if value < 0 { i32::MIN } else { i32::MAX })
         } else {
@@ -752,7 +752,7 @@ pub struct Meaning<'a> {
     /// By mutex and task: since when the task waits for it.
     waiting: BTreeMap<(usize, usize), Edge>,
     /// The activations that ended, in the order they did.
-    pub activations: Vec<Activation>,
+    pub(crate) activations: Vec<Activation>,
     /// Every task_ready, in order.
     pub wakes: Vec<Wake>,
     /// Where the adapter was at each wake and application event, in the
@@ -761,7 +761,7 @@ pub struct Meaning<'a> {
     /// The wakes and application events within the SWO's coverage that a
     /// handler dated by a delayed or shared timestamp leaves uncertain: given to the
     /// innermost handler that surely runs, or else left to the adapter.
-    pub uncertain: usize,
+    pub(crate) uncertain: usize,
     /// By task: its activation open, since when, why and by what.
     ready: BTreeMap<usize, (Edge, Option<String>, Option<Cause>)>,
     /// The tasks whose activations are known since the last loss: open at
@@ -787,10 +787,10 @@ pub struct Meaning<'a> {
     /// In a trace without events, of SWO alone, the time the stream covers.
     alone: Option<Covered>,
     /// The exception packets that contradict the nesting, placed in the trace.
-    pub exception_contradictions: Vec<Edge>,
+    pub(crate) exception_contradictions: Vec<Edge>,
     /// The adapter's cost on each of its runs the SWO replaces, closed and
     /// held whole in a span of the SWO with no lost edge, in its order.
-    pub costs: Vec<Cost>,
+    pub(crate) costs: Vec<Cost>,
 }
 
 impl<'a> Meaning<'a> {
@@ -1102,7 +1102,7 @@ impl<'a> Meaning<'a> {
 
     /// The SWO's subject of `handler`: itself, or the SWO's handler a
     /// handler of the adapter's the SWO traces too has given its spans to.
-    pub fn swo_subject(&self, handler: usize) -> usize {
+    pub(crate) fn swo_subject(&self, handler: usize) -> usize {
         self.swo_of.get(&handler).copied().unwrap_or(handler)
     }
 
@@ -1294,7 +1294,7 @@ impl<'a> Meaning<'a> {
     }
 
     /// The adapter's handlers the SWO traces too, by name.
-    pub fn doubly_traced(&self) -> Vec<String> {
+    fn doubly_traced(&self) -> Vec<String> {
         let names: BTreeSet<&str> = self
             .doubly
             .iter()
@@ -1305,7 +1305,7 @@ impl<'a> Meaning<'a> {
 
     /// The warning that the adapter traces handlers the SWO traces too;
     /// none when it traces none of them.
-    pub fn double_trace(&self) -> Option<String> {
+    pub(crate) fn double_trace(&self) -> Option<String> {
         let names = self.doubly_traced();
         (!names.is_empty()).then(|| {
             format!(
@@ -1933,7 +1933,7 @@ impl<'a> Meaning<'a> {
 
     /// The handlers the SWO has open at `cycles`, outermost first: its spans
     /// that hold it.
-    pub fn swo_open_at(&self, cycles: i64) -> Vec<Interrupt> {
+    pub(crate) fn swo_open_at(&self, cycles: i64) -> Vec<Interrupt> {
         let mut open: Vec<Interrupt> = self
             .closed
             .interrupts
@@ -1969,7 +1969,7 @@ impl<'a> Meaning<'a> {
     /// The time the task on the core is known: from each task_started or
     /// enter_idle to the next, or to a loss, the last one to the end of the
     /// capture. Which handlers are open is known from the same events.
-    pub fn known(&self) -> Covered {
+    pub(crate) fn known(&self) -> Covered {
         let mut known = Covered::default();
         for run in &self.closed.runs {
             known.push(run.span.from.cycles, run.span.to.cycles);
@@ -1980,7 +1980,7 @@ impl<'a> Meaning<'a> {
 
     /// The time the handlers running are known: the time the task on the
     /// core is, or in a trace of SWO alone, the time the stream covers.
-    pub fn handled(&self) -> Covered {
+    pub(crate) fn handled(&self) -> Covered {
         self.alone.clone().unwrap_or_else(|| self.known())
     }
 
@@ -2036,7 +2036,7 @@ impl<'a> Meaning<'a> {
     /// `task:<name>` (`task:idle` for the idle task), `elapsed` or `unknown`.
     /// A handler the SWO traces is named by its interrupt alone, the same
     /// whether the adapter traces it or not.
-    pub fn cause(&self, cause: Cause) -> String {
+    pub(crate) fn cause(&self, cause: Cause) -> String {
         match cause {
             Cause::Handler(handler) => format!("handler:{}", self.handler_name(handler)),
             Cause::Task(task) => format!("task:{}", task.map_or("idle", |task| &self.tasks.list[task].name)),
@@ -2046,7 +2046,7 @@ impl<'a> Meaning<'a> {
     }
 
     /// The activations still open, ended at the last event.
-    pub fn open_activations(&self) -> Vec<Activation> {
+    pub(crate) fn open_activations(&self) -> Vec<Activation> {
         self.last
             .map(|last| self.activations_ended_at(last))
             .unwrap_or_default()
@@ -2066,18 +2066,18 @@ const fn metric(name: &'static str, share: bool, jitter: bool) -> Metric {
 }
 
 /// A task's metrics, of its activations but the period.
-pub const WAKE_LATENCY: Metric = metric("wake_latency", false, false);
-pub const PREEMPTED_BY_TASKS: Metric = metric("preempted_by_tasks", false, false);
-pub const PREEMPTED_BY_HANDLERS: Metric = metric("preempted_by_handlers", false, false);
-pub const NET: Metric = metric("net", true, false);
-pub const GROSS: Metric = metric("gross", false, false);
-pub const RESPONSE: Metric = metric("response", false, false);
-pub const PERIOD: Metric = metric("period", false, true);
-pub const HOLD: Metric = metric("hold", false, false);
-pub const WAIT: Metric = metric("wait", false, false);
+pub(crate) const WAKE_LATENCY: Metric = metric("wake_latency", false, false);
+pub(crate) const PREEMPTED_BY_TASKS: Metric = metric("preempted_by_tasks", false, false);
+pub(crate) const PREEMPTED_BY_HANDLERS: Metric = metric("preempted_by_handlers", false, false);
+pub(crate) const NET: Metric = metric("net", true, false);
+pub(crate) const GROSS: Metric = metric("gross", false, false);
+pub(crate) const RESPONSE: Metric = metric("response", false, false);
+pub(crate) const PERIOD: Metric = metric("period", false, true);
+pub(crate) const HOLD: Metric = metric("hold", false, false);
+pub(crate) const WAIT: Metric = metric("wait", false, false);
 /// A handler's, the adapter's cost where the SWO traces it too.
-pub const ADAPTER_ENTRY: Metric = metric("adapter_entry", false, false);
-pub const ADAPTER_EXIT: Metric = metric("adapter_exit", false, false);
+const ADAPTER_ENTRY: Metric = metric("adapter_entry", false, false);
+const ADAPTER_EXIT: Metric = metric("adapter_exit", false, false);
 
 const TASK_METRICS: [Metric; 7] = [
     WAKE_LATENCY,

@@ -143,6 +143,17 @@ fn an_unknown_record_tag_is_an_error() {
 }
 
 #[test]
+fn an_event_of_no_slot_is_an_error() {
+    let (mut bytes, header_bytes, _) = capture("slotless", Elf::Reference("/images/board.elf".into()));
+    bytes.truncate(header_bytes);
+    bytes.push(2);
+    bytes.extend(7u32.to_le_bytes());
+    bytes.push(0);
+    let refused = read(&bytes).err().expect("refused").to_string();
+    assert_eq!(refused, "event 7 has no slot in the capture");
+}
+
+#[test]
 fn the_header_holds_the_elf_embedded_or_named() {
     for elf in [
         Elf::Embedded((0..=255).collect()),

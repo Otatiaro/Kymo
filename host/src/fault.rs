@@ -31,13 +31,13 @@ pub(crate) const WORDS: [&str; 16] = [
 ];
 
 /// The words above the frame that may be return addresses, `returns`.
-pub const RETURNS: usize = 8;
+const RETURNS: usize = 8;
 
 /// The qualified name of the event.
-pub const EVENT: &str = "kymo::fault";
+pub(crate) const EVENT: &str = "kymo::fault";
 
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Fault {
+pub(crate) struct Fault {
     pub cfsr: u32,
     pub hfsr: u32,
     pub mmfar: u32,
@@ -89,7 +89,8 @@ impl Layout {
         }
         let returns = field("returns")?;
         match &returns.ty.kind {
-            Kind::Array(element, lengths) if element.size == Some(4) && lengths[..] == [RETURNS as u64] => {}
+            Kind::Array(element, lengths)
+                if element.size == Some(4) && lengths.iter().map(|&length| length as usize).eq([RETURNS]) => {}
             _ => return Err(format!("{}: returns is not {RETURNS} words", event.name).into()),
         }
         Ok(Self {
@@ -184,7 +185,7 @@ const IPSR: u32 = 0x1ff;
 impl Fault {
     /// The bits set in CFSR, then in HFSR, by name; a bit the architecture
     /// does not name as `CFSR[n]` or `HFSR[n]`.
-    pub fn bits(&self) -> Vec<String> {
+    fn bits(&self) -> Vec<String> {
         let mut bits = Vec::new();
         for (register, value, named) in [("CFSR", self.cfsr, &CFSR[..]), ("HFSR", self.hfsr, &HFSR[..])] {
             for bit in (0..32).filter(|bit| value & (1 << bit) != 0) {
@@ -200,7 +201,7 @@ impl Fault {
     }
 
     /// The fault addresses their valid bits validate: MMFAR, then BFAR.
-    pub fn addresses(&self) -> Vec<(&'static str, u32)> {
+    fn addresses(&self) -> Vec<(&'static str, u32)> {
         let mut addresses = Vec::new();
         if self.cfsr & MMARVALID != 0 {
             addresses.push(("mmfar", self.mmfar));
@@ -212,24 +213,24 @@ impl Fault {
     }
 
     /// The stack the core stacked the frame on.
-    pub fn stack(&self) -> &'static str {
+    fn stack(&self) -> &'static str {
         if self.exc_return & SPSEL != 0 { "psp" } else { "msp" }
     }
 
     /// Whether the core stacked the frame: not when stacking itself faulted
     /// (MSTKERR, STKERR), and the frame then holds what was found there.
-    pub fn trusted(&self) -> bool {
+    fn trusted(&self) -> bool {
         self.cfsr & (MSTKERR | STKERR) == 0
     }
 
     /// The exception the fault interrupted, xPSR's: none in thread mode.
-    pub fn interrupted(&self) -> Option<u16> {
+    pub(crate) fn interrupted(&self) -> Option<u16> {
         (self.exc_return & THREAD == 0).then_some((self.xpsr & IPSR) as u16)
     }
 
     /// Whether the frame lies outside the stack bounds the event holds: an
     /// overflowed stack or a corrupt stack pointer. None when they are unknown.
-    pub fn outside_stack(&self) -> Option<bool> {
+    fn outside_stack(&self) -> Option<bool> {
         (self.stack_base != 0 && self.stack_top != 0).then_some(self.sp < self.stack_base || self.sp >= self.stack_top)
     }
 
@@ -238,7 +239,7 @@ impl Fault {
     /// frame, those that follow a call in `code` and, when the call is
     /// direct, whose call leads to the function of the level below. An old
     /// return address left in the stack can pass: the levels are probable.
-    pub fn levels(&self, symbols: &Symbols, code: &Code) -> Vec<u32> {
+    fn levels(&self, symbols: &Symbols, code: &Code) -> Vec<u32> {
         let mut levels = Vec::new();
         let mut below = symbols.function(u64::from(self.pc));
         for candidate in std::iter::once(self.lr).chain(self.returns) {
@@ -263,7 +264,7 @@ impl Fault {
     /// frame's address, `frame` `untrusted` for a frame the core could not
     /// stack and `outside-stack` for a frame outside the stack's bounds, and
     /// the probable call levels.
-    pub fn facts(&self, symbols: &Symbols, lines: &Lines, code: &Code) -> Vec<(&'static str, String)> {
+    pub(crate) fn facts(&self, symbols: &Symbols, lines: &Lines, code: &Code) -> Vec<(&'static str, String)> {
         let mut facts = vec![("bits", self.bits().join(","))];
         for (register, address) in self.addresses() {
             facts.push((register, format!("0x{address:08x}")));
@@ -307,13 +308,14 @@ impl Fault {
 
     /// The fault as `kymo decode --meaning` writes it after its context: its
     /// facts, each `name=value`.
-    pub fn describe(&self, symbols: &Symbols, lines: &Lines, code: &Code) -> String {
+    #[cfg(test)]
+    fn describe(&self, symbols: &Symbols, lines: &Lines, code: &Code) -> String {
         written(&self.facts(symbols, lines, code))
     }
 }
 
 /// `facts`, each `name=value`, separated by spaces.
-pub fn written(facts: &[(&'static str, String)]) -> String {
+pub(crate) fn written(facts: &[(&'static str, String)]) -> String {
     facts
         .iter()
         .map(|(name, value)| format!("{name}={value}"))
@@ -322,7 +324,7 @@ pub fn written(facts: &[(&'static str, String)]) -> String {
 }
 
 /// The call levels `levels` gives at most.
-pub const LEVELS: usize = 3;
+const LEVELS: usize = 3;
 
 #[cfg(test)]
 mod tests;

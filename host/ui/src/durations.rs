@@ -11,9 +11,9 @@ use kymo::model::Element;
 
 /// The most lanes a line shows: the durations of the lanes past it are drawn
 /// in its last.
-pub const LANES: usize = 4;
+const LANES: usize = 4;
 
-pub struct Durations {
+pub(crate) struct Durations {
     pairing: Pairing,
     /// The durations closed already in a lane.
     placed: usize,
@@ -29,7 +29,7 @@ pub struct Durations {
 
 impl Durations {
     /// None when the catalogue has no begin.
-    pub fn new(catalogue: &Catalogue, first: u32) -> Option<Self> {
+    pub(crate) fn new(catalogue: &Catalogue, first: u32) -> Option<Self> {
         let mut types: Vec<String> = catalogue
             .events
             .values()
@@ -53,7 +53,7 @@ impl Durations {
     }
 
     /// Takes in `elements` from `from` on.
-    pub fn add(&mut self, elements: &[Element], from: usize) {
+    pub(crate) fn add(&mut self, elements: &[Element], from: usize) {
         self.pairing.add(elements, from);
         for (n, placed) in self.pairing.closed.iter().enumerate().skip(self.placed) {
             let Some(row) = self.row(&placed.instance.subject) else {
@@ -69,23 +69,23 @@ impl Durations {
     }
 
     /// The line of the durations of `of`.
-    pub fn row(&self, of: &str) -> Option<usize> {
+    fn row(&self, of: &str) -> Option<usize> {
         self.types.binary_search_by(|other| other.as_str().cmp(of)).ok()
     }
 
     /// The durations closed.
-    pub fn closed(&self) -> &[Placed] {
+    pub(crate) fn closed(&self) -> &[Placed] {
         &self.pairing.closed
     }
 
     /// The durations still open, to the last event read.
-    pub fn open(&self) -> Vec<Placed> {
+    pub(crate) fn open(&self) -> Vec<Placed> {
         self.pairing.open()
     }
 
     /// The lanes of line `row` shows, `open` among its durations: at least
     /// one, at most `LANES`.
-    pub fn shown(&self, row: usize, open: &[Placed]) -> usize {
+    pub(crate) fn shown(&self, row: usize, open: &[Placed]) -> usize {
         let of = &self.types[row];
         let open = open.iter().filter(|placed| &placed.instance.subject == of);
         let used = open.map(|placed| placed.lane + 1).max().unwrap_or(0);
@@ -94,7 +94,7 @@ impl Durations {
 }
 
 /// The extent of a duration.
-pub fn span(placed: &Placed) -> Span {
+pub(crate) fn span(placed: &Placed) -> Span {
     Span {
         from: placed.instance.from,
         to: placed.instance.to,

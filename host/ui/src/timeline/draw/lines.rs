@@ -5,7 +5,7 @@
 use super::super::Timeline;
 use super::super::load::{self, Drawn as Bins};
 use super::super::rows::{self, Line};
-use super::super::view::View;
+use super::super::view::{View, single};
 use super::Layout;
 use crate::band::Layer;
 use crate::durations::Durations;
@@ -238,7 +238,7 @@ impl Timeline {
                     // highest at its head; a flat curve in its middle.
                     let range = curve.high - curve.low;
                     let y = |value: f64| match range > 0.0 {
-                        true => low - ((value - curve.low) / range) as f32 * (low - high),
+                        true => low - single((value - curve.low) / range) * (low - high),
                         false => middle,
                     };
                     for bar in &curve.bars {
@@ -540,7 +540,7 @@ impl Bars<'_> {
         let view = self.view;
         let bands = closed.map(|spans| spans.bands(view)).unwrap_or_default();
         let mut painted: Vec<(f32, f32)> = bands.iter().map(|band| (band.from, band.to)).collect();
-        let right = view.left + view.width as f32;
+        let right = view.right();
         for span in open {
             let (from, to) = open_columns(span, view);
             if to < view.left || from >= right {

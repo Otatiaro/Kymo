@@ -590,18 +590,10 @@ fn watches_read_both_architectures() {
 }
 
 const RING: u64 = 0x2000_1000;
-const SLOTS_OFFSET: u64 = 0x10;
+const SLOTS_OFFSET: u64 = 8;
 
 fn ring() -> Ring {
-    Ring {
-        name: "kymo::ring".to_owned(),
-        address: RING,
-        slots: 4,
-        size: 0x50,
-        write_index_offset: 0,
-        lapped_offset: 4,
-        slots_offset: SLOTS_OFFSET,
-    }
+    Ring::new("kymo::ring".to_owned(), RING, 4).unwrap()
 }
 
 fn catalogue() -> Catalogue {
@@ -738,7 +730,7 @@ fn without_the_anchor_nothing_is_dated() {
     ] {
         let watched = watched(&catalogue, &ring(), &dwt(0x4770_1a02, comparators), &[], &[]);
         let refused = watched.refused.expect("refused");
-        assert!(refused.contains("0x20001014"), "{refused}");
+        assert!(refused.contains("0x2000100c"), "{refused}");
         assert_eq!(watched.curves, []);
     }
 }

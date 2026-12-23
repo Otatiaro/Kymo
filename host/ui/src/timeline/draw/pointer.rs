@@ -2,7 +2,7 @@
 //! the view dragged, zoomed and glided, a range selected or its edges
 //! moved, the lines scrolled by the wheel or the scroll bar.
 
-use super::super::{LABELS_RANGE, ROW, Timeline};
+use super::super::{LABELS_RANGE, ROW, Timeline, position};
 use eframe::egui::{self, Rect, Sense};
 
 /// The width of the grip on the edge of the column of names, in pixels.
@@ -153,7 +153,7 @@ impl Timeline {
             let whole = self.wheel.trunc();
             self.wheel -= whole;
             if whole != 0.0 {
-                self.scroll_lines(whole as isize);
+                self.scroll = position(self.scroll as f64 + f64::from(whole));
             }
             return;
         }
@@ -183,7 +183,7 @@ impl Timeline {
         }
         if let (true, Some(grip), Some(pointer)) = (bar.dragged(), self.grip, bar.interact_pointer_pos()) {
             let at = (pointer.y - track.top() - grip) / track.height() * scrolled as f32;
-            self.scroll = (at.round().max(0.0) as usize).min(furthest);
+            self.scroll = position(f64::from(at.round())).min(furthest);
             ui.ctx().request_repaint();
         } else if bar.clicked()
             && let Some(pointer) = bar.interact_pointer_pos()

@@ -9,7 +9,7 @@ use kymo::meaning::Span;
 use std::ops::Range;
 
 #[derive(Default)]
-pub struct Spans {
+pub(crate) struct Spans {
     from: Vec<i64>,
     to: Vec<i64>,
     /// Each span's place in the list of `kymo::meaning::Spans` it comes from.
@@ -18,7 +18,7 @@ pub struct Spans {
 
 /// Pixel columns `from..to` covered by `spans`, indices into the row.
 #[derive(Debug, PartialEq)]
-pub struct Band {
+pub(crate) struct Band {
     pub from: f32,
     pub to: f32,
     pub spans: Range<usize>,
@@ -26,23 +26,23 @@ pub struct Band {
 
 impl Spans {
     /// Appends `span`, which ends no earlier than those held.
-    pub fn push(&mut self, span: Span, which: usize) {
+    pub(crate) fn push(&mut self, span: Span, which: usize) {
         self.from.push(span.from.cycles);
         self.to.push(span.to.cycles.max(span.from.cycles));
         self.which.push(which);
     }
 
     /// The spans' starts, in cycles, sorted.
-    pub fn starts(&self) -> &[i64] {
+    pub(crate) fn starts(&self) -> &[i64] {
         &self.from
     }
 
     /// The pixel columns of `view` holding a span, merged into bands where
     /// they touch, as `Levels::columns` merges events: a span covers the
     /// columns of its start to that of its end.
-    pub fn bands(&self, view: &View) -> Vec<Band> {
+    pub(crate) fn bands(&self, view: &View) -> Vec<Band> {
         let column = |cycles: i64| view.column(cycles);
-        let right = view.left + view.width as f32;
+        let right = view.right();
         // The spans in view: ending in a column of the view or past it, and
         // starting in one or before it.
         let mut n = self.to.partition_point(|&to| column(to) < view.left);
@@ -74,21 +74,21 @@ impl Spans {
     }
 
     /// The pixel columns of span `n` in `view`, `from..to`, and its place.
-    pub fn columns(&self, n: usize, view: &View) -> (f32, f32, usize) {
+    pub(crate) fn columns(&self, n: usize, view: &View) -> (f32, f32, usize) {
         (view.column(self.from[n]), view.column(self.to[n]) + 1.0, self.which[n])
     }
 
     /// The place of the span whose pixel columns in `view`, as `bands` draws
     /// them, hold column `x`.
-    pub fn at_column(&self, view: &View, x: f32) -> Option<usize> {
+    pub(crate) fn at_column(&self, view: &View, x: f32) -> Option<usize> {
         let x = x.floor();
         let n = self.to.partition_point(|&to| view.column(to) < x);
         (n < self.from.len() && view.column(self.from[n]) <= x).then(|| self.which[n])
     }
 
     /// How many spans `view` shows, as `bands` finds them.
-    pub fn count(&self, view: &View) -> usize {
-        let right = view.left + view.width as f32;
+    pub(crate) fn count(&self, view: &View) -> usize {
+        let right = view.right();
         let n = self.to.partition_point(|&to| view.column(to) < view.left);
         self.from
             .partition_point(|&from| view.column(from) < right)
@@ -96,14 +96,14 @@ impl Spans {
     }
 
     /// The places of the spans with cycles from `low` to before `high`.
-    pub fn overlapping(&self, low: i64, high: i64) -> impl Iterator<Item = usize> + '_ {
+    pub(crate) fn overlapping(&self, low: i64, high: i64) -> impl Iterator<Item = usize> + '_ {
         let n = self.to.partition_point(|&to| to <= low);
         let stop = self.from.partition_point(|&from| from < high);
         self.which[n..stop.max(n)].iter().copied()
     }
 
     /// The place of the first span from `low` to `high`, cycles included.
-    pub fn at(&self, low: i64, high: i64) -> Option<usize> {
+    pub(crate) fn at(&self, low: i64, high: i64) -> Option<usize> {
         let n = self.to.partition_point(|&to| to < low);
         (n < self.from.len() && self.from[n] <= high).then(|| self.which[n])
     }
@@ -194,7 +194,7 @@ mod tests {
                 left: 260.0,
                 width: 100.0 + (random(&mut state) % 1500) as f64,
             };
-            let right = view.left + view.width as f32;
+            let right = view.right();
             let column = |cycles: i64| view.x((cycles - view.origin) as f64).floor();
             let place = |which: usize| (which - 1) / 3;
             let mut expected: Vec<f32> = placed

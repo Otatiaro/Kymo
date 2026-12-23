@@ -9,7 +9,7 @@ use gimli::DwAte;
 use std::collections::BTreeMap;
 
 /// The length of a thread's name, CONFIG_THREAD_MAX_NAME_LEN.
-const NAME: u64 = 32;
+const NAME: u32 = 32;
 
 /// The adapter's events, their fields 4-byte words but `name`.
 const HOOKS: [(&str, &[&str]); 19] = [
@@ -57,7 +57,7 @@ fn catalogue() -> Catalogue {
             .enumerate()
             .map(|(n, &name)| EventField {
                 name: name.to_owned(),
-                offset: 4 * n as u64,
+                offset: 4 * n as u32,
                 ty: if name == "name" {
                     Type {
                         name: name.to_owned(),

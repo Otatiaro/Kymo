@@ -3,6 +3,8 @@
 
 // No console of its own on Windows (`console`); the tests keep theirs.
 #![cfg_attr(all(windows, not(test)), windows_subsystem = "windows")]
+// Tests cast small values of their own; the build without them checks the rest.
+#![cfg_attr(test, allow(clippy::cast_possible_truncation))]
 
 mod app;
 #[cfg(windows)]

@@ -1,7 +1,7 @@
 use super::*;
 use crate::events::Pointee;
 
-fn base(name: &str, encoding: gimli::DwAte, size: u64) -> Type {
+fn base(name: &str, encoding: gimli::DwAte, size: u32) -> Type {
     Type {
         name: name.to_owned(),
         size: Some(size),
@@ -17,7 +17,7 @@ fn event(fields: &[(&str, Type, &[u8])]) -> (Vec<Field>, Vec<u8>) {
         .map(|(name, ty, bytes)| {
             let field = Field {
                 name: (*name).to_owned(),
-                offset: payload.len() as u64,
+                offset: payload.len() as u32,
                 ty: ty.clone(),
             };
             payload.extend_from_slice(bytes);

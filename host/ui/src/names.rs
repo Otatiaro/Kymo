@@ -20,7 +20,7 @@ type Table = HashMap<String, String>;
 /// The short name of each name an image knows: what a shorter name must not
 /// be taken for.
 #[derive(Clone, Debug, Default)]
-pub struct Short {
+pub(crate) struct Short {
     /// Functions and objects: the subjects, the curves, the symbols a
     /// field names.
     symbols: Table,
@@ -32,7 +32,7 @@ impl Short {
     /// The short names of `symbols` and of `types`, each the fewest of its
     /// last scopes no other name of its kind ends with; names of the same
     /// scopes, the anonymous namespaces aside, are one.
-    pub fn new<'a>(symbols: impl IntoIterator<Item = &'a str>, types: impl IntoIterator<Item = &'a str>) -> Self {
+    fn new<'a>(symbols: impl IntoIterator<Item = &'a str>, types: impl IntoIterator<Item = &'a str>) -> Self {
         let mut types: Vec<String> = types.into_iter().map(str::to_owned).collect();
         let inner: Vec<String> = types.iter().flat_map(|name| qualified(name)).collect();
         types.extend(inner);
@@ -44,7 +44,7 @@ impl Short {
 
     /// The names `catalogue` knows: its functions and objects with
     /// `symbols`, its event types with `types`.
-    pub fn of_catalogue(
+    pub(crate) fn of_catalogue(
         catalogue: &Catalogue,
         symbols: impl IntoIterator<Item = String>,
         types: impl IntoIterator<Item = String>,
@@ -59,19 +59,19 @@ impl Short {
     /// The short name of the function or object `name`: its last scopes
     /// that tell it apart, or, for a name it does not know, its scopes; the
     /// names inside it so too.
-    pub fn of(&self, name: &str) -> String {
+    pub(crate) fn of(&self, name: &str) -> String {
         short(&self.symbols, name)
     }
 
     /// The short name of the type `name`, as `of`, its arguments too.
-    pub fn of_type(&self, name: &str) -> String {
+    fn of_type(&self, name: &str) -> String {
         let name = short(&self.types, name);
         within(&self.types, &name)
     }
 
     /// `text` with each qualified name of a function or an object in it
     /// short, the anonymous namespaces left out: a decoded event's fields.
-    pub fn text(&self, text: &str) -> String {
+    pub(crate) fn text(&self, text: &str) -> String {
         within(&self.symbols, text)
     }
 }
@@ -165,7 +165,7 @@ fn qualified(name: &str) -> Vec<String> {
 /// The names shown for each list of `subjects`, in its order, as `short`
 /// gives them; names alike within a list, as statics of two translation
 /// units in anonymous namespaces, take their address.
-pub fn shown(subjects: &[&[Subject]], short: &Short) -> Vec<Vec<String>> {
+pub(crate) fn shown(subjects: &[&[Subject]], short: &Short) -> Vec<Vec<String>> {
     subjects
         .iter()
         .map(|list| {
@@ -187,14 +187,14 @@ pub fn shown(subjects: &[&[Subject]], short: &Short) -> Vec<Vec<String>> {
 }
 
 /// The names shown for event `types`, in their order, as `short` gives them.
-pub fn types(types: &[&str], short: &Short) -> Vec<String> {
+pub(crate) fn types(types: &[&str], short: &Short) -> Vec<String> {
     types.iter().map(|name| short.of_type(name)).collect()
 }
 
 /// The indices of `subjects` grouped by namespace: namespaces compared scope
 /// by scope, the anonymous ones left out, a namespace's own members before
 /// its nested namespaces'; within one, by name, then by address.
-pub fn by_namespace(subjects: &[Subject]) -> Vec<usize> {
+pub(crate) fn by_namespace(subjects: &[Subject]) -> Vec<usize> {
     let scopes: Vec<Vec<&str>> = subjects.iter().map(|subject| scopes(&subject.name)).collect();
     let mut order: Vec<usize> = (0..subjects.len()).collect();
     order.sort_by(|&a, &b| {
@@ -212,7 +212,7 @@ pub fn by_namespace(subjects: &[Subject]) -> Vec<usize> {
 /// The namespace of a qualified `name`: its scopes but the last, the
 /// anonymous namespaces left out, joined by `::`; empty for the global
 /// namespace. A handler's interrupt, after its name, is part of the last.
-pub fn namespace(name: &str) -> String {
+pub(crate) fn namespace(name: &str) -> String {
     let scopes = scopes(name);
     scopes[..scopes.len() - 1].join("::")
 }
@@ -222,7 +222,7 @@ pub fn namespace(name: &str) -> String {
 /// exception SWO traces, named by its interrupt then its handler in
 /// parentheses, `IRQ45 (app::timer_isr)`, has its handler's scopes, the
 /// interrupt in the name in full.
-pub fn scopes(name: &str) -> Vec<&str> {
+pub(crate) fn scopes(name: &str) -> Vec<&str> {
     if let Some(handler) = handler(name)
         && depth_zero(handler).any(|n| handler[n..].starts_with("::"))
     {

@@ -15,6 +15,11 @@
  * its priority, and the mutex is handed over on release. Each period
  * `sampler` takes is a duration, `sampling`, the wait for the mutex included.
  *
+ * A probe that attaches halts the core for a while, and the kernel's tick
+ * with it. TIM2 stops too (DBGMCU): else each attach would move the timer
+ * against the tick, and at some phases `logger` never holds the mutex when
+ * the timer comes.
+ *
  * Each period, `sampler` emits a `setpoint`, as an axis drive takes one per
  * cycle of its bus: a half sine of 200 periods, from 0 to 10000 and back,
  * repeated. Its `position` is a curve the host reads. `sampler` also writes
@@ -98,6 +103,7 @@ constexpr std::uint32_t flash_acr = 0x40022000;
 constexpr std::uint32_t tim2 = 0x40000000;
 constexpr std::uint32_t tim_cr1 = tim2 + 0x00, tim_dier = tim2 + 0x0C, tim_sr = tim2 + 0x10;
 constexpr std::uint32_t tim_egr = tim2 + 0x14, tim_psc = tim2 + 0x28, tim_arr = tim2 + 0x2C;
+constexpr std::uint32_t dbgmcu_apb1lfzr = 0x44024008; ///< the timers that stop with the core
 
 opsy::task<1024> g_sampler;
 opsy::task<1024> g_logger;
@@ -200,6 +206,7 @@ void start_timer()
 	reg(tim_egr) = 1u; // UG: loads the prescaler
 	reg(tim_sr) = 0;
 	reg(tim_dier) = 1u; // UIE
+	reg(dbgmcu_apb1lfzr) |= 1u; // DBG_TIM2_STOP
 	reg(tim_cr1) = 1u;  // CEN
 }
 

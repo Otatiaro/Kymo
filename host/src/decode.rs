@@ -18,9 +18,9 @@ use crate::time::Timeline;
 use gimli::DwAte;
 use std::fmt::Write;
 
-use crate::wire::{HEAD_BIT, HEAD_PAYLOAD, LAP_MASK, LAP_SHIFT, TAIL_PAYLOAD, TYPE_MASK};
+use crate::wire::{HEAD_BIT, HEAD_PAYLOAD, LAP_MASK, LAP_SHIFT, TAIL_PAYLOAD, TYPE_MASK, WRITE_INDEX_OFFSET};
 
-const SLOT_BYTES: u64 = crate::wire::SLOT_BYTES as u64;
+const SLOT_BYTES: usize = crate::wire::SLOT_BYTES as usize;
 
 /// One event read back from the ring.
 pub struct Decoded<'a> {
@@ -31,7 +31,7 @@ pub struct Decoded<'a> {
 }
 
 /// The slots an event of `size` bytes takes.
-pub fn slots_for(size: u64) -> u64 {
+pub(crate) fn slots_for(size: u32) -> u32 {
     if size <= HEAD_PAYLOAD {
         1
     } else {
@@ -41,11 +41,11 @@ pub fn slots_for(size: u64) -> u64 {
 
 /// The lap the header of the slot at `index` carries.
 pub fn lap(index: u32, ring: &Ring) -> u32 {
-    ((index >> ring.slots.trailing_zeros()).wrapping_add(1)) & LAP_MASK
+    ((index >> ring.slots().trailing_zeros()).wrapping_add(1)) & LAP_MASK
 }
 
 /// What the header of a slot says about the event at `index`.
-pub enum Header {
+pub(crate) enum Header {
     /// The first slot of an event at `index`.
     Head,
     /// A following slot of an event that started before `index`.
@@ -54,7 +54,7 @@ pub enum Header {
     Unwritten,
 }
 
-pub fn header(word: u32, index: u32, ring: &Ring) -> Header {
+pub(crate) fn header(word: u32, index: u32, ring: &Ring) -> Header {
     if word >> LAP_SHIFT != lap(index, ring) {
         Header::Unwritten
     } else if word & HEAD_BIT != 0 {
@@ -69,9 +69,14 @@ pub fn header(word: u32, index: u32, ring: &Ring) -> Header {
 /// published in `index`'s lap, and as many following slots as the event
 /// takes, each carrying its type and its own index's lap. A type the image
 /// does not have is an error.
-pub fn event<'a>(catalogue: &'a Catalogue, ring: &Ring, index: u32, slots: &[u8]) -> Result<Option<Decoded<'a>>> {
-    let header = |slot: u64| word(slots, slot * SLOT_BYTES);
-    let words = |slot: u64| &slots[(slot * SLOT_BYTES + 4) as usize..][..12];
+pub(crate) fn event<'a>(
+    catalogue: &'a Catalogue,
+    ring: &Ring,
+    index: u32,
+    slots: &[u8],
+) -> Result<Option<Decoded<'a>>> {
+    let header = |slot: u32| word(slots, slot as usize * SLOT_BYTES);
+    let words = |slot: u32| &slots[slot as usize * SLOT_BYTES + 4..][..12];
     let head = header(0);
     if head & HEAD_BIT == 0 || head >> LAP_SHIFT != lap(index, ring) {
         return Ok(None);
@@ -82,10 +87,10 @@ pub fn event<'a>(catalogue: &'a Catalogue, ring: &Ring, index: u32, slots: &[u8]
         .get(&type_id)
         .ok_or_else(|| format!("event {index}: type id {type_id} is not in the image"))?;
     let count = slots_for(event.size);
-    if count * SLOT_BYTES > slots.len() as u64 {
+    if count as usize > slots.len() / SLOT_BYTES {
         return Ok(None);
     }
-    let tail = |slot: u64| u32::from(type_id) | lap(index.wrapping_add(slot as u32), ring) << LAP_SHIFT;
+    let tail = |slot: u32| u32::from(type_id) | lap(index.wrapping_add(slot), ring) << LAP_SHIFT;
     if (1..count).any(|slot| header(slot) != tail(slot)) {
         return Ok(None);
     }
@@ -103,30 +108,35 @@ pub fn event<'a>(catalogue: &'a Catalogue, ring: &Ring, index: u32, slots: &[u8]
 }
 
 /// The slots most events take, the most any event of the image takes.
-pub fn max_event_slots(catalogue: &Catalogue) -> u32 {
+pub(crate) fn max_event_slots(catalogue: &Catalogue) -> u32 {
     catalogue
         .events
         .values()
-        .map(|event| slots_for(event.size) as u32)
+        .map(|event| slots_for(event.size))
         .max()
         .unwrap_or(1)
 }
 
 /// The `count` slots from `index` on, out of the ring's `slots` (16 bytes
 /// each, by position): past the last position, they go on at the first.
-pub fn gather(slots: &[u8], ring: &Ring, index: u32, count: u32) -> Vec<u8> {
-    let mut bytes = Vec::with_capacity((count as u64 * SLOT_BYTES) as usize);
+pub(crate) fn gather(slots: &[u8], ring: &Ring, index: u32, count: u32) -> Vec<u8> {
+    let mut bytes = Vec::with_capacity(count as usize * SLOT_BYTES);
     for n in 0..count {
-        let at = (u64::from(index.wrapping_add(n) & (ring.slots - 1)) * SLOT_BYTES) as usize;
-        bytes.extend_from_slice(&slots[at..at + SLOT_BYTES as usize]);
+        let at = (index.wrapping_add(n) & (ring.slots() - 1)) as usize * SLOT_BYTES;
+        bytes.extend_from_slice(&slots[at..at + SLOT_BYTES]);
     }
     bytes
 }
 
 /// The event whose first slot is at `index` among the ring's `slots`, if they
 /// hold it whole, as `event` decides.
-pub fn event_at<'a>(catalogue: &'a Catalogue, ring: &Ring, slots: &[u8], index: u32) -> Result<Option<Decoded<'a>>> {
-    let head = word(slots, u64::from(index & (ring.slots - 1)) * SLOT_BYTES);
+pub(crate) fn event_at<'a>(
+    catalogue: &'a Catalogue,
+    ring: &Ring,
+    slots: &[u8],
+    index: u32,
+) -> Result<Option<Decoded<'a>>> {
+    let head = word(slots, (index & (ring.slots() - 1)) as usize * SLOT_BYTES);
     if head & HEAD_BIT == 0 || head >> LAP_SHIFT != lap(index, ring) {
         return Ok(None);
     }
@@ -134,31 +144,30 @@ pub fn event_at<'a>(catalogue: &'a Catalogue, ring: &Ring, slots: &[u8], index: 
     let count = catalogue
         .events
         .get(&type_id)
-        .map_or(1, |event| slots_for(event.size).min(u64::from(ring.slots)) as u32);
+        .map_or(1, |event| slots_for(event.size).min(ring.slots()));
     event(catalogue, ring, index, &gather(slots, ring, index, count))
 }
 
-fn word(bytes: &[u8], offset: u64) -> u32 {
-    let offset = offset as usize;
+fn word(bytes: &[u8], offset: usize) -> u32 {
     u32::from_le_bytes(bytes[offset..offset + 4].try_into().expect("four bytes"))
 }
 
 /// The write index of the copy of `ring`, and its events, oldest first.
 pub fn decode<'a>(catalogue: &'a Catalogue, ring: &Ring, bytes: &[u8]) -> Result<(u32, Vec<Decoded<'a>>)> {
-    if bytes.len() as u64 != ring.size {
-        return Err(format!("the copy has {} bytes, {} {}", bytes.len(), ring.name, ring.size).into());
+    if bytes.len() as u64 != ring.size() {
+        return Err(format!("the copy has {} bytes, {} {}", bytes.len(), ring.name(), ring.size()).into());
     }
     let slots = ring.slots_of(bytes);
-    let write_index = word(bytes, ring.write_index_offset);
+    let write_index = word(bytes, WRITE_INDEX_OFFSET as usize);
 
     let mut decoded = Vec::new();
-    for position in 0..ring.slots.min(write_index) {
+    for position in 0..ring.slots().min(write_index) {
         // The one index of the last full ring that maps to this slot.
-        let index = write_index - 1 - (write_index - 1 - position) % ring.slots;
+        let index = write_index - 1 - (write_index - 1 - position) % ring.slots();
         let Some(event) = event_at(catalogue, ring, slots, index)? else {
             continue;
         };
-        if u64::from(index) + slots_for(event.event.size) > u64::from(write_index) {
+        if u64::from(index) + u64::from(slots_for(event.event.size)) > u64::from(write_index) {
             continue;
         }
         decoded.push(event);
@@ -183,9 +192,9 @@ pub fn print(catalogue: &Catalogue, write_index: u32, events: &[Decoded], clock:
 /// than one, its cycles (its timestamp extended to 64 bits), the seconds since
 /// the first event or `-` without a frequency, its type, and its text when the
 /// type declares one, else each field's value.
-pub fn line(symbols: &Symbols, decoded: &Decoded, cycles: i64, seconds: Option<f64>) -> String {
+pub(crate) fn line(symbols: &Symbols, decoded: &Decoded, cycles: i64, seconds: Option<f64>) -> String {
     let mut line = format!("event {}", decoded.index);
-    let slots = slots_for(decoded.event.size) as u32;
+    let slots = slots_for(decoded.event.size);
     if slots > 1 {
         let _ = write!(line, "-{}", decoded.index.wrapping_add(slots - 1));
     }
@@ -209,7 +218,7 @@ pub fn line(symbols: &Symbols, decoded: &Decoded, cycles: i64, seconds: Option<f
 
 /// Writes what a pointer to its pointee holding an address is called, if
 /// anything, at the end of the text; false when it has no name.
-pub type Names<'a> = &'a dyn Fn(&mut String, &Pointee, u64) -> bool;
+type Names<'a> = &'a dyn Fn(&mut String, &Pointee, u64) -> bool;
 
 /// Each field of the event as `name=value`, separated by spaces.
 pub fn fields(out: &mut String, symbols: &Symbols, decoded: &Decoded) {
@@ -245,14 +254,14 @@ fn value(out: &mut String, names: Names, ty: &Type, bytes: &[u8]) {
             .fold(0u64, |value, byte| value << 8 | u64::from(*byte))
     };
     let signed = || {
-        let shift = 64 - 8 * size as u32;
+        let shift = 64 - 8 * size;
         ((unsigned() << shift) as i64) >> shift
     };
     match &ty.kind {
         // Floating-point numbers as std::format writes them with no
         // specification, as a text's are.
         Kind::Base(gimli::DW_ATE_float) if size == 4 => {
-            Spec::default().write(out, Value::F32(f32::from_bits(unsigned() as u32)));
+            Spec::default().write(out, Value::F32(f32::from_bits(word(bytes, 0))));
         }
         Kind::Base(gimli::DW_ATE_float) if size == 8 => {
             Spec::default().write(out, Value::F64(f64::from_bits(unsigned())))
@@ -307,7 +316,7 @@ fn value(out: &mut String, names: Names, ty: &Type, bytes: &[u8]) {
 /// The value of `ty` at the start of `bytes` as an integer, when it is one
 /// of 8 bytes at most: an integer, a character or a boolean, signed as its
 /// encoding says; an enumeration's value, unsigned; a pointer's address.
-pub fn integer(ty: &Type, bytes: &[u8]) -> Option<i128> {
+pub(crate) fn integer(ty: &Type, bytes: &[u8]) -> Option<i128> {
     let size = ty.size? as usize;
     let signed = match &ty.kind {
         Kind::Base(encoding) if *encoding == gimli::DW_ATE_float => return None,
@@ -322,7 +331,7 @@ pub fn integer(ty: &Type, bytes: &[u8]) -> Option<i128> {
         .iter()
         .rev()
         .fold(0u64, |value, byte| value << 8 | u64::from(*byte));
-    let shift = 64 - 8 * size as u32;
+    let shift = 64 - 8 * size;
     Some(if signed {
         i128::from(((unsigned << shift) as i64) >> shift)
     } else {
@@ -330,11 +339,12 @@ pub fn integer(ty: &Type, bytes: &[u8]) -> Option<i128> {
     })
 }
 
-fn array(out: &mut String, names: Names, element: &Type, lengths: &[u64], bytes: &[u8]) {
+fn array(out: &mut String, names: Names, element: &Type, lengths: &[u32], bytes: &[u8]) {
     let Some((length, inner)) = lengths.split_first() else {
         return value(out, names, element, bytes);
     };
-    let stride = element.size.unwrap_or_default() as usize * inner.iter().product::<u64>() as usize;
+    let stride =
+        element.size.unwrap_or_default() as usize * inner.iter().map(|&length| length as usize).product::<usize>();
     out.push('[');
     for n in 0..*length as usize {
         if n > 0 {
@@ -398,7 +408,7 @@ fn hex(out: &mut String, bytes: &[u8]) {
 mod tests {
     use super::*;
 
-    fn array_of(name: &str, encoding: gimli::DwAte, lengths: &[u64]) -> Type {
+    fn array_of(name: &str, encoding: gimli::DwAte, lengths: &[u32]) -> Type {
         let element = Type {
             name: name.to_owned(),
             size: Some(1),

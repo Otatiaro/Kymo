@@ -17,7 +17,7 @@ const LAPPED_OFFSET: u32 = 4;
 /// Not a word: the writer reads the write index back, and counts itself
 /// lapped if the ring went past its index, here the store's value.
 const READ_BACK: usize = usize::MAX;
-const SLOTS_OFFSET: u32 = 16;
+const SLOTS_OFFSET: u32 = 8;
 const HEAD_BIT: u32 = 1 << 16;
 const LAP_SHIFT: u32 = 17;
 /// The event types: id and size in bytes, one, two and four slots.
@@ -320,22 +320,14 @@ fn catalogue() -> Catalogue {
                     Event {
                         id,
                         name: format!("type{id}"),
-                        size: u64::from(size),
+                        size,
                         fields: Vec::new(),
                         text: None,
                     },
                 )
             })
             .collect(),
-        rings: vec![Ring {
-            name: "trace_ring".into(),
-            address: u64::from(BASE),
-            slots: SLOTS,
-            size: u64::from(SLOTS_OFFSET + SLOTS * 16),
-            write_index_offset: u64::from(WRITE_INDEX_OFFSET),
-            lapped_offset: u64::from(LAPPED_OFFSET),
-            slots_offset: u64::from(SLOTS_OFFSET),
-        }],
+        rings: vec![Ring::new("trace_ring".to_owned(), u64::from(BASE), SLOTS).unwrap()],
         symbols: Default::default(),
         interrupts: Default::default(),
         lines: Default::default(),
@@ -959,7 +951,7 @@ fn a_capture_reads_back_as_the_recording_yielded_it() {
         let header = Header {
             first: recorder.next(),
             clock: Some(clock),
-            channel: Some(ring.name.clone()),
+            channel: Some(ring.name().to_owned()),
             elf: Elf::Reference(String::new()),
         };
         let mut writer = Writer::create(&path, &header).unwrap();
@@ -1049,7 +1041,7 @@ fn a_capture_reads_back_as_the_recording_yielded_it() {
 /// The slots of an event of type `type_id`.
 fn slots(type_id: u16) -> u32 {
     let size = TYPES.iter().find(|t| t.0 == type_id).expect("a type").1;
-    super::decode::slots_for(u64::from(size)) as u32
+    super::decode::slots_for(size)
 }
 
 fn records_with(preempt: bool, bursts: bool, seeds: u64) {
@@ -1135,7 +1127,7 @@ fn records_with(preempt: bool, bursts: bool, seeds: u64) {
                     assert_eq!(event.index, expected, "seed {seed}: event");
                     previous_lost = false;
                     let written = &target.written[&event.index];
-                    let count = super::decode::slots_for(event.event.size) as u32;
+                    let count = super::decode::slots_for(event.event.size);
                     if event.event.id != written.type_id
                         || event.timestamp != written.timestamp
                         || event.payload != written.payload

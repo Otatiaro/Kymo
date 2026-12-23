@@ -62,3 +62,14 @@ fn what_kymo_leaves_out_is_rejected() {
     assert!(Spec::parse("c").unwrap().check(Class::Integer).is_err());
     assert!(Spec::parse("c").unwrap().check(Class::Char).is_ok());
 }
+
+/// Rust formats 65535 digits after the point at most: a text that asks for
+/// more is refused when it is read, not when an event is written.
+#[test]
+fn a_precision_past_what_rust_formats_is_rejected() {
+    for ty in ["", "e", "f", "g"] {
+        let spec = Spec::parse(&format!(".65535{ty}")).unwrap();
+        spec.write(&mut String::new(), Value::F64(1.5));
+        assert!(Spec::parse(&format!(".65536{ty}")).is_err(), "{ty}");
+    }
+}

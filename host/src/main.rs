@@ -1,6 +1,6 @@
 //! Kymo command line.
 
-use kymo::model::{Element, Trace};
+use kymo::model::{Element, Trace, cycles_at};
 use kymo::target::{self, Backend, Connection, Result};
 use kymo::{capture, check, decode, events, meaning, record, snapshot, stats, swo};
 use std::path::{Path, PathBuf};
@@ -63,8 +63,9 @@ its DWARF (SvdGenerator's or a vendor's CMSIS header), else by the SVD file
 --svd gives, else IRQ<n>; the core's exceptions by the architecture.
 
 The ring of a copy is the image's only kymo::ring object, or the one
---channel names by its qualified name (e.g. app::trace_ring) when the image
-has several. A capture names the ring it was recorded from.
+--channel names by its qualified name when the image has several:
+app::trace_ring, or app::box.events for a member of a static object. A
+capture names the ring it was recorded from.
 
 Each event line reads: index, cycles (the cycle counter timestamp extended
 to 64 bits), seconds since the first event (- without a frequency), type,
@@ -356,8 +357,8 @@ fn snapshot(mut arguments: impl Iterator<Item = String>) -> Result<()> {
     let (bytes, after) = match (copy, capturing.connection()) {
         (Some(copy), None) => {
             let bytes = std::fs::read(&copy).map_err(|error| format!("{}: {error}", copy.display()))?;
-            let after = snapshot::counters(ring, &bytes)
-                .ok_or_else(|| format!("{}: not a copy of {}", copy.display(), ring.name))?;
+            let after = snapshot::counters(&bytes)
+                .ok_or_else(|| format!("{}: not a copy of {}", copy.display(), ring.name()))?;
             (bytes, after)
         }
         (None, Some(connection)) => snapshot::read(target::open(&connection)?.as_mut(), ring)?,
@@ -450,7 +451,7 @@ fn report(copy: &str, window: &Window, worst: usize) -> Result<stats::Report> {
         let hz = trace
             .frequency
             .ok_or("--from and --to are in seconds: give the capture's frequency with --clock")?;
-        Ok(Some(origin.unwrap_or(0) + (seconds * hz).round() as i64))
+        Ok(Some(cycles_at(origin.unwrap_or(0), seconds, hz)?))
     };
     let range = stats::Range {
         from: cycles(from)?,

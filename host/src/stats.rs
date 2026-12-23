@@ -31,7 +31,7 @@
 
 use crate::events::{self, Catalogue};
 use crate::load::Covered;
-use crate::model::{Edge, Element, Trace};
+use crate::model::{Edge, Element, Trace, nearest};
 use crate::target::Result;
 use crate::values::{self, Curve, Number, Values};
 use crate::{durations, meaning};
@@ -88,27 +88,27 @@ pub struct Point<V = i64> {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Histogram {
-    pub width: i64,
+    pub(crate) width: i64,
     /// The first bin's lower bound; each bin is `[from, from + width)`.
-    pub first: i64,
-    pub counts: Vec<u64>,
+    pub(crate) first: i64,
+    pub(crate) counts: Vec<u64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Distribution {
     pub min: Point,
     pub p50: i64,
-    pub p90: i64,
+    pub(crate) p90: i64,
     pub p99: i64,
     /// The max and its instance, the earliest among equals.
     pub max: Point,
     pub mean: f64,
     pub total: i64,
-    pub histogram: Histogram,
+    pub(crate) histogram: Histogram,
     /// The highest values first, the earliest first among equals.
     pub worst: Vec<Point>,
     /// Every value, lowest first.
-    pub values: Vec<i64>,
+    pub(crate) values: Vec<i64>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -132,7 +132,7 @@ impl Group {
         self.excluded_loss + self.excluded_suspect > 0
     }
 
-    pub fn jitter(&self) -> Option<i64> {
+    pub(crate) fn jitter(&self) -> Option<i64> {
         self.distribution
             .as_ref()
             .filter(|_| self.metric.jitter)
@@ -150,29 +150,29 @@ impl Group {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Spread {
     /// The min and its sample, the earliest among equals.
-    pub min: Point<Number>,
-    pub p50: Number,
-    pub p90: Number,
-    pub p99: Number,
+    pub(crate) min: Point<Number>,
+    pub(crate) p50: Number,
+    pub(crate) p90: Number,
+    pub(crate) p99: Number,
     /// The max and its sample, the earliest among equals.
-    pub max: Point<Number>,
-    pub mean: f64,
+    pub(crate) max: Point<Number>,
+    pub(crate) mean: f64,
     /// Every value, lowest first.
-    pub values: Vec<Number>,
+    pub(crate) values: Vec<Number>,
 }
 
 /// A curve's statistics: its samples in the range.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Sampled {
     pub curve: Curve,
-    pub count: usize,
+    pub(crate) count: usize,
     /// A watched variable's samples dropped in a gap of the SWO stream.
-    pub excluded_loss: usize,
+    pub(crate) excluded_loss: usize,
     /// The samples an overrun write may have made.
-    pub excluded_suspect: usize,
-    pub nan: usize,
+    pub(crate) excluded_suspect: usize,
+    pub(crate) nan: usize,
     /// None without a sample counted.
-    pub spread: Option<Spread>,
+    pub(crate) spread: Option<Spread>,
 }
 
 pub struct Report {
@@ -180,15 +180,15 @@ pub struct Report {
     pub frequency: Option<f64>,
     /// The range, within the trace's events: from the later of its start
     /// and the first event, to the earlier of its end and the last event.
-    pub from: i64,
-    pub to: i64,
+    pub(crate) from: i64,
+    pub(crate) to: i64,
     /// The cycles of the first event, where the seconds start.
-    pub origin: i64,
+    pub(crate) origin: i64,
     /// The cycles of the range in which the adapter knows the state.
     pub known: i64,
     /// The first index recorded, when the recording started after index 0:
     /// what came before it is unknown, without being a loss.
-    pub joined: Option<u32>,
+    pub(crate) joined: Option<u32>,
     /// The losses read in the range.
     pub losses: usize,
     pub suspects: u64,
@@ -197,21 +197,21 @@ pub struct Report {
     pub faults: usize,
     pub groups: Vec<Group>,
     /// The curves the image declares, in order.
-    pub curves: Vec<Curve>,
+    pub(crate) curves: Vec<Curve>,
     /// The curves sampled in the range, in order.
-    pub values: Vec<Sampled>,
+    pub(crate) values: Vec<Sampled>,
     /// What the trace's reader should know of how it was traced.
     pub warnings: Vec<String>,
 }
 
 /// The value of rank ceil(percent·n/100) among `sorted`, at least the first.
-pub fn percentile<V: Copy>(sorted: &[V], percent: usize) -> V {
+fn percentile<V: Copy>(sorted: &[V], percent: usize) -> V {
     let rank = (percent * sorted.len()).div_ceil(100).max(1);
     sorted[rank - 1]
 }
 
 /// The bins of values from `min` to `max`.
-pub fn histogram(sorted: &[i64]) -> Histogram {
+fn histogram(sorted: &[i64]) -> Histogram {
     let (min, max) = (sorted[0], sorted[sorted.len() - 1]);
     let mut width = 1;
     'widths: for decade in std::iter::successors(Some(1i64), |decade| decade.checked_mul(10)) {
@@ -223,15 +223,16 @@ pub fn histogram(sorted: &[i64]) -> Histogram {
         }
     }
     let first = min.div_euclid(width) * width;
-    let mut counts = vec![0; (max.div_euclid(width) - min.div_euclid(width) + 1) as usize];
-    for value in sorted {
-        counts[(value.div_euclid(width) - min.div_euclid(width)) as usize] += 1;
+    let bin = |value: i64| usize::try_from(value.div_euclid(width) - min.div_euclid(width)).expect("sorted values");
+    let mut counts = vec![0; bin(max) + 1];
+    for &value in sorted {
+        counts[bin(value)] += 1;
     }
     Histogram { width, first, counts }
 }
 
 /// The distribution of `points`, the `worst` highest kept.
-pub fn distribution(points: &[Point], worst: usize) -> Option<Distribution> {
+pub(crate) fn distribution(points: &[Point], worst: usize) -> Option<Distribution> {
     let mut by_value: Vec<&Point> = points.iter().collect();
     by_value.sort_by_key(|point| (point.value, point.element));
     let min = (*by_value.first()?).clone();
@@ -253,7 +254,7 @@ pub fn distribution(points: &[Point], worst: usize) -> Option<Distribution> {
 }
 
 /// The spread of a curve's samples `points`.
-pub fn spread(points: &[Point<Number>]) -> Option<Spread> {
+pub(crate) fn spread(points: &[Point<Number>]) -> Option<Spread> {
     let mut by_value: Vec<&Point<Number>> = points.iter().collect();
     by_value.sort_by(|a, b| a.value.total_cmp(&b.value).then(a.element.cmp(&b.element)));
     let min = (*by_value.first()?).clone();
@@ -280,7 +281,7 @@ pub fn spread(points: &[Point<Number>]) -> Option<Spread> {
 }
 
 /// The statistics of the curves `values` sampled over `range` of `trace`.
-pub fn sampled(trace: &Trace, values: &Values, range: Range) -> Vec<Sampled> {
+pub(crate) fn sampled(trace: &Trace, values: &Values, range: Range) -> Vec<Sampled> {
     let places = Places::new(trace);
     let low = range.from.unwrap_or(i64::MIN);
     let high = range.to.unwrap_or(i64::MAX);
@@ -682,7 +683,7 @@ pub fn text(report: &Report) -> Vec<String> {
                 value(distribution.p99),
                 value(distribution.max.value),
                 at(&distribution.max),
-                value(distribution.mean.round() as i64),
+                value(nearest(distribution.mean)),
             );
         }
         if let Some(jitter) = group.jitter() {

@@ -2,7 +2,8 @@
 """Record a running image through QEMU's monitor, and check what was recorded.
 
     record.py --qemu Q --machine M --image I --host KYMO
-              [--lap follows|behind --icount-shift N | --killed running|paused]
+              [--lap follows|behind --icount-shift N | --killed running|paused
+               | --channels C...]
 
 Runs the image under QEMU with its monitor on a TCP port, records it with
 `kymo record --probe qemu` for a few seconds into a capture file, then
@@ -40,6 +41,11 @@ kills the host amid the traffic, where the capture may end inside a record.
 over the still ring: the host puts each pass on disk, so the capture must
 hold all it printed, and end on a whole record.
 
+With --channels, the image has several rings (member.cpp): the host, given no
+--channel, must refuse it and name exactly these, in this order; then each is
+recorded and checked by its name, in a run of its own. A comparator on a
+number beside the nested ring is named by the same path (members.py).
+
 Which indexes are lost depends on how QEMU and the host interleave, so the
 check does not predict them: it checks that the output accounts for each.
 """
@@ -54,8 +60,9 @@ import tempfile
 import threading
 import time
 
+import members
 from kymo_testlib import TIMEOUT_SECONDS, report, run
-from kymo_testlib.elf import ring_slots
+from kymo_testlib.elf import read, ring_slots, symbols
 from kymo_testlib.qemu import SETTLE_SECONDS, command, free_port, monitor, parser, wait_for
 
 RECORD_SECONDS = "2"
@@ -225,8 +232,38 @@ def main() -> int:
     options.add_argument("--lap", choices=["follows", "behind"])
     options.add_argument("--icount-shift", type=int)
     options.add_argument("--killed", choices=["running", "paused"], help="kill the host while it records")
+    options.add_argument("--channels", nargs="+", help="the image's rings, by name")
     args = options.parse_args()
 
+    if not args.channels:
+        return recorded(args, None)
+    # The ring is chosen before the probe is opened: no target is needed.
+    unnamed = run(args.host, "record", "--probe", "qemu", "--probe-id", "127.0.0.1:9", "--elf", args.image)
+    errors = watched_nested(args.host, args.image)
+    if not unnamed.stderr.strip().endswith(f"choose one with --channel: {', '.join(args.channels)}"):
+        errors.append(f"without --channel, kymo record says {unnamed.stderr.strip()}")
+    if errors:
+        return report(errors)
+    return max(recorded(args, channel) for channel in args.channels)
+
+
+def watched_nested(host: str, image: str) -> list[str]:
+    """What is wrong with the curve of app::nest.inner.opened, watched in a capture of SWO alone."""
+    elf = read(image)
+    nest = next(address for name, address, _, _ in symbols(elf) if name == "_ZN3app4nestE")
+    with tempfile.TemporaryDirectory() as directory:
+        capture = os.path.join(directory, "watched.kcap")
+        with open(capture, "wb") as file:
+            file.write(members.capture(elf, nest, [(4, 4, 7, None, None)]))
+        stats = run(host, "stats", capture, "--json")
+    if stats.returncode != 0:
+        return [f"kymo stats failed: {stats.stderr.strip()}"]
+    curves = [group["subject"] for group in json.loads(stats.stdout)["groups"] if group["kind"] == "value"]
+    return [] if curves == ["app::nest.inner.opened"] else [f"app::nest.inner.opened, watched, is named {curves}"]
+
+
+def recorded(args, channel: str | None) -> int:
+    """Records the image, from the ring `channel` when it has several, and checks what was recorded."""
     port, control = free_port(), free_port()
     target = subprocess.Popen(
         command(args.qemu, args.machine, args.image, "-S", *monitor(port), *monitor(control),
@@ -241,7 +278,7 @@ def main() -> int:
             record = subprocess.Popen(
                 [args.host, "record", "--probe", "qemu", "--probe-id", f"127.0.0.1:{port}",
                  "--elf", args.image, "--duration", LAP_RECORD_SECONDS if args.lap else RECORD_SECONDS,
-                 "--out", capture, "--clock", CLOCK_HZ],
+                 "--out", capture, "--clock", CLOCK_HZ] + (["--channel", channel] if channel else []),
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             first = record.stdout.readline()  # printed once the host has read the ring
             if first.startswith("record "):
@@ -256,7 +293,9 @@ def main() -> int:
             print(output[-2000:])
             print("kymo record failed")
             return 1
-        errors = check(output, ring_slots(args.image), args.lap)
+        # The rings of member.cpp have the same slots; app::own is a counter and its ring.
+        slots = ring_slots(args.image, "_ZN3app3ownE") if channel else ring_slots(args.image)
+        errors = check(output, slots, args.lap)
         replay = run(args.host, "decode", capture)
         if replay.returncode != 0:
             errors.append(f"kymo decode of the capture failed: {replay.stderr.strip()}")

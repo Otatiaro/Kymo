@@ -8,7 +8,7 @@
 //! highest value the column shows: the step that enters it and the samples
 //! in it. A peak of a single sample stays visible at any zoom.
 
-use crate::timeline::View;
+use crate::timeline::{View, position};
 use kymo::events::Catalogue;
 use kymo::model::Element;
 use kymo::swo::Watched;
@@ -21,7 +21,7 @@ const DOTS: f64 = 8.0;
 
 /// A sample of a curve.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Sample {
+pub(crate) struct Sample {
     pub cycles: i64,
     pub element: usize,
     pub value: Number,
@@ -32,12 +32,12 @@ pub struct Sample {
 
 impl Sample {
     /// Whether its step reaches `cycles`, from its own on.
-    pub fn holds_at(&self, cycles: i64) -> bool {
+    pub(crate) fn holds_at(&self, cycles: i64) -> bool {
         self.cut.is_none_or(|cut| cut >= cycles)
     }
 }
 
-pub struct Values {
+pub(crate) struct Values {
     /// The curves the image declares, sorted.
     pub curves: Vec<Curve>,
     /// By curve, sorted by cycles.
@@ -54,7 +54,7 @@ impl Values {
     /// None when the image declares no curve and the DWT watched no
     /// variable. A watched variable's samples are all in `watched`: a gap
     /// cuts the step before it, and the last step ends with the anchors.
-    pub fn new(catalogue: &Catalogue, watched: Option<&Watched>) -> Option<Self> {
+    pub(crate) fn new(catalogue: &Catalogue, watched: Option<&Watched>) -> Option<Self> {
         let watched = watched.filter(|watched| watched.refused.is_none());
         let mut curves = curves(catalogue);
         curves.extend(watched.iter().flat_map(|watched| watched.curves.iter().cloned()));
@@ -104,7 +104,7 @@ impl Values {
 
     /// Takes in `elements` from `from` on. A loss cuts the step of each
     /// curve's last sample at the last event before it.
-    pub fn add(&mut self, elements: &[Element], from: usize) {
+    pub(crate) fn add(&mut self, elements: &[Element], from: usize) {
         for (element, item) in elements.iter().enumerate().skip(from) {
             match item {
                 Element::Event { cycles, .. } => {
@@ -142,19 +142,19 @@ impl Values {
     }
 
     /// The place of `curve` in `curves`.
-    pub fn place(&self, curve: &Curve) -> Option<usize> {
+    fn place(&self, curve: &Curve) -> Option<usize> {
         self.curves.binary_search(curve).ok()
     }
 
     /// The place of the curve named `name`, as `event.field`.
-    pub fn named(&self, name: &str) -> Option<usize> {
+    fn named(&self, name: &str) -> Option<usize> {
         self.curves.iter().position(|curve| curve.to_string() == name)
     }
 
     /// The place of the curve `name` designates: its name in full, or with
     /// scopes left out from the left, the anonymous namespaces never written.
     /// An error lists the curves it could designate: none, or several.
-    pub fn designated(&self, name: &str) -> Result<usize, Vec<String>> {
+    pub(crate) fn designated(&self, name: &str) -> Result<usize, Vec<String>> {
         if let Some(n) = self.named(name) {
             return Ok(n);
         }
@@ -175,19 +175,19 @@ impl Values {
     }
 
     /// The curves chosen, one a line, to save.
-    pub fn saved(&self) -> String {
+    pub(crate) fn saved(&self) -> String {
         let names: Vec<String> = self.chosen.iter().map(|&n| self.curves[n].to_string()).collect();
         names.join("\n")
     }
 
     /// Chooses the curves `saved` names, one a line, those the image has.
-    pub fn restore(&mut self, saved: &str) {
+    pub(crate) fn restore(&mut self, saved: &str) {
         let chosen: Vec<usize> = saved.lines().filter_map(|name| self.named(name)).collect();
         self.chosen.extend(chosen);
     }
 
     /// The sample `curve` holds at `cycles`: the last at or before them.
-    pub fn held(&self, curve: usize, cycles: i64) -> Option<&Sample> {
+    pub(crate) fn held(&self, curve: usize, cycles: i64) -> Option<&Sample> {
         let samples = &self.samples[curve];
         let n = samples.partition_point(|sample| sample.cycles <= cycles);
         n.checked_sub(1).map(|n| &samples[n])
@@ -196,7 +196,7 @@ impl Values {
 
 /// Pixel columns `from..to` drawn alike, from value `low` to `high`.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Bar {
+pub(crate) struct Bar {
     pub from: f32,
     pub to: f32,
     pub low: f64,
@@ -206,7 +206,7 @@ pub struct Bar {
 /// A curve in a view: its bars, the lowest and highest value they reach,
 /// and, zoomed in, a dot at each sample.
 #[derive(Debug, Default, PartialEq)]
-pub struct Drawn {
+pub(crate) struct Drawn {
     pub bars: Vec<Bar>,
     pub low: f64,
     pub high: f64,
@@ -217,10 +217,10 @@ pub struct Drawn {
 /// column shows the lowest and the highest of the step that enters it and of
 /// the samples in it, those not NaN; a step that a loss has cut or a NaN
 /// holds enters none, nor does one past `end`.
-pub fn drawn(samples: &[Sample], end: i64, view: &View) -> Drawn {
+pub(crate) fn drawn(samples: &[Sample], end: i64, view: &View) -> Drawn {
     let column = |cycles: i64| view.column(cycles);
     let left = view.left.floor();
-    let right = view.left + view.width as f32;
+    let right = view.right();
     let first = samples.partition_point(|sample| column(sample.cycles) < left);
     let stop = samples.partition_point(|sample| column(sample.cycles) < right);
     // The step a sample starts: its value and the last column it reaches.
@@ -269,11 +269,11 @@ pub fn drawn(samples: &[Sample], end: i64, view: &View) -> Drawn {
 
 /// A value on a line's edge: an integer as it is, else to six significant
 /// digits.
-pub fn edge(value: f64) -> String {
+pub(crate) fn edge(value: f64) -> String {
     if value.fract() == 0.0 && value.abs() < 1e15 {
         return format!("{value:.0}");
     }
-    let digits = (5 - value.abs().log10().floor() as i32).clamp(0, 12) as usize;
+    let digits = position((5.0 - value.abs().log10().floor()).min(12.0));
     let text = format!("{value:.digits$}");
     let text = text.trim_end_matches('0').trim_end_matches('.');
     text.to_owned()

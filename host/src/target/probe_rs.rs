@@ -6,13 +6,13 @@ use probe_rs::probe::DebugProbeSelector;
 use probe_rs::probe::list::Lister;
 use probe_rs::{MemoryInterface, Permissions, Session};
 
-pub struct ProbeRsTarget {
+pub(crate) struct ProbeRsTarget {
     session: Session,
     speed_khz: u32,
 }
 
 impl ProbeRsTarget {
-    pub fn open(connection: &Connection) -> Result<Self> {
+    pub(crate) fn open(connection: &Connection) -> Result<Self> {
         let chip = connection.chip.as_deref().ok_or("probe-rs needs --chip")?;
         let lister = Lister::new();
         let mut probe = match &connection.probe {

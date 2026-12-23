@@ -44,7 +44,7 @@ use crate::capture::Dwt;
 use crate::events::{Catalogue, Pointee, Ring};
 use crate::itm::{self, Function, Packet};
 use crate::load::Covered;
-use crate::model::{Edge, Element};
+use crate::model::{Edge, Element, nearest};
 use crate::values::{Curve, Reading, Sampled};
 use std::collections::HashMap;
 
@@ -53,7 +53,7 @@ use std::collections::HashMap;
 /// up to 3 measured at 8 MHz and 9 at 250 MHz on STM32H5s. A timestamp lost
 /// with no overflow said shifts the stretch by its delta (1 428 cycles, the
 /// one seen); one of 16 cycles or less passes unseen, a date that far off.
-pub const TOLERANCE: i64 = 16;
+const TOLERANCE: i64 = 16;
 
 /// DWT_DEVARCH.ARCHID of an ARMv8-M DWT; RAZ on ARMv7-M.
 const ARMV8M: u32 = 0x1a02;
@@ -70,23 +70,21 @@ const NAMED: usize = 4;
 /// A comparator that sends a data value on each write: its number, the
 /// address it matches and how many bytes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Watch {
+struct Watch {
     pub comparator: u8,
     pub address: u32,
     pub size: u8,
 }
 
 /// The comparators of `dwt` that send a data value on each write.
-pub fn watches(dwt: &Dwt) -> Vec<Watch> {
+fn watches(dwt: &Dwt) -> Vec<Watch> {
     if dwt.ctrl & NO_TRACE_PACKETS != 0 {
         return Vec::new();
     }
     let armv8m = dwt.devarch & 0xffff == ARMV8M;
     let count = ((dwt.ctrl >> 28) as usize).min(NAMED);
-    dwt.comparators
-        .iter()
-        .take(count)
-        .enumerate()
+    (0u8..)
+        .zip(dwt.comparators.iter().take(count))
         .filter_map(|(n, comparator)| {
             let function = comparator.function;
             let log2 = if armv8m {
@@ -96,7 +94,7 @@ pub fn watches(dwt: &Dwt) -> Vec<Watch> {
                 (function & 0xf == WRITE_VALUE).then_some(comparator.mask)
             }?;
             (log2 <= 2).then(|| Watch {
-                comparator: n as u8,
+                comparator: n,
                 address: comparator.comp,
                 size: 1 << log2,
             })
@@ -148,7 +146,7 @@ pub struct Watched {
 
 impl Watched {
     /// The time the stream covers: its span less its gaps.
-    pub fn covered(&self) -> Covered {
+    pub(crate) fn covered(&self) -> Covered {
         let mut covered = Covered::default();
         if let Some((first, last)) = self.span {
             let mut from = first;
@@ -166,18 +164,18 @@ impl Watched {
 /// and set aside, the segments, and what placed them.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Ticks {
-    pub period: i64,
-    pub kept: usize,
-    pub segments: usize,
-    pub uncertainty: Option<f64>,
-    pub frequency: Option<f64>,
-    pub counted: bool,
+    pub(crate) period: i64,
+    pub(crate) kept: usize,
+    pub(crate) segments: usize,
+    pub(crate) uncertainty: Option<f64>,
+    pub(crate) frequency: Option<f64>,
+    pub(crate) counted: bool,
 }
 
 /// An event of the trace that starts at slot 0: its element, its cycles and
 /// the timestamp its anchor carries.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Expected {
+struct Expected {
     pub element: usize,
     pub cycles: i64,
     pub timestamp: u32,
@@ -186,7 +184,7 @@ pub struct Expected {
 /// The samples of `watches` in `bytes`, a SWO stream, dated against the
 /// trace's events `expected` to start at slot 0 by the comparator `anchor`.
 /// Each sample is its watch, its value and its cycles.
-pub fn date(bytes: &[u8], anchor: u8, watches: &[Watch], expected: &[Expected]) -> Dated {
+fn date(bytes: &[u8], anchor: u8, watches: &[Watch], expected: &[Expected]) -> Dated {
     let (stream, overflows) = read(bytes);
 
     // The anchors received, by timestamp: their places in the stream.
@@ -471,7 +469,7 @@ fn periods() -> impl Iterator<Item = i64> {
 }
 
 /// The period of the tick DWT_CTRL `ctrl` sets: none when it is off.
-pub fn tick_period(ctrl: u32) -> Option<i64> {
+fn tick_period(ctrl: u32) -> Option<i64> {
     let tap = if ctrl & CYCTAP != 0 { 1024 } else { 64 };
     (ctrl & CYCEVTENA != 0).then(|| tap * (i64::from((ctrl >> 1) & 0xf) + 1))
 }
@@ -492,7 +490,7 @@ pub fn tick_period(ctrl: u32) -> Option<i64> {
 /// tell the periods it lost. The host time of the `reads` places the
 /// segments (`place`), and `clock`, when given, is the cycle counter's
 /// frequency in hertz.
-pub fn tick(bytes: &[u8], reads: &[Read], watches: &[Watch], ctrl: Option<u32>, clock: Option<u64>) -> Ticked {
+fn tick(bytes: &[u8], reads: &[Read], watches: &[Watch], ctrl: Option<u32>, clock: Option<u64>) -> Ticked {
     let (stream, overflows) = read(bytes);
     let mut ticked = Ticked {
         overflows,
@@ -646,7 +644,7 @@ pub fn tick(bytes: &[u8], reads: &[Read], watches: &[Watch], ctrl: Option<u32>, 
 /// A read of the SWO stream: the offset its bytes end at, and the host time
 /// it was made at, in nanoseconds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Read {
+pub(crate) struct Read {
     pub end: usize,
     pub host_ns: u64,
 }
@@ -718,9 +716,9 @@ fn place(ticked: &mut Ticked, period: i64, points: &[Vec<(i64, u64)>], clock: Op
             (Some(slope), Some(intercepts)) => {
                 let estimate = (intercepts[n] - intercepts[0]) / slope;
                 if ticked.counted {
-                    (estimate / period as f64).round() as i64 * period
+                    nearest(estimate / period as f64) * period
                 } else {
-                    estimate.round() as i64
+                    nearest(estimate)
                 }
             }
             _ => least,
@@ -731,7 +729,7 @@ fn place(ticked: &mut Ticked, period: i64, points: &[Vec<(i64, u64)>], clock: Op
 
 /// The samples and exception packets of a stream, dated by the DWT's tick.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Ticked {
+struct Ticked {
     /// What made the stream's ticks unusable, when something did.
     pub refused: Option<String>,
     /// The tick's period, in cycles.
@@ -768,7 +766,7 @@ pub struct Ticked {
 /// first tick from the first segment's, their cycles from the first tick to
 /// the last, and what they hold, in cycles from the first tick.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Segment {
+struct Segment {
     pub origin: i64,
     pub cycles: i64,
     /// The index of its watch, its value and its cycles.
@@ -834,7 +832,7 @@ pub struct Exception {
 
 /// The samples of a stream, dated.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
-pub struct Dated {
+struct Dated {
     /// The index of its watch, its value and its cycles.
     pub samples: Vec<(usize, u32, i64)>,
     pub span: Option<(i64, i64)>,
@@ -853,12 +851,12 @@ pub struct Dated {
 
 /// The variables of `dwt` watched in a trace's `elements`, read from `ring`,
 /// and their samples in the SWO stream `bytes`.
-pub fn watched(catalogue: &Catalogue, ring: &Ring, dwt: &Dwt, bytes: &[u8], elements: &[Element]) -> Watched {
-    let anchor_address = ring.address + ring.slots_offset + 4;
+pub(crate) fn watched(catalogue: &Catalogue, ring: &Ring, dwt: &Dwt, bytes: &[u8], elements: &[Element]) -> Watched {
+    let anchor_address = ring.anchor_address();
     let all = watches(dwt);
     let Some(anchor) = all
         .iter()
-        .find(|watch| u64::from(watch.address) == anchor_address && watch.size == 4)
+        .find(|watch| watch.address == anchor_address && watch.size == 4)
     else {
         let ticks = read(bytes)
             .0
@@ -907,7 +905,7 @@ pub fn watched(catalogue: &Catalogue, ring: &Ring, dwt: &Dwt, bytes: &[u8], elem
         .iter()
         .enumerate()
         .filter_map(|(n, element)| match element {
-            Element::Event { event, cycles, .. } if event.index % ring.slots == 0 => Some(Expected {
+            Element::Event { event, cycles, .. } if event.index % ring.slots() == 0 => Some(Expected {
                 element: n,
                 cycles: *cycles,
                 timestamp: event.timestamp,
@@ -962,15 +960,11 @@ pub fn watched(catalogue: &Catalogue, ring: &Ring, dwt: &Dwt, bytes: &[u8], elem
 /// host time of the `reads` (`tick`); `clock`, when given, is the cycle
 /// counter's frequency in hertz. The comparators on the timestamp word of a
 /// ring's slot 0 send anchors, not a variable.
-pub fn alone(catalogue: &Catalogue, dwt: &Dwt, bytes: &[u8], reads: &[Read], clock: Option<u64>) -> Watched {
-    let anchors: Vec<u64> = catalogue
-        .rings
-        .iter()
-        .map(|ring| ring.address + ring.slots_offset + 4)
-        .collect();
+pub(crate) fn alone(catalogue: &Catalogue, dwt: &Dwt, bytes: &[u8], reads: &[Read], clock: Option<u64>) -> Watched {
+    let anchors: Vec<u32> = catalogue.rings.iter().map(Ring::anchor_address).collect();
     let variables: Vec<Watch> = watches(dwt)
         .into_iter()
-        .filter(|watch| !(watch.size == 4 && anchors.contains(&u64::from(watch.address))))
+        .filter(|watch| !(watch.size == 4 && anchors.contains(&watch.address)))
         .collect();
     let readings = readings(catalogue, &variables);
     let ticked = tick(bytes, reads, &variables, Some(dwt.ctrl), clock);

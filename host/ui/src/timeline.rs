@@ -27,10 +27,10 @@ mod tree;
 mod view;
 mod words;
 
-pub use status::counted;
-pub use times::grouped;
-pub use toolbar::theme_menu;
-pub use view::View;
+pub(crate) use status::counted;
+pub(crate) use times::grouped;
+pub(crate) use toolbar::theme_menu;
+pub(crate) use view::{View, position};
 
 use crate::durations::Durations;
 use crate::filter::Filter;
@@ -42,8 +42,8 @@ use crate::panel::{Found, Panel};
 use crate::values::Values;
 use eframe::egui;
 use kymo::events::{Catalogue, Kind};
-pub use kymo::mcp::Instant;
-use kymo::model::Trace;
+pub(crate) use kymo::mcp::Instant;
+use kymo::model::{Trace, cycles_at, nearest};
 use kymo::stats;
 use kymo::target::Result;
 use list::Tab;
@@ -86,7 +86,7 @@ const TICK: f64 = 130.0;
 /// How many events a run's hover shows, the switch that ends it last.
 const SWITCH: usize = 4;
 
-pub struct Timeline {
+pub(crate) struct Timeline {
     /// The capture's file name.
     capture: String,
     catalogue: &'static Catalogue,
@@ -234,7 +234,12 @@ struct Kept {
 }
 
 impl Timeline {
-    pub fn new(capture: String, catalogue: &'static Catalogue, trace: Trace<'static>, measure: bool) -> Result<Self> {
+    pub(crate) fn new(
+        capture: String,
+        catalogue: &'static Catalogue,
+        trace: Trace<'static>,
+        measure: bool,
+    ) -> Result<Self> {
         let meaning = Meaning::new(catalogue, trace.first)?;
         let mut timeline = Self {
             capture,
@@ -344,7 +349,7 @@ impl Timeline {
     /// width of the column of names, and this capture's bookmarks, from
     /// what saved gives by key; a value that does not read, or out of its
     /// bounds, is left or brought within them.
-    pub fn restore(&mut self, saved: impl Fn(&str) -> Option<String>) {
+    pub(crate) fn restore(&mut self, saved: impl Fn(&str) -> Option<String>) {
         if let Some(filter) = saved(FILTER) {
             self.filter.restore(&filter);
         }
@@ -381,7 +386,7 @@ impl Timeline {
     /// Shows the curves `names`, as `event.field` or a variable, each in full
     /// or by its last scopes when only one curve ends so; an error names the
     /// first the image does not declare, or the curves an ambiguous one fits.
-    pub fn choose(&mut self, names: &[String]) -> Result<()> {
+    pub(crate) fn choose(&mut self, names: &[String]) -> Result<()> {
         for name in names {
             let found = self
                 .values
@@ -543,13 +548,13 @@ const QUIET: &str = "lines without activity";
 
 impl Timeline {
     /// The capture's file name.
-    pub fn capture(&self) -> &str {
+    pub(crate) fn capture(&self) -> &str {
         &self.capture
     }
 
     /// Tells the capture by `bytes`, its content, for what is kept by
     /// capture.
-    pub fn identify(&mut self, bytes: &[u8]) {
+    pub(crate) fn identify(&mut self, bytes: &[u8]) {
         self.fingerprint = crate::palette::fnv1a(bytes);
     }
 
@@ -558,7 +563,7 @@ impl Timeline {
     /// the kernel's rows are drawn, whether the lines without activity
     /// show, the bottom panel's tab, the width of the column of names, and
     /// this capture's bookmarks, their key removed when it has none.
-    pub fn save(&self, storage: &mut dyn eframe::Storage) {
+    pub(crate) fn save(&self, storage: &mut dyn eframe::Storage) {
         storage.set_string(FILTER, self.filter.saved());
         storage.set_string(FOLDED, self.folded.iter().cloned().collect::<Vec<_>>().join("\n"));
         if let Some(values) = &self.values {
@@ -582,7 +587,7 @@ impl Timeline {
     /// The timeline in `ui`, the window's controls `files` draws first in
     /// its toolbar; its keys read only when `keyboard`, none while a
     /// capture loads over it.
-    pub fn ui(
+    pub(crate) fn ui(
         &mut self,
         ui: &mut egui::Ui,
         frame: &mut eframe::Frame,
@@ -642,13 +647,13 @@ impl Timeline {
 /// Where the timeline opens, as the command line asks: on an instant, at a
 /// zoom, or framing a range; a note bookmarked there.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Goto {
+pub(crate) struct Goto {
     pub place: Place,
     pub note: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum Place {
+pub(crate) enum Place {
     /// An instant at the middle of the view, `zoom` seconds wide.
     At { at: Instant, zoom: Option<f64> },
     /// A range selected and framed.
@@ -677,7 +682,7 @@ impl Timeline {
                 let hz = self
                     .frequency()
                     .ok_or("a time needs the capture's frequency: give --clock, or an event's index (#1234)")?;
-                Ok(self.origin() + (seconds * hz).round() as i64)
+                Ok(cycles_at(self.origin(), seconds, hz)?)
             }
         }
     }
@@ -685,7 +690,7 @@ impl Timeline {
     /// Opens the view where `goto` says: an instant at its middle, marked,
     /// the view as wide as its zoom; or a range selected and framed. Its
     /// note bookmarks the instant, or the range's start.
-    pub fn go(&mut self, goto: &Goto) -> Result<()> {
+    pub(crate) fn go(&mut self, goto: &Goto) -> Result<()> {
         let at = match goto.place {
             Place::At { at, zoom } => {
                 let at = self.cycles_of(at)?;
@@ -723,10 +728,7 @@ impl Timeline {
     fn range(&self) -> stats::Range {
         let (from, to) = self.selection.unwrap_or_else(|| {
             let origin = self.origin() as f64;
-            (
-                (origin + self.start).round() as i64,
-                (origin + self.start + self.span).round() as i64,
-            )
+            (nearest(origin + self.start), nearest(origin + self.start + self.span))
         });
         stats::Range {
             from: Some(from),

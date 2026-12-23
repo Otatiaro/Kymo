@@ -2,11 +2,11 @@ use super::*;
 use crate::events::Event;
 
 const SLOTS: u32 = 16;
-const SLOTS_OFFSET: u32 = 16;
+const SLOTS_OFFSET: u32 = 8;
 const HEAD_BIT: u32 = 1 << 16;
 const LAP_SHIFT: u32 = 17;
 /// One-slot events of type 1, two-slot events of type 2.
-const TYPES: [(u16, u64); 2] = [(1, 4), (2, 16)];
+const TYPES: [(u16, u32); 2] = [(1, 4), (2, 16)];
 
 fn catalogue() -> Catalogue {
     Catalogue {
@@ -25,15 +25,7 @@ fn catalogue() -> Catalogue {
                 )
             })
             .collect(),
-        rings: vec![Ring {
-            name: "trace_ring".into(),
-            address: 0x2000_0000,
-            slots: SLOTS,
-            size: u64::from(SLOTS_OFFSET + SLOTS * 16),
-            write_index_offset: 0,
-            lapped_offset: 4,
-            slots_offset: u64::from(SLOTS_OFFSET),
-        }],
+        rings: vec![Ring::new("trace_ring".to_owned(), 0x2000_0000, SLOTS).unwrap()],
         symbols: Default::default(),
         interrupts: Default::default(),
         lines: Default::default(),
@@ -104,7 +96,7 @@ fn holds_the_last_lap_of_a_stopped_ring() {
     );
     for item in &snapshot.items {
         if let Item::Event(event, slots) = item {
-            assert_eq!(slots.len() as u64, decode::slots_for(event.event.size) * 16);
+            assert_eq!(slots.len(), decode::slots_for(event.event.size) as usize * 16);
             assert_eq!(event.timestamp, !event.index);
         }
     }

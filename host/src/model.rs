@@ -25,8 +25,33 @@ impl Edge {
     /// Where the edge falls in the trace, to compare edges by: its element,
     /// then its cycles. An edge the SWO dates between two events falls at the
     /// last event at or before it, and after that event.
-    pub fn at(&self) -> (usize, i64) {
+    pub(crate) fn at(&self) -> (usize, i64) {
         (self.element, self.cycles)
+    }
+}
+
+/// `value` rounded to the nearest integer; past 64 bits, the furthest one.
+pub fn nearest(value: f64) -> i64 {
+    #[expect(
+        clippy::cast_possible_truncation,
+        reason = "no conversion but `as` goes from f64 to i64; it saturates"
+    )]
+    let nearest = value.round() as i64;
+    nearest
+}
+
+/// The most cycles a time given in seconds may be from the first event:
+/// decades at any clock, and far enough from 64 bits for ranges to be counted.
+const FURTHEST: f64 = (1u64 << 60) as f64;
+
+/// The cycles of the instant `seconds` after `origin`, the first event's, at
+/// `hz`.
+pub fn cycles_at(origin: i64, seconds: f64, hz: f64) -> std::result::Result<i64, String> {
+    let cycles = seconds * hz;
+    if cycles.abs() < FURTHEST {
+        Ok(origin + nearest(cycles))
+    } else {
+        Err(format!("{seconds} s is past what a capture holds"))
     }
 }
 
@@ -135,7 +160,7 @@ impl<'a> Trace<'a> {
     }
 
     /// The writers reported suspect.
-    pub fn suspects(&self) -> u64 {
+    pub(crate) fn suspects(&self) -> u64 {
         self.elements
             .iter()
             .map(|element| match *element {
@@ -146,7 +171,7 @@ impl<'a> Trace<'a> {
     }
 
     /// The events.
-    pub fn events(&self) -> usize {
+    pub(crate) fn events(&self) -> usize {
         self.elements
             .iter()
             .filter(|element| matches!(element, Element::Event { .. }))
@@ -154,11 +179,11 @@ impl<'a> Trace<'a> {
     }
 
     /// The slots the events take, and the indexes lost.
-    pub fn slots(&self) -> (u64, u64) {
+    pub(crate) fn slots(&self) -> (u64, u64) {
         self.elements
             .iter()
             .fold((0, 0), |(taken, lost), element| match element {
-                Element::Event { event, .. } => (taken + decode::slots_for(event.event.size), lost),
+                Element::Event { event, .. } => (taken + u64::from(decode::slots_for(event.event.size)), lost),
                 Element::Lost { from, to } => (taken, lost + u64::from(to.wrapping_sub(*from))),
                 Element::Suspect { .. } => (taken, lost),
             })

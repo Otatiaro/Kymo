@@ -43,7 +43,7 @@ pub(crate) fn catalogue() -> Catalogue {
             .enumerate()
             .map(|(n, &name)| EventField {
                 name: name.to_owned(),
-                offset: 4 * n as u64,
+                offset: 4 * n as u32,
                 ty: Type {
                     name: name.to_owned(),
                     size: Some(if name == "priority" { 1 } else { 4 }),
@@ -67,7 +67,7 @@ pub(crate) fn catalogue() -> Catalogue {
             Event {
                 id,
                 name: format!("{PREFIX}{hook}"),
-                size: 4 * fields.len() as u64,
+                size: 4 * fields.len() as u32,
                 fields,
                 text: None,
             },
@@ -96,7 +96,7 @@ pub(crate) fn catalogue() -> Catalogue {
         },
     );
     // The fault event: its words, then its return addresses.
-    let word = |name: &str, offset: u64, size: u64, kind: Kind| EventField {
+    let word = |name: &str, offset: u32, size: u32, kind: Kind| EventField {
         name: name.to_owned(),
         offset,
         ty: Type {

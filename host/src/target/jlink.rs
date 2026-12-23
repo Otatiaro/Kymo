@@ -124,7 +124,7 @@ unsafe extern "C" fn report_error(message: *const c_char) {
     }
 }
 
-pub struct JLinkTarget {
+pub(crate) struct JLinkTarget {
     api: Api,
     /// Keeps the entry points of `api` loaded; dropped last.
     _library: Library,
@@ -134,7 +134,7 @@ pub struct JLinkTarget {
 }
 
 impl JLinkTarget {
-    pub fn open(connection: &Connection) -> Result<Self> {
+    pub(crate) fn open(connection: &Connection) -> Result<Self> {
         let chip = connection.chip.as_deref().ok_or("J-Link needs --chip")?;
         let library = load_library()?;
         // SAFETY: load_library only loads the J-Link library.
@@ -180,8 +180,9 @@ impl JLinkTarget {
     fn command(&self, command: &str) -> Result<()> {
         let text = CString::new(command)?;
         let mut error = [0 as c_char; 256];
+        let size = c_int::try_from(error.len())?;
         // SAFETY: both buffers are valid for the call; the size is the buffer's.
-        unsafe { (self.api.execute)(text.as_ptr(), error.as_mut_ptr(), error.len() as c_int) };
+        unsafe { (self.api.execute)(text.as_ptr(), error.as_mut_ptr(), size) };
         if error[0] != 0 {
             // SAFETY: the library NUL-terminates what it writes in the buffer.
             let message = unsafe { CStr::from_ptr(error.as_ptr()) }.to_string_lossy();
@@ -215,17 +216,11 @@ impl Target for JLinkTarget {
     }
 
     fn read_words(&mut self, address: u32, words: &mut [u32]) -> Result<()> {
+        let count = u32::try_from(words.len())?;
         self.status.resize(words.len(), 0);
         // SAFETY: both buffers hold words.len() items.
-        let read = unsafe {
-            (self.api.read_u32)(
-                address,
-                words.len() as u32,
-                words.as_mut_ptr(),
-                self.status.as_mut_ptr(),
-            )
-        };
-        if read != words.len() as c_int {
+        let read = unsafe { (self.api.read_u32)(address, count, words.as_mut_ptr(), self.status.as_mut_ptr()) };
+        if u32::try_from(read) != Ok(count) {
             return Err(format!("J-Link read at {address:#010x} returned {read}").into());
         }
         Ok(())
@@ -250,7 +245,7 @@ impl Target for JLinkTarget {
     /// target's TPIU, DWT or ITM, unlike JLINKARM_SWO_EnableTarget.
     fn start_swo(&mut self, baud: u32) -> Result<()> {
         let mut info = SwoSpeedInfo {
-            size_of_struct: size_of::<SwoSpeedInfo>() as u32,
+            size_of_struct: u32::try_from(size_of::<SwoSpeedInfo>())?,
             interface: SWO_INTERFACE_UART,
             ..SwoSpeedInfo::default()
         };
@@ -272,7 +267,7 @@ impl Target for JLinkTarget {
             unsafe { (self.api.swo_control)(command, (&raw mut size).cast()) };
         }
         let mut start = SwoStart {
-            size_of_struct: size_of::<SwoStart>() as u32,
+            size_of_struct: u32::try_from(size_of::<SwoStart>())?,
             interface: SWO_INTERFACE_UART,
             speed: baud,
         };

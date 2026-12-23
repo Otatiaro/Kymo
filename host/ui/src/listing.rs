@@ -7,13 +7,13 @@ use kymo::model::Element;
 
 /// An element of the trace and the cycles it is listed at.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Entry {
+pub(crate) struct Entry {
     pub cycles: i64,
     pub element: usize,
 }
 
 #[derive(Default)]
-pub struct Events {
+pub(crate) struct Events {
     /// By cycles, equals in the trace's order.
     entries: Vec<Entry>,
     /// The losses and suspect lines before the first event.
@@ -24,7 +24,7 @@ pub struct Events {
 
 impl Events {
     /// Takes in `elements` from `from` on.
-    pub fn add(&mut self, elements: &[Element], from: usize) {
+    pub(crate) fn add(&mut self, elements: &[Element], from: usize) {
         for (n, element) in elements.iter().enumerate().skip(from) {
             match (element, self.before) {
                 (Element::Event { cycles, .. }, _) => {
@@ -43,7 +43,7 @@ impl Events {
     }
 
     /// The entries from `from` to `to` cycles, both included.
-    pub fn within(&self, from: i64, to: i64) -> &[Entry] {
+    pub(crate) fn within(&self, from: i64, to: i64) -> &[Entry] {
         let low = self.entries.partition_point(|entry| entry.cycles < from);
         let high = self.entries.partition_point(|entry| entry.cycles <= to);
         &self.entries[low..high.max(low)]

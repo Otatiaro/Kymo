@@ -10,13 +10,13 @@ use super::{Connection, Result, Target};
 use std::io::{BufRead, BufReader, Write};
 use std::net::TcpStream;
 
-pub struct QemuTarget {
+pub(crate) struct QemuTarget {
     reader: BufReader<TcpStream>,
     writer: TcpStream,
 }
 
 impl QemuTarget {
-    pub fn open(connection: &Connection) -> Result<Self> {
+    pub(crate) fn open(connection: &Connection) -> Result<Self> {
         let address = connection
             .probe
             .as_deref()
