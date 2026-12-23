@@ -7,15 +7,14 @@ target/freertos/tests/bench/bench.cpp untraced and traced. It takes, for
 each scenario, the instructions the traced image executes beyond the plain one.
 That is the adapter's cost on the path: the events it emits, times what each
 costs. The expected costs are in overhead-<target>.json, for the scenarios
-the images run and no other; a path whose cost is further from its record than
-the tolerance fails, which an extra event on the path or a dearer emit does,
-and so does a drop, so that the record follows the gain.
+the images run and no other; a path whose cost is not its record fails, by one
+instruction, dearer or cheaper: the counts are exact, and the record follows.
 
     overhead.py --profile <OpSy>/tests/qemu/bench/profile.py --machine mps2-an505
                 --plain build/opsy-m33/opsy_bench_plain.elf
                 --traced build/opsy-m33/opsy/opsy_qemu_bench.elf
                 --expected target/opsy/tests/bench/overhead-m33.json
-                [--tolerance 10] [--json out.json] [--qemu ...] [--nm ...]
+                [--json out.json] [--qemu ...] [--nm ...]
 """
 
 import argparse
@@ -43,7 +42,6 @@ def main() -> int:
     parser.add_argument("--plain", required=True, type=Path, help="the bench image without Kymo")
     parser.add_argument("--traced", required=True, type=Path, help="the bench image with the adapter")
     parser.add_argument("--expected", type=Path, help="the recorded cost of each path")
-    parser.add_argument("--tolerance", type=int, default=10, help="instructions; below one event's cost")
     parser.add_argument("--json", type=Path, help="write the measured costs here")
     parser.add_argument("--qemu", default="qemu-system-arm")
     parser.add_argument("--nm", default="arm-none-eabi-nm")
@@ -66,7 +64,7 @@ def main() -> int:
         line = f"{name:30} {plain[name]:5} -> {traced[name]:5}  +{cost[name]:4}  ({100 * cost[name] / plain[name]:5.1f} %)"
         if name in expected:
             difference = cost[name] - expected[name]
-            if abs(difference) > args.tolerance:
+            if difference != 0:
                 line += f"  {difference:+} from the recorded {expected[name]}: update the record if meant"
                 failed = True
         elif args.expected:
