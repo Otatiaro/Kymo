@@ -33,17 +33,17 @@ inline std::uint32_t type_of(std::uint32_t n)
 	switch (n % 3)
 	{
 	case 0:
-		return kymo::type_id<one>();
+		return kymo::detail::type_id<one>();
 	case 1:
-		return kymo::type_id<two>();
+		return kymo::detail::type_id<two>();
 	default:
-		return kymo::type_id<four>();
+		return kymo::detail::type_id<four>();
 	}
 }
 
 /**
  * @brief Emits the @p n th event, with the values of @p index: the index the
- *        ring gives it, as long as nothing else emits before it reserves.
+ *        ring gives it, provided nothing else emits before it reserves.
  */
 inline void emit_numbered(std::uint32_t n, std::uint32_t index)
 {

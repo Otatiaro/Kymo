@@ -32,12 +32,10 @@ add_library(kymo::freertos ALIAS kymo_freertos)
 target_include_directories(kymo_freertos INTERFACE ${CMAKE_CURRENT_SOURCE_DIR}/freertos/include)
 target_link_libraries(kymo_freertos INTERFACE kymo)
 
-set(KYMO_FREERTOS_UNIT ${CMAKE_CURRENT_SOURCE_DIR}/freertos/kymo_freertos.cpp CACHE INTERNAL "")
-
 # Compiles the FreeRTOS adapter's unit in `target`, the application, which
 # takes kymo::freertos too.
 function(kymo_freertos_adapter target)
-	target_sources(${target} PRIVATE ${KYMO_FREERTOS_UNIT})
+	target_sources(${target} PRIVATE ${CMAKE_CURRENT_FUNCTION_LIST_DIR}/freertos/kymo_freertos.cpp)
 	target_link_libraries(${target} PRIVATE kymo::freertos)
 endfunction()
 

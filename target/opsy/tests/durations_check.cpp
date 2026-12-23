@@ -6,7 +6,7 @@
  * A task begins a handover, nests two jobs in it, and ends without closing
  * the handover; an interrupt handler closes it afterwards. A duration belongs
  * to no context: the host must pair the handover's begin, in the task, with
- * its end, in the handler, across the task's end (trace.py, oracle.py).
+ * its end, in the handler, across the task's end (opsy_trace.py, opsy_oracle.py).
  */
 
 #include "qemu_test.hpp"
@@ -39,8 +39,8 @@ namespace
 {
 
 opsy::task<1024> g_owner;
-std::atomic<int> g_handed = 0;
-unsigned g_irq = qemu_test::no_irq;
+std::atomic<std::uint32_t> g_handed = 0;
+std::uint32_t g_irq = qemu_test::no_irq;
 
 void end_handover()
 {
@@ -56,7 +56,7 @@ OPSY_QEMU_TEST(a_duration_begun_by_a_task_ends_in_an_interrupt)
 		auto const outer = trace::scope(job{1});
 		auto const inner = trace::scope(job{2});
 	}));
-	for (int guard = 0; guard < 50 && g_owner.is_started(); ++guard)
+	for (std::uint32_t guard = 0; guard < 50 && g_owner.is_started(); ++guard)
 		opsy::sleep_for(std::chrono::milliseconds{1});
 	CHECK(!g_owner.is_started());
 

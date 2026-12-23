@@ -1,7 +1,7 @@
 /**
  * @file    board.cpp
  * @brief   An OpSy program on a NUCLEO-H563ZI, traced by the adapter, for
- *          board.py to record through the probe and check.
+ *          opsy_board.py to record through the probe and check.
  *
  * The core runs on the HSE, bypassed: the 8 MHz the ST-Link gives on MCO.
  * TIM2 counts that clock and interrupts once a millisecond. Its handler wakes
@@ -26,7 +26,7 @@
  * to SWO alone: it disables the interrupts family once SWO traces the
  * exceptions, and the ring holds no isr_enter or isr_exit.
  *
- * For measuring, not checked by board.py: KYMO_BOARD_NO_SWO leaves SWO off;
+ * For measuring, not checked by opsy_board.py: KYMO_BOARD_NO_SWO leaves SWO off;
  * KYMO_BOARD_SWO_BAUD sets its baud rate, which divides the core clock;
  * KYMO_BOARD_NO_TICKS leaves the DWT's tick off; KYMO_BOARD_CORE_250MHZ runs
  * the core at 250 MHz on PLL1 from the HSE, the timer's period still a
@@ -79,7 +79,6 @@ constexpr std::uint32_t swo_baud = KYMO_BOARD_SWO_BAUD;
 #else
 constexpr std::uint32_t swo_baud = 8'000'000;
 #endif
-static_assert(core_clock % swo_baud == 0, "the TPIU divides the core clock by a whole number");
 #ifdef KYMO_BOARD_NO_SWO
 constexpr bool swo_on = false;
 #else
@@ -111,7 +110,7 @@ std::uint32_t g_ticks = 0;  ///< periods sampler has not taken yet, under g_lock
 std::uint32_t g_nested = 0; ///< nested interrupts taken
 std::uint32_t g_shared = 0; ///< under g_mutex
 std::int32_t g_position = 0; ///< the last setpoint, watched by the DWT
-std::uint32_t volatile g_dwt_started = 0; ///< 1 once the DWT sends g_position, for board.py
+std::uint32_t volatile g_dwt_started = 0; ///< 1 once the DWT sends g_position, for opsy_board.py
 
 void timer_isr()
 {
@@ -223,7 +222,7 @@ constexpr std::int32_t peak = 10000;   ///< micrometres, reached at the middle p
 constexpr double cosine(double x)
 {
 	double term = 1.0, sum = 1.0;
-	for (int n = 1; n < 16; ++n)
+	for (std::int32_t n = 1; n < 16; ++n)
 	{
 		term *= -x * x / ((2 * n - 1) * (2 * n));
 		sum += term;
@@ -349,8 +348,9 @@ constexpr auto g_table = vector_table(&_estack, Reset_Handler)
 	.with<timer_irq, timer_isr>()
 	.with<nested_irq, nested_isr>();
 
-constexpr std::uint32_t vtor = 0xE000ED08;
-constexpr std::uint32_t demcr = 0xE000EDFC, dwt_ctrl = 0xE0001000;
+using kymo::detail::vtor;
+using kymo::detail::demcr;
+using kymo::detail::dwt_ctrl;
 
 /** @brief The cycle counter that timestamps the events: on from power-up, whatever a probe set */
 void start_cycle_counter()
@@ -371,24 +371,34 @@ void start_swo()
 	if constexpr (!swo_on)
 		return;
 	reg(dbgmcu_cr) |= (1u << 5) | (1u << 4); // TRACE_EN, TRACE_IOEN; TRACE_MODE 0: asynchronous
-	bool const early = kymo::dwt::anchor(trace_ring); // refused: SWO not started
-	kymo::dwt::start({.trace_clock = core_clock, .baud = swo_baud});
-	if (!early && kymo::dwt::anchor(trace_ring) && kymo::dwt::watch(g_position))
-	{
-		kymo::dwt::exceptions();
+	bool const started = kymo::dwt::start<core_clock>([](kymo::dwt::session<swo_baud> swo) {
+		// watch() before anchor() on purpose: the order has no effect, and opsy_board.py
+		// checks the anchor's comparator. opsy_board_order.py checks it in both orders, the
+		// anchor-first one built with -DKYMO_BOARD_ANCHOR_FIRST declaring anchor()
+		// first.
+		// retune() after them: the comparators kept, opsy_board.py finds them after it.
+#ifdef KYMO_BOARD_ANCHOR_FIRST
+		if (!swo.anchor<&trace_ring>() || !swo.watch<&g_position>() || !swo.retune<core_clock>())
+#else
+		if (!swo.watch<&g_position>() || !swo.anchor<&trace_ring>() || !swo.retune<core_clock>())
+#endif
+			return false;
+		bool on = swo.exceptions();
 #ifdef KYMO_BOARD_INTERRUPTS_ON_SWO
-		kymo::disable(kymo::family::interrupts);
+		kymo::disable<kymo::family::interrupts>();
 #endif
 		if constexpr (ticks_on)
-			kymo::dwt::ticks();
+			on = on && swo.ticks();
+		return on;
+	});
+	if (started)
 		g_dwt_started = 1;
-	}
 }
 
 } // namespace
 } // namespace app
 
-int opsy_test_main()
+int opsy_test_main() // external: OpSy's qemu_test entry point
 {
 	app::board_clock();
 	app::start_cycle_counter();

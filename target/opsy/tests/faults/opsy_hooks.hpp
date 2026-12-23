@@ -41,7 +41,7 @@ public:
 	/** @brief The adapter's hook, then what it wrote, read back into fault_seen. */
 	static void fault(auto const& status, auto const& frame, std::uint32_t exc_return)
 	{
-		std::uint32_t const index = trace_ring.write_index.load(std::memory_order_relaxed);
+		std::uint32_t const index = inspect::write_index(trace_ring);
 		kymo::opsy::hooks<::trace>::fault(status, frame, exc_return);
 
 		kymo::fault event{};

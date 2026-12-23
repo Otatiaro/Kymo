@@ -25,21 +25,22 @@
 #include <kymo/freertos/trace.h>
 
 #include <fault_ring.hpp>
+#include <ring_inspector.hpp>
 #include <kymo/fault.hpp>
+#include <kymo/registers.hpp>
 #include <kymo_freertos_trace.hpp>
 
 #include <array>
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
 
 namespace
 {
 
-constexpr std::uintptr_t cfsr = 0xE000ED28;
-constexpr std::uintptr_t hfsr = 0xE000ED2C;
-constexpr std::uintptr_t mmfar = 0xE000ED34;
-constexpr std::uintptr_t bfar = 0xE000ED38;
+using kymo::detail::bfar;
+using kymo::detail::cfsr;
+using kymo::detail::hfsr;
+using kymo::detail::mmfar;
 constexpr std::uintptr_t shcsr = 0xE000ED24;
 constexpr std::uint32_t fault_enables = 7U << 16;   // SHCSR: MemManage, BusFault, UsageFault
 constexpr std::uint32_t precise_bus_fault = (1U << 9) | (1U << 15);   // CFSR: PRECISERR, BFARVALID
@@ -73,7 +74,7 @@ std::array<StackType_t, configMINIMAL_STACK_SIZE> task_stack;
 struct
 {
 	alignas(8) std::array<std::uint32_t, 512> stack;
-	std::array<std::uint32_t, kymo::fault_search_words> above;
+	std::array<std::uint32_t, kymo::detail::fault_search_words> above;
 } main_stack;
 // NOLINTEND(cppcoreguidelines-avoid-non-const-global-variables)
 
@@ -162,7 +163,7 @@ kymo::fault last_fault(std::uint32_t faults_before, char const* name)
 /** @brief The three return addresses among the event's lr and kept words, nearest first; no decoy among them. */
 void expect_levels(kymo::fault const& event)
 {
-	std::array<std::uint32_t, kymo::fault_return_count + 1> words{};
+	std::array<std::uint32_t, kymo::detail::fault_return_count + 1> words{};
 	words[0] = event.lr;
 	for (std::size_t i = 0; i < event.returns.size(); ++i)
 		words[i + 1] = event.returns[i];
@@ -246,12 +247,12 @@ void faulting_task(void* /*unused*/)
 
 extern "C"
 {
-void application_assert(char const* file, int line)
+void application_assert(char const* file, std::uint32_t line)
 {
 	qemu::write("assertion failed: ");
 	qemu::write(file);
 	qemu::write(":");
-	qemu::write_unsigned(static_cast<std::uint32_t>(line));
+	qemu::write_unsigned(line);
 	qemu::write("\n");
 	qemu::finish(false);
 }
@@ -262,7 +263,7 @@ void application_assert(char const* file, int line)
  */
 [[gnu::used]] void application_fault(std::uint32_t* frame, std::uint32_t exc_return)
 {
-	last.index = trace_ring.write_index.load(std::memory_order_relaxed);
+	last.index = inspect::write_index(trace_ring);
 	kymo_freertos_fault(frame, exc_return);
 
 	last.frame_address = address_of(frame);
@@ -294,7 +295,7 @@ void test_main()
 {
 	platform::prepare(&platform::port_systick, &on_interrupt);
 	// HardFault, MemManage, BusFault and UsageFault, in the table prepare() installed.
-	auto* const vectors = reinterpret_cast<platform::vector*>(platform::scs(0xE000ED08));   // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr): VTOR
+	auto* const vectors = reinterpret_cast<platform::vector*>(platform::scs(kymo::detail::vtor));   // NOLINT(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr): VTOR
 	for (std::size_t slot = 3; slot <= 6; ++slot)
 		vectors[slot] = platform::vector_of(&fault_entry);   // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic): the table's own slots
 	// The main stack the port starts the scheduler on, from the table's first

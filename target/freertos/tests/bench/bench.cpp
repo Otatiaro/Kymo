@@ -4,7 +4,7 @@
  *          markers, for what the trace costs on each.
  *
  * The image is built twice, untraced (KYMO_UNTRACED) and traced, and
- * bench/overhead.py, through OpSy's tests/qemu/bench/profile.py, counts the
+ * target/tests/overhead.py, through OpSy's tests/qemu/bench/profile.py, counts the
  * instructions QEMU executes between bench::begin<S>() and bench::end<S>()
  * in each: the difference is the trace's cost on that path. The markers are
  * one pair of functions per scenario, so the trace tells them apart by
@@ -233,12 +233,12 @@ void driver(void* /*unused*/)
 
 } // namespace bench
 
-extern "C" void application_assert(char const* file, int line)
+extern "C" void application_assert(char const* file, std::uint32_t line)
 {
 	qemu::write("assertion failed: ");
 	qemu::write(file);
 	qemu::write(":");
-	qemu::write_unsigned(static_cast<std::uint32_t>(line));
+	qemu::write_unsigned(line);
 	qemu::write("\n");
 	qemu::finish(false);
 }

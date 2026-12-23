@@ -11,9 +11,8 @@ name: Release
 # container, for its older glibc.
 #
 # A pull request that changes the release's own files builds it all, at the
-# version it would take, and publishes nothing. Run by hand, on main it
-# releases main's head as a push would, CI's result aside; on another
-# branch it builds all, and publishes nothing.
+# version it would take, and publishes nothing. So does a run by hand, on any
+# branch, main included.
 #
 # The Windows executables a release publishes are signed by Azure Artifact
 # Signing (Digital Consulting's certificate profile), through the release
@@ -45,10 +44,10 @@ on:
 permissions:
   contents: read
 
-# One release at a time, pushed or by hand, each from the tags the one
-# before left.
+# One release at a time, each from the tags the one before left. The other
+# runs have a group of their own: they never take a release's place in line.
 concurrency:
-  group: ${{ github.event_name != 'pull_request' && github.ref == 'refs/heads/main' && 'release' || format('release-{0}', github.ref) }}
+  group: ${{ github.event_name == 'workflow_run' && 'release' || format('release-{0}', github.ref) }}
   cancel-in-progress: false
 
 env:
@@ -73,20 +72,20 @@ jobs:
           ref: ${{ github.event.workflow_run.head_sha || github.sha }}
           fetch-depth: 0
 
-      # On main, the commit tested is not released if a later push changes
-      # the host or the target: that push, released after it, carries it.
+      # Only a Target passed on main publishes: the job's condition checked it.
+      # The commit tested is not released if a later push changes the host or
+      # the target: that push, released after it, carries it.
       - name: The version
         id: version
         env:
           EVENT: ${{ github.event_name }}
-          REF: ${{ github.ref }}
         run: |
           set -euo pipefail
           commit=$(git rev-parse HEAD)
           version=$(.github/version.sh "$commit")
           build=false
           publish=false
-          if [ "$EVENT" = pull_request ] || [ "$REF" != refs/heads/main ]; then
+          if [ "$EVENT" != workflow_run ]; then
             build=true
             version=${version:-0.0.0}
           elif [ -z "$version" ]; then

@@ -42,7 +42,7 @@ void waiter(void* /*unused*/)
 
 } // namespace
 
-int main()
+int main() // external: the C++ entry point
 {
 	kymo::enable_cycle_counter();
 	xTaskCreate(waiter, "waiter", configMINIMAL_STACK_SIZE, nullptr, 2, &consumer);

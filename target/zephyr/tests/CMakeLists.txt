@@ -2,17 +2,17 @@ cmake_minimum_required(VERSION 3.20)
 
 # The Zephyr adapter, on a test application (application.cpp) run under QEMU
 # on the Cortex-M3 (mps2/an385) and the Cortex-M33 (mps2/an521/cpu0),
-# recorded by the host and checked (trace/trace.py):
+# recorded by the host and checked (target/tests/zephyr_trace.py):
 #   west build -b mps2/an385 -d build/zephyr-an385 target/zephyr/tests
-#   python target/zephyr/tests/trace/trace.py --qemu <qemu-system-arm> \
+#   python target/tests/zephyr_trace.py --qemu <qemu-system-arm> \
 #       --machine mps2-an385 --image build/zephyr-an385/zephyr/zephyr.elf \
 #       --host host/target/release/kymo
-# And on a NUCLEO-H563ZI, recorded through its ST-Link (board/board.py), out
-# of the CI since it needs the board:
+# And on a NUCLEO-H563ZI, recorded through its ST-Link (board_application.py),
+# out of the CI since it needs the board:
 #   west build -b nucleo_h563zi -d build/zephyr-h563 target/zephyr/tests
-#   python target/zephyr/tests/board/board.py \
+#   python target/tests/board_application.py --adapter zephyr \
 #       --image build/zephyr-h563/zephyr/zephyr.elf --host host/target/release/kymo \
-#       --probe-rs <probe-rs> --probe-id <ST-Link serial number> --nm <arm-none-eabi-nm>
+#       --probe-rs <probe-rs> --probe-id <VID:PID:SERIAL of the ST-Link> --nm <arm-none-eabi-nm>
 # The repository's root is the module (zephyr/module.yml), as a west manifest
 # that imports it has it.
 set(ZEPHYR_EXTRA_MODULES ${CMAKE_CURRENT_SOURCE_DIR}/../../..)

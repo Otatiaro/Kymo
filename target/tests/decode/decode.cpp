@@ -20,14 +20,18 @@
  */
 #include "../qemu/qemu.hpp"
 
+#define KYMO_TEST_SETS_TIME   // test_trace.hpp: the ring on test_clock<>
 #include "../test_trace.hpp"
 
+#include <ring_inspector.hpp>
+
 #include <array>
-#include <atomic>
 #include <chrono>
 #include <cstddef>
 #include <cstdint>
 #include <ratio>
+
+using kymo::detail::slots_for;
 
 enum class level : std::int8_t
 {
@@ -128,21 +132,21 @@ void write_grade(level grade)
 template<typename Event, typename Fields>
 void emitted(char const* type, Event const& event, Fields fields)
 {
-	std::uint32_t const index = trace_ring.write_index.load(std::memory_order_relaxed);
-	trace::emit(event);
-	// QEMU has no cycle counter: every timestamp reads 0. Each event gets
-	// its own, for the host to show it read the right word.
+	std::uint32_t const index = inspect::write_index(trace_ring);
+	// QEMU has no cycle counter: each event gets its own timestamp, for the
+	// host to show it read the right word.
 	std::uint32_t const timestamp = 0x10000000U + (index * 7);
-	trace_ring.slots[index % ring_slots].words[0] = timestamp;
+	test_clock<>::time = timestamp;
+	trace::emit(event);
 	qemu::write("emitted ");
 	qemu::write_unsigned(index);
 	qemu::write(" ");
-	qemu::write_unsigned(kymo::slots_for<Event>);
+	qemu::write_unsigned(slots_for<Event>);
 	qemu::write(" event ");
 	qemu::write_unsigned(index);
-	if constexpr (kymo::slots_for<Event> > 1) {
+	if constexpr (slots_for<Event> > 1) {
 		qemu::write("-");
-		qemu::write_unsigned(index + kymo::slots_for<Event> - 1);
+		qemu::write_unsigned(index + slots_for<Event> - 1);
 	}
 	qemu::write(" ");
 	qemu::write_unsigned(timestamp);
@@ -152,7 +156,7 @@ void emitted(char const* type, Event const& event, Fields fields)
 	qemu::write("\n");
 }
 
-int origin;
+std::int32_t origin;
 
 /// Event @p n of the sequence: the five types in turn.
 void emit_number(std::uint32_t n)
@@ -163,9 +167,9 @@ void emit_number(std::uint32_t n)
 	{
 		using milliseconds = std::chrono::duration<std::int16_t, std::milli>;
 		// Negative every other one: the count is signed.
-		auto const magnitude = static_cast<int>(n * 7);
+		auto const magnitude = static_cast<std::int32_t>(n * 7);
 		auto const count = static_cast<std::int16_t>(n % 2 == 0 ? magnitude : -magnitude);
-		tiny const event{n % 2 == 0, static_cast<level>(static_cast<int>(n / 5 % 3) - 1), decltype(tiny::at){milliseconds{count}}};
+		tiny const event{n % 2 == 0, static_cast<level>(static_cast<std::int32_t>(n / 5 % 3) - 1), decltype(tiny::at){milliseconds{count}}};
 		emitted("tiny", event, [](tiny const& event) {
 			qemu::write(event.on ? " on=true grade=" : " on=false grade=");
 			write_grade(event.grade);
@@ -186,7 +190,7 @@ void emit_number(std::uint32_t n)
 	case 2:
 	{
 		// Every third reading has a grade no enumerator names.
-		auto const grade = static_cast<level>(n % 3 == 0 ? 5 : static_cast<int>(n % 2) - 1);
+		auto const grade = static_cast<level>(n % 3 == 0 ? 5 : static_cast<std::int32_t>(n % 2) - 1);
 		auto const value = static_cast<std::int16_t>(n * 1000);
 		emitted("reading",
 		        reading{grade,
@@ -198,7 +202,7 @@ void emit_number(std::uint32_t n)
 			        qemu::write(" grade=");
 			        write_grade(event.grade);
 			        qemu::write(" values=[");
-			        for (int k = 0; k < 3; ++k)
+			        for (std::size_t k = 0; k < 3; ++k)
 			        {
 				        if (k > 0)
 					        qemu::write(",");
@@ -239,7 +243,7 @@ void emit_number(std::uint32_t n)
 	}
 	default:
 	{
-		block event{{static_cast<std::int16_t>(n), static_cast<std::int16_t>(-static_cast<int>(n))}, {}};
+		block event{{static_cast<std::int16_t>(n), static_cast<std::int16_t>(-static_cast<std::int32_t>(n))}, {}};
 		for (std::uint32_t k = 0; k < 10; ++k)
 			event.words[k] = (0x01010101U * k) + n;
 		emitted("block", event, [](block const& event) {
@@ -256,15 +260,15 @@ void emit_number(std::uint32_t n)
 }
 
 using ring_type = decltype(trace_ring);
-using ring_bytes = std::array<unsigned char, sizeof(ring_type)>;
+using ring_bytes = std::array<std::uint8_t, sizeof(ring_type)>;
 
 /// Copies bytes @p offset to @p offset + @p size of the ring, as the host reads them.
 void copy(ring_bytes& out, std::size_t offset, std::size_t size)
 {
 	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): the ring's bytes
-	auto const* const ring = reinterpret_cast<unsigned char const volatile*>(&trace_ring);
+	auto const* const ring = reinterpret_cast<std::byte const volatile*>(&trace_ring);
 	for (std::size_t n = offset; n < offset + size; ++n)
-		out[n] = ring[n];   // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic): within the ring
+		out[n] = static_cast<std::uint8_t>(ring[n]);   // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic): within the ring
 }
 
 void report(char const* label, ring_bytes const& bytes)
@@ -289,9 +293,9 @@ ring_bytes live{};
 
 void test_main()
 {
-	static_assert(kymo::slots_for<tiny> == 1 && kymo::slots_for<pair> == 1 && kymo::slots_for<reading> == 2
-	              && kymo::slots_for<span> == 3 && kymo::slots_for<block> == 4);
-	constexpr std::size_t slots = trace_ring.slots.size();
+	static_assert(slots_for<tiny> == 1 && slots_for<pair> == 1 && slots_for<reading> == 2
+	              && slots_for<span> == 3 && slots_for<block> == 4);
+	constexpr std::size_t slot_size = sizeof(kymo::detail::slot);
 
 	std::uint32_t n = 0;
 	for (; n < before_copies; ++n)
@@ -301,10 +305,10 @@ void test_main()
 	report("ring", stopped);
 
 	qemu::write("copy\n");
-	copy(live, offsetof(ring_type, write_index), sizeof(trace_ring.write_index));
-	for (std::size_t slot = 0; slot < slots; ++slot)
+	copy(live, inspect::write_index_offset<ring_type>(), sizeof(std::uint32_t));
+	for (std::size_t slot = 0; slot < ring_slots; ++slot)
 	{
-		copy(live, offsetof(ring_type, slots) + (slot * sizeof(kymo::slot)), sizeof(kymo::slot));
+		copy(live, inspect::slots_offset<ring_type>() + (slot * slot_size), slot_size);
 		qemu::write("copied ");
 		qemu::write_unsigned(slot);
 		qemu::write("\n");

@@ -4,7 +4,7 @@
  *          markers, for what the trace costs on each.
  *
  * The image is built twice, untraced (prj.conf) and traced (with
- * traced.conf), and target/opsy/tests/bench/overhead.py, through OpSy's
+ * traced.conf), and target/tests/overhead.py, through OpSy's
  * tests/qemu/bench/profile.py, counts the instructions QEMU executes between
  * bench::begin<S>() and bench::end<S>() in each: the difference is the
  * trace's cost on that path. The markers are one pair of functions per
@@ -57,10 +57,10 @@ constexpr std::array<char const*, static_cast<std::size_t>(scenario::count)> nam
 
 constexpr std::size_t iterations = 8;
 constexpr std::size_t stack_size = 1024;
-constexpr int other_priority = 5;
+constexpr std::int32_t other_priority = 5;
 /// The interrupt the handler serves: the last of the part, which no driver
 /// uses.
-constexpr unsigned device_irq = CONFIG_NUM_IRQS - 1;
+constexpr std::uint32_t device_irq = CONFIG_NUM_IRQS - 1;
 
 /// The scenario between its markers: the store also keeps the markers'
 /// bodies apart, so no two are merged into one address.
@@ -227,7 +227,7 @@ void __wrap_sys_clock_isr()   // NOLINT(bugprone-reserved-identifier,cert-dcl37-
 K_THREAD_DEFINE(other, bench::stack_size, bench::other, nullptr, nullptr, nullptr, bench::other_priority, 0, 0);
 // NOLINTEND(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays,cppcoreguidelines-pro-bounds-array-to-pointer-decay,readability-math-missing-parentheses,bugprone-branch-clone,misc-misplaced-const)
 
-int main()
+int main() // external: the C++ entry point
 {
 	using bench::device_handler;   // the kernel's macro pastes the name into a symbol's
 	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-cstyle-cast,misc-redundant-expression,bugprone-signed-bitwise,misc-const-correctness): the kernel's macro

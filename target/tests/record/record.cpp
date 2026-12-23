@@ -13,7 +13,8 @@
 
 #include "../test_trace.hpp"
 
-#include <atomic>
+#include <ring_inspector.hpp>
+
 #include <cstdint>
 
 namespace
@@ -29,7 +30,7 @@ void test_main()
 {
 	for (std::uint32_t n = 0;; ++n)
 	{
-		emit_numbered(n, trace_ring.write_index.load(std::memory_order_relaxed));
+		emit_numbered(n, inspect::write_index(trace_ring));
 		if (n / burst % 2 == 1)
 			for (std::uint32_t volatile k = 0; k < pause; k = k + 1)
 			{

@@ -83,9 +83,9 @@ written into events the probe read: events recorded near it may be wrong.
 
 record options:
   --channel <ring>   the kymo::ring object to drain, as for decode
-  --swo-only         read SWO alone, not the ring: the DWT's tick, which
-                     kymo::dwt::ticks sets, dates the stream, and the host
-                     time of each read places it across losses
+  --swo-only         read SWO alone, not the ring: the DWT's tick, which a
+                     kymo::dwt session's ticks() sets, dates the stream, and
+                     the host time of each read places it across losses
   --probe-id <id>    probe-rs: VID:PID[:SERIAL]; jlink, stlink: serial number;
                      qemu: <host>:<port>, QEMU's monitor started with
                      -qmp tcp:<host>:<port>,server=on,wait=off

@@ -3,10 +3,10 @@
  * @brief   The FreeRTOS test application: the control task runs one scenario
  *          after another, each taking the kernel through trace points the
  *          adapter records, then exits through qemu::exit with its verdict.
- *          trace/trace.py records it and checks the recording. Built with
+ *          freertos_trace.py records it and checks the recording. Built with
  *          KYMO_BOARD for a NUCLEO-H563ZI, it waits for the probe to attach,
  *          and leaves its verdict in application::verdict for
- *          board/board.py.
+ *          board_application.py.
  *
  * Priorities: idle 0, low 1, ephemeral 2, control 3, ping and pong 4,
  * receiver 5.
@@ -46,7 +46,7 @@
 #ifdef KYMO_BOARD
 namespace application
 {
-/// On the board, where board/board.py reads it through the probe: 0 while
+/// On the board, where board_application.py reads it through the probe: 0 while
 /// the application runs, 1 when it passed, 2 when it failed.
 std::uint32_t volatile verdict = 0;   // NOLINT(cppcoreguidelines-avoid-non-const-global-variables): read by the probe
 }
@@ -54,7 +54,7 @@ std::uint32_t volatile verdict = 0;   // NOLINT(cppcoreguidelines-avoid-non-cons
 
 extern "C"
 {
-/** @brief The end of the test. Under QEMU, where trace/trace.py halts the
+/** @brief The end of the test. Under QEMU, where freertos_trace.py halts the
  *  guest and reads the verdict from r0: out of line, whatever the
  *  optimisation. On the board, the verdict for the probe, and the core kept
  *  by the caller: no semihosting there, a breakpoint would halt it. */
@@ -70,13 +70,13 @@ extern "C"
 #endif
 }
 
-void application_assert(char const* file, int line)
+void application_assert(char const* file, std::uint32_t line)
 {
 #ifndef KYMO_BOARD
 	qemu::write("assertion failed: ");
 	qemu::write(file);
 	qemu::write(":");
-	qemu::write_unsigned(static_cast<std::uint32_t>(line));
+	qemu::write_unsigned(line);
 	qemu::write("\n");
 #else
 	static_cast<void>(file);
@@ -91,7 +91,7 @@ namespace application
 
 constexpr std::size_t stack_depth = configMINIMAL_STACK_SIZE;
 /// The rounds of the switch scenario, each a switch to pong and one back.
-constexpr unsigned rounds = 3;
+constexpr std::uint32_t rounds = 3;
 constexpr std::uint32_t sent_by_handler = 42;
 
 StaticTask_t control_tcb, ping_tcb, pong_tcb, receiver_tcb, low_tcb, ephemeral_tcb;
@@ -121,7 +121,7 @@ enum class job : std::uint8_t
 };
 job volatile low_job = job::nothing;
 
-unsigned volatile bounces = 0;
+std::uint32_t volatile bounces = 0;
 std::uint32_t volatile received = 0;
 
 /// A handler enters with traceISR_ENTER; portYIELD_FROM_ISR exits with
@@ -140,7 +140,7 @@ void ping_task(void* /*unused*/)
 	for (;;)
 	{
 		ulTaskNotifyTake(pdTRUE, portMAX_DELAY);
-		for (unsigned round = 0; round < rounds; ++round)
+		for (std::uint32_t round = 0; round < rounds; ++round)
 		{
 			xTaskNotifyGive(pong);
 			ulTaskNotifyTake(pdTRUE, portMAX_DELAY);

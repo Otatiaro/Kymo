@@ -1,0 +1,29 @@
+/**
+ * @file    clock.hpp
+ * @brief   The clock a ring timestamps its events with by default: the DWT
+ *          cycle counter, which the program runs with
+ *          kymo::enable_cycle_counter() (kymo.hpp).
+ *
+ * Reading it needs privilege: an unprivileged thread (FreeRTOS-MPU, Zephyr's
+ * user mode) that emits faults.
+ */
+#pragma once
+
+#include <kymo/registers.hpp>
+
+#include <cstdint>
+
+namespace kymo
+{
+
+/** @brief The DWT cycle counter, as a ring's clock. */
+struct cycle_clock
+{
+	/** @brief The cycle counter, as it reads now. */
+	[[nodiscard, gnu::always_inline]] static std::uint32_t now()
+	{
+		return detail::word_at(detail::dwt_cyccnt);
+	}
+};
+
+} // namespace kymo

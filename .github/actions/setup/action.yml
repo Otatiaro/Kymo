@@ -1,0 +1,28 @@
+name: Target tools
+description: >
+  The Arm GNU toolchain at its pinned version, Ninja, QEMU and what the host's
+  build needs, for the parts of check.py that build the target. Linux runners.
+runs:
+  using: composite
+  steps:
+    - name: Read the pinned toolchain
+      id: pins
+      shell: bash
+      run: echo "gcc=$(python3 check.py --pin gcc)" >> "$GITHUB_OUTPUT"
+
+    - uses: Otatiaro/arm-none-eabi-toolchain@bdf7759e264645bbcf02cfb66596869ff8684821 # on main, in no release yet
+      with:
+        version: ${{ steps.pins.outputs.gcc }}
+
+    - name: Install Ninja, QEMU and libudev
+      shell: bash
+      run: |
+        sudo apt-get update
+        sudo apt-get install -y ninja-build qemu-system-arm libudev-dev
+        qemu-system-arm --version | head -1
+
+    # The same release build of the host in every job: one cache.
+    - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
+      with:
+        workspaces: host
+        shared-key: host-release

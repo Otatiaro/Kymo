@@ -59,40 +59,52 @@
 #ifndef KYMO_FREERTOS_TRACE_H
 #define KYMO_FREERTOS_TRACE_H
 
+/* NOLINTNEXTLINE(modernize-deprecated-headers): the kernel's C files include this header */
 #include <stdint.h>
 
 #ifdef __cplusplus
 extern "C" {
 #endif
 
-void kymo_freertos_starting(void const* idle);
-void kymo_freertos_task_create(void const* task, uint32_t priority, char const* name);
-void kymo_freertos_task_delete(void const* task);
-void kymo_freertos_task_switched_in(void const* task);
-void kymo_freertos_task_priority_set(void const* task, uint32_t priority);
-void kymo_freertos_task_priority_inherit(void const* task, uint32_t priority);
-void kymo_freertos_task_priority_disinherit(void const* task, uint32_t priority);
+/* The kernel's handles, declared ahead as its headers declare them (task.h,
+ * queue.h, event_groups.h, stream_buffer.h): a handle passed where another is
+ * expected does not compile. */
+struct tskTaskControlBlock; /* TaskHandle_t's target */
+struct QueueDefinition;     /* QueueHandle_t's: queues, semaphores, mutexes */
+struct EventGroupDef_t;     /* EventGroupHandle_t's */
+struct StreamBufferDef_t;   /* StreamBufferHandle_t's */
 
-void kymo_freertos_moved_task_to_ready_state(void const* task);
+/* The kernel's trace macros call these, from C: hence C linkage. An
+ * application calls kymo_freertos_fault() alone, from its fault handler. A
+ * name is the kernel's pcTaskName, char: text, which the host reads as text. */
+void kymo_freertos_starting(struct tskTaskControlBlock* idle);
+void kymo_freertos_task_create(struct tskTaskControlBlock* task, uint32_t priority, char const* name);
+void kymo_freertos_task_delete(struct tskTaskControlBlock* task);
+void kymo_freertos_task_switched_in(struct tskTaskControlBlock* task);
+void kymo_freertos_task_priority_set(struct tskTaskControlBlock* task, uint32_t priority);
+void kymo_freertos_task_priority_inherit(struct tskTaskControlBlock* task, uint32_t priority);
+void kymo_freertos_task_priority_disinherit(struct tskTaskControlBlock* task, uint32_t priority);
+
+void kymo_freertos_moved_task_to_ready_state(struct tskTaskControlBlock* task);
 void kymo_freertos_task_delay(uint32_t ticks);
 void kymo_freertos_task_delay_until(uint32_t time);
-void kymo_freertos_task_suspend(void const* task);
-void kymo_freertos_task_resume(void const* task);
-void kymo_freertos_blocking_on_queue_receive(void const* queue);
-void kymo_freertos_blocking_on_queue_send(void const* queue);
-void kymo_freertos_blocking_on_queue_peek(void const* queue);
+void kymo_freertos_task_suspend(struct tskTaskControlBlock* task);
+void kymo_freertos_task_resume(struct tskTaskControlBlock* task);
+void kymo_freertos_blocking_on_queue_receive(struct QueueDefinition* queue);
+void kymo_freertos_blocking_on_queue_send(struct QueueDefinition* queue);
+void kymo_freertos_blocking_on_queue_peek(struct QueueDefinition* queue);
 void kymo_freertos_task_notify_take_block(uint32_t index);
 void kymo_freertos_task_notify_wait_block(uint32_t index);
-void kymo_freertos_event_group_sync_block(void const* group);
-void kymo_freertos_event_group_wait_bits_block(void const* group);
-void kymo_freertos_blocking_on_stream_buffer_send(void const* stream);
-void kymo_freertos_blocking_on_stream_buffer_receive(void const* stream);
-void kymo_freertos_queue_send(void const* queue);
-void kymo_freertos_task_notify(void const* task);
+void kymo_freertos_event_group_sync_block(struct EventGroupDef_t* group);
+void kymo_freertos_event_group_wait_bits_block(struct EventGroupDef_t* group);
+void kymo_freertos_blocking_on_stream_buffer_send(struct StreamBufferDef_t* stream);
+void kymo_freertos_blocking_on_stream_buffer_receive(struct StreamBufferDef_t* stream);
+void kymo_freertos_queue_send(struct QueueDefinition* queue);
+void kymo_freertos_task_notify(struct tskTaskControlBlock* task);
 
-void kymo_freertos_mutex_taken(void const* mutex);
-void kymo_freertos_mutex_released(void const* mutex);
-void kymo_freertos_mutex_blocked(void const* mutex);
+void kymo_freertos_mutex_taken(struct QueueDefinition* mutex);
+void kymo_freertos_mutex_released(struct QueueDefinition* mutex);
+void kymo_freertos_mutex_blocked(struct QueueDefinition* mutex);
 
 void kymo_freertos_isr_enter(void);
 void kymo_freertos_isr_exit(void);

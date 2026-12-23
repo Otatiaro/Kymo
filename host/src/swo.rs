@@ -553,7 +553,7 @@ pub fn tick(bytes: &[u8], reads: &[Read], watches: &[Watch], ctrl: Option<u32>, 
         .map(|(period, _)| period)
     else {
         ticked.refused = Some(if kept.len() < 2 {
-            "the stream holds fewer than two ticks: the program did not call kymo::dwt::ticks".into()
+            "the stream holds fewer than two ticks: the program did not call ticks() on its kymo::dwt session".into()
         } else {
             "no two neighbouring ticks are a period of the DWT's tick apart".into()
         });
@@ -875,7 +875,7 @@ pub fn watched(catalogue: &Catalogue, ring: &Ring, dwt: &Dwt, bytes: &[u8], elem
             .count();
         let mut refused = format!(
             "no DWT comparator sends the anchor, the writes to {anchor_address:#010x}: \
-             the program did not call kymo::dwt::anchor, or its comparator was taken over"
+             the program did not call anchor() on its kymo::dwt session, or its comparator was taken over"
         );
         if ticks > 0 {
             refused += &format!(
@@ -1056,16 +1056,20 @@ pub fn alone(catalogue: &Catalogue, dwt: &Dwt, bytes: &[u8], reads: &[Read], clo
 }
 
 /// The curve of each of `variables`, and how its samples read: as the ELF
-/// says at its address, else unsigned and named by the address.
+/// says at its address, a member of a static object named `object.member`,
+/// else unsigned and named by the address.
 fn readings(catalogue: &Catalogue, variables: &[Watch]) -> Vec<(Curve, Reading)> {
     variables
         .iter()
         .map(|watch| {
             let address = u64::from(watch.address);
-            let subject = catalogue
-                .symbols
-                .name(&Pointee::Other, address)
-                .unwrap_or_else(|| format!("{address:#010x}"));
+            let subject = match catalogue.symbols.member(address) {
+                Some((object, member)) => format!("{object}.{member}"),
+                None => catalogue
+                    .symbols
+                    .name(&Pointee::Other, address)
+                    .unwrap_or_else(|| format!("{address:#010x}")),
+            };
             let reading = catalogue
                 .symbols
                 .number(address)

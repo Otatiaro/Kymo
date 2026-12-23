@@ -752,9 +752,12 @@ struct Pass<'a> {
 
 /// The variable the target sets to its SWO baud rate once its DWT is set to
 /// watch (target/include/kymo/dwt.hpp); zero before.
-const SWO_BAUD: &str = "kymo::dwt::swo_baud";
+const SWO_BAUD: &str = "kymo::dwt::detail::session_state::swo_baud";
+/// The same variable in an image built with a Kymo before the session: not
+/// read, only warned of.
+const EARLIER_SWO_BAUD: &str = "kymo::dwt::swo_baud";
 /// DWT_CTRL as the program left it (target/include/kymo/dwt.hpp).
-const DWT_CTRL_SET: &str = "kymo::dwt::ctrl_set";
+const DWT_CTRL_SET: &str = "kymo::dwt::detail::session_state::ctrl_set";
 const DWT_CTRL: u32 = 0xe000_1000;
 const DWT_CYCEVTENA: u32 = 1 << 22;
 /// CYCEVTENA, CYCTAP, POSTINIT and POSTPRESET: the tick's fields.
@@ -796,13 +799,24 @@ pub fn read_dwt(target: &mut dyn Target, baud: u32) -> Result<capture::Dwt> {
 }
 
 /// The DWT's configuration, with the probe receiving SWO, when the program
-/// sends on it: none when its ELF has no `kymo::dwt::swo_baud`. What keeps
-/// SWO from being read is warned of: the recording goes on without it.
+/// sends on it: none when its ELF has no `kymo::dwt::detail::session_state::swo_baud`. What
+/// keeps SWO from being read is warned of: the recording goes on without it.
 fn start_swo(target: &mut dyn Target, catalogue: &Catalogue) -> Option<capture::Dwt> {
+    if let Some(warning) = earlier_kymo(&catalogue.symbols) {
+        eprintln!("{warning}");
+        return None;
+    }
     catalogue.symbols.object(SWO_BAUD)?;
     begin_swo(target, catalogue)
         .inspect_err(|error| eprintln!("warning: SWO not read: {error}"))
         .ok()
+}
+
+/// The warning for an image that sends on SWO through a Kymo before the
+/// session, whose variables this host no longer reads; none otherwise.
+fn earlier_kymo(symbols: &Symbols) -> Option<&'static str> {
+    (symbols.object(SWO_BAUD).is_none() && symbols.object(EARLIER_SWO_BAUD).is_some())
+        .then_some("warning: SWO not read: the image was built with an earlier Kymo (kymo::dwt::swo_baud); rebuild it")
 }
 
 /// The DWT's configuration, with the probe receiving SWO at the baud rate
@@ -812,7 +826,7 @@ fn begin_swo(target: &mut dyn Target, catalogue: &Catalogue) -> Result<capture::
         .symbols
         .object(SWO_BAUD)
         .and_then(|address| u32::try_from(address).ok())
-        .ok_or("the image has no kymo::dwt::swo_baud: it does not send on SWO")?;
+        .ok_or("the image has no kymo::dwt::detail::session_state::swo_baud: it does not send on SWO")?;
     let baud = target.read_word(address)?;
     if baud == 0 {
         return Err("the program has not called kymo::dwt::start yet".into());
@@ -825,7 +839,7 @@ fn begin_swo(target: &mut dyn Target, catalogue: &Catalogue) -> Result<capture::
     Ok(dwt)
 }
 
-/// Puts back DWT_CTRL as the program left it, `kymo::dwt::ctrl_set`, where
+/// Puts back DWT_CTRL as the program left it, `kymo::dwt::detail::session_state::ctrl_set`, where
 /// the probe's connection rewrote it: the only write of a recording. The
 /// tick's counter fields first, with the tick off: POSTINIT takes only then.
 fn restore_dwt_ctrl(target: &mut dyn Target, catalogue: &Catalogue) -> Result<()> {
@@ -834,7 +848,7 @@ fn restore_dwt_ctrl(target: &mut dyn Target, catalogue: &Catalogue) -> Result<()
         .object(DWT_CTRL_SET)
         .and_then(|address| u32::try_from(address).ok())
         .ok_or(
-            "the probe's connection turned the DWT's trace off, and the image has no kymo::dwt::ctrl_set to restore it",
+            "the probe's connection turned the DWT's trace off, and the image has no kymo::dwt::detail::session_state::ctrl_set to restore it",
         )?;
     put_back_dwt_ctrl(target, address)
 }

@@ -13,7 +13,9 @@
 
 #include "../test_trace.hpp"
 
-#include <atomic>
+#include <control_inspector.hpp>
+#include <ring_inspector.hpp>
+
 #include <cstdint>
 
 namespace
@@ -42,10 +44,10 @@ static_assert(kymo::family_of<tick_event> == kymo::family::kernel);
 static_assert(sizeof(switch_event) == 4, "kymo_family takes no room");
 
 constexpr std::uint32_t all_but_kernel = 0x3FU;
-static_assert(kymo::control_at_reset() == all_but_kernel, "every family but kernel from reset");
+static_assert(kymo::detail::control_at_reset() == all_but_kernel, "every family but kernel from reset");
 
-constexpr std::uint32_t application = kymo::bit(kymo::family::application);
-constexpr std::uint32_t scheduling = kymo::bit(kymo::family::scheduling);
+constexpr std::uint32_t application = kymo::detail::bit(kymo::family::application);
+constexpr std::uint32_t scheduling = kymo::detail::bit(kymo::family::scheduling);
 constexpr std::uint32_t max_calls = 10000;
 constexpr std::uint32_t min_interrupted = 4;
 
@@ -64,7 +66,7 @@ std::uint32_t step;
 void expect_word(std::uint32_t value, char const* what)
 {
 	++step;
-	if (kymo::control.load(std::memory_order_relaxed) != value)
+	if (kymo::detail::control_inspector::word() != value)
 		fail(what);
 }
 
@@ -73,9 +75,9 @@ template<typename Event>
 void expect(Event const& event, bool recorded)
 {
 	++step;
-	std::uint32_t const before = trace_ring.write_index.load(std::memory_order_relaxed);
+	std::uint32_t const before = inspect::write_index(trace_ring);
 	trace::emit(event);
-	std::uint32_t const written = trace_ring.write_index.load(std::memory_order_relaxed) - before;
+	std::uint32_t const written = inspect::write_index(trace_ring) - before;
 	if (written != (recorded ? 1U : 0U))
 		fail(recorded ? "the event was not recorded" : "the event was recorded");
 }
@@ -98,7 +100,7 @@ void run(char const* name, void (*writer)(std::uint32_t), std::uint32_t start,
 	{
 		if (++delay > max_calls)
 			fail("the writer outlasted every delay");
-		kymo::control.store(start, std::memory_order_relaxed);
+		kymo::detail::control_inspector::set(start);
 		interrupted = preempt::call(delay, writer, 0);
 		expect_word(interrupted ? both : written, "a change to the word was lost");
 	}
@@ -110,24 +112,34 @@ void run(char const* name, void (*writer)(std::uint32_t), std::uint32_t start,
 		fail("too few calls interrupted to mean anything");
 }
 
+/** @brief From a frozen word, enable<Which>() sets bit @p index alone, and disable<Which>() clears it. */
+template<kymo::family Which>
+void expect_family(std::uint32_t index)
+{
+	kymo::enable<Which>();
+	expect_word(1U << index, "enable() did not set its family's bit alone");
+	kymo::disable<Which>();
+	expect_word(0, "disable() did not clear its family's bit");
+}
+
 } // namespace
 
 extern "C" [[gnu::noinline]] void enable_application(std::uint32_t /*unused*/)
 {
-	kymo::enable(kymo::family::application);
+	kymo::enable<kymo::family::application>();
 }
 
 extern "C" [[gnu::noinline]] void disable_application(std::uint32_t /*unused*/)
 {
-	kymo::disable(kymo::family::application);
+	kymo::disable<kymo::family::application>();
 }
 
 void test_interrupt()
 {
 	if (handler_enables)
-		kymo::enable(kymo::family::scheduling);
+		kymo::enable<kymo::family::scheduling>();
 	else
-		kymo::disable(kymo::family::scheduling);
+		kymo::disable<kymo::family::scheduling>();
 }
 
 void test_main()
@@ -140,7 +152,7 @@ void test_main()
 	expect(tick_event{3}, false);
 
 	// The host clears the application family.
-	kymo::control.store(all_but_kernel & ~application, std::memory_order_relaxed);
+	kymo::detail::control_inspector::set(all_but_kernel & ~application);
 	expect(app_event{4}, false);
 	expect(switch_event{5}, true);
 
@@ -152,12 +164,21 @@ void test_main()
 	expect(tick_event{8}, false);
 
 	// Enabling a family after a freeze records it again, and it alone.
-	kymo::enable(kymo::family::scheduling);
+	kymo::enable<kymo::family::scheduling>();
 	expect_word(scheduling, "enable() set other bits");
 	expect(switch_event{9}, true);
 	expect(app_event{10}, false);
-	kymo::disable(kymo::family::scheduling);
+	kymo::disable<kymo::family::scheduling>();
 	expect_word(0, "disable() left its bit");
+
+	// Each family sets and clears its own bit, the bit its value names.
+	expect_family<kymo::family::scheduling>(0);
+	expect_family<kymo::family::causality>(1);
+	expect_family<kymo::family::interrupts>(2);
+	expect_family<kymo::family::exclusion>(3);
+	expect_family<kymo::family::faults>(4);
+	expect_family<kymo::family::application>(5);
+	expect_family<kymo::family::kernel>(6);
 
 	// enable() and disable() against a handler that changes another family.
 	preempt::calibrate();

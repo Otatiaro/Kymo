@@ -20,14 +20,14 @@
  * SLOTS - 1 `held` events come with no pause, a burst the host has not read
  * when the writer resumes; and the interrupt that held it steps the resumed
  * writer an instruction or so at a time, until it changes a word of its slots, then
- * pauses it as long as each other `held` event: the host reads the window, and
+ * pauses it for the length of each other `held` event: the host reads the window, and
  * must not take what it finds there for the newer event.
  *
  * Each `held` event carries its index and the ring's `lapped` count when it
  * was written: record.py sees from them that writers were lapped while it
  * recorded.
  *
- * KYMO_TEST_HOLD_PAUSE sets the loop rounds after each `held` event: long,
+ * KYMO_TEST_HOLD_PAUSE sets the loop rounds after each `held` event: many,
  * the host reads the held writer's slot unpublished before the lap; zero, the
  * lap falls between two of its reads.
  */
@@ -36,6 +36,8 @@
 #include "../qemu/qemu.hpp"
 
 #include "../test_trace.hpp"
+
+#include <ring_inspector.hpp>
 
 #include <array>
 #include <atomic>
@@ -77,7 +79,7 @@ std::array<slot_copy, max_slots> before;   // the writer's slots when it resumes
 std::uint32_t step = 1;
 /// Added to the step on the way to the reservation, grown each time a step
 /// lands back in a loop: an interrupt between LDREX and STREX fails the
-/// reservation, which a step too short would interrupt again forever.
+/// reservation, which a step too small would interrupt again forever.
 std::uint32_t stride;
 std::uint32_t stepped_from;
 
@@ -92,7 +94,7 @@ void wait(std::uint32_t rounds)
 
 extern "C" [[gnu::noinline]] void write_event(std::uint32_t n)
 {
-	emit_numbered(n, trace_ring.write_index.load(std::memory_order_relaxed));
+	emit_numbered(n, inspect::write_index(trace_ring));
 }
 
 /// Whether the resumed writer has changed a word of the slots it reserved.
@@ -100,7 +102,7 @@ bool overwritten()
 {
 	for (std::uint32_t k = 0; k < max_slots; ++k)
 	{
-		kymo::slot const& now = trace_ring.slots[(writer_index + k) % slots];
+		kymo::detail::slot const& now = inspect::slots(trace_ring)[(writer_index + k) % slots];
 		if (now.header.load(std::memory_order_relaxed) != before[k].header
 		    || now.words[0] != before[k].words[0] || now.words[1] != before[k].words[1]
 		    || now.words[2] != before[k].words[2])
@@ -134,26 +136,26 @@ void test_interrupt()
 		step_on();
 		return;
 	}
-	if (trace_ring.write_index.load(std::memory_order_relaxed) == writer_index)
+	if (inspect::write_index(trace_ring) == writer_index)
 	{
 		step_on();   // not reserved yet: on to the reservation
 		return;
 	}
-	std::uint32_t const head = trace_ring.slots[writer_index % slots].header.load(std::memory_order_relaxed);
-	if (head == ring_type::header(writer_type, writer_index, true))
+	std::uint32_t const head = inspect::slots(trace_ring)[writer_index % slots].header.load(std::memory_order_relaxed);
+	if (head == inspect::header<ring_type>(writer_type, writer_index, true))
 		return;
 	for (std::uint32_t i = 0; i < held_events; ++i)
 	{
 		trace::emit(held{
-			trace_ring.write_index.load(std::memory_order_relaxed),
-			trace_ring.lapped.load(std::memory_order_relaxed),
+			inspect::write_index(trace_ring),
+			inspect::lapped(trace_ring),
 		});
 		if (i < held_events - (slots - 1))
 			wait(hold_pause);
 	}
 	for (std::uint32_t k = 0; k < max_slots; ++k)
 	{
-		kymo::slot const& now = trace_ring.slots[(writer_index + k) % slots];
+		kymo::detail::slot const& now = inspect::slots(trace_ring)[(writer_index + k) % slots];
 		before[k].header = now.header.load(std::memory_order_relaxed);
 		for (std::uint32_t w = 0; w < 3; ++w)
 			before[k].words[w] = now.words[w];
@@ -169,7 +171,7 @@ void test_main()
 	preempt::calibrate();
 	for (std::uint32_t n = 0;; ++n)
 	{
-		writer_index = trace_ring.write_index.load(std::memory_order_relaxed);
+		writer_index = inspect::write_index(trace_ring);
 		writer_type = type_of(n);
 		if (n % hold_every != 0)
 		{

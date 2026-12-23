@@ -4,9 +4,10 @@
  *          the tracing hook that emits it (trace.h), without its
  *          sys_port_trace_k_ prefix.
  *
- * Every field is a full word: no event has padding to clear. A handle is the
- * kernel's own type, so that the host names it from the ELF. An event without
- * a thread concerns the thread that is running.
+ * Every field fills whole words: no event has padding to clear, as the end of
+ * this file checks. A handle is the kernel's own type, so that the host names
+ * it from the ELF. An event without a thread concerns the thread that is
+ * running.
  *
  * Three events are not a hook's: starting, which Zephyr has no hook for, and
  * mutex_taken and mutex_released, which the lock and unlock exits emit only
@@ -32,7 +33,8 @@ using event_t = k_event*;
 using pipe_t = k_pipe*;
 using handler_t = void (*)();
 
-/// A thread's name, in whole words.
+/// A thread's name, in whole words. char: the kernel's text, which the host
+/// reads as text, not an integer.
 using name_t = std::array<char, (CONFIG_THREAD_MAX_NAME_LEN + 3) / 4 * 4>;
 
 // Scheduling
@@ -98,7 +100,9 @@ struct thread_sched_ready
 struct thread_sleep_ticks_enter
 {
 	static constexpr family kymo_family = family::causality;
-	std::int32_t ticks; ///< -1 for ever, 0 a yield
+	/// The kernel's k_ticks_t: K_TICKS_FOREVER (-1) for ever, 0 a yield, an
+	/// absolute timeout as Zephyr encodes it.
+	k_ticks_t ticks;
 };
 
 /// The running thread blocks until a semaphore is given.

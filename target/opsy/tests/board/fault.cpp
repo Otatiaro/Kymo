@@ -1,7 +1,7 @@
 /**
  * @file    fault.cpp
  * @brief   An OpSy program on a NUCLEO-H563ZI that faults in a task, freezes
- *          the trace and holds, for fault.py to record through the probe and
+ *          the trace and holds, for opsy_board_fault.py to record through the probe and
  *          check.
  *
  * The core runs on the HSE, bypassed: the 8 MHz the ST-Link gives on MCO.
@@ -17,6 +17,7 @@
 #include "qemu_test.hpp"
 
 #include <kymo/control.hpp>
+#include <kymo/registers.hpp>
 #include <opsy.hpp>
 #include <opsy_trace.hpp>
 
@@ -163,8 +164,9 @@ constexpr auto g_table = vector_table(&_estack, Reset_Handler)
 	.with(opsy::scheduler::isrs)
 	.with(opsy::fault_isrs<on_fault>);
 
-constexpr std::uint32_t vtor = 0xE000ED08;
-constexpr std::uint32_t demcr = 0xE000EDFC, dwt_ctrl = 0xE0001000;
+using kymo::detail::vtor;
+using kymo::detail::demcr;
+using kymo::detail::dwt_ctrl;
 
 /** @brief The cycle counter that timestamps the events: on from power-up, whatever a probe set */
 void start_cycle_counter()
@@ -176,7 +178,7 @@ void start_cycle_counter()
 } // namespace
 } // namespace app
 
-int opsy_test_main()
+int opsy_test_main() // external: OpSy's qemu_test entry point
 {
 	app::board_clock();
 	app::start_cycle_counter();

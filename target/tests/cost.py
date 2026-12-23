@@ -3,7 +3,7 @@
 
     cost.py --qemu Q --machine M --nm NM --size SIZE
             --image I --baseline B [--expected cost/cost-<cpu>-<level>.json]
-            [--tolerance 2] [--json out.json]
+            [--json out.json]
 
 Runs both images of target/tests/cost (with Kymo, and the baseline whose
 functions do nothing) and counts the instructions each cost_* function
@@ -18,13 +18,12 @@ until execution is back in test_main, so what it calls counts too. Its cost
 is its count with Kymo less its count in the baseline: the call and building
 the payload are left out.
 The expected costs, the disabled path included, are in the record of the CPU
-and level. The exit status is 1 when a case costs more than its record plus
-the tolerance, or when a case is missing from the record or from the image.
-A drop beyond the tolerance is reported, so that the record follows the gain.
+and level. The exit status is 1 when a case costs more or less than its
+record, which then has to follow, or when a case is missing from the record
+or from the image.
 Without a record (Clang's builds), the costs are reported and only SAME holds.
 Each application event of SAME must cost what the plain emit of its payload
-costs, instructions and flash both, with no tolerance: the exit status is 1
-otherwise.
+costs, instructions and flash both: the exit status is 1 otherwise.
 It also reports the flash of each function and the sections' growth.
 """
 
@@ -35,6 +34,8 @@ import subprocess
 import sys
 import tempfile
 from pathlib import Path
+
+from kymo_testlib.qemu import passed_output
 
 EXEC = re.compile(r"^Trace \d+: \S+ \[[0-9a-f]+/([0-9a-f]+)/")
 # A block logged, then left before it ran, as the main loop asks the CPU to
@@ -71,15 +72,8 @@ def executed(qemu, machine, image):
     """The addresses of the instructions the image executes, in order."""
     with tempfile.TemporaryDirectory() as directory:
         trace = Path(directory) / "trace.log"
-        command = [
-            qemu, "-machine", machine, "-accel", "tcg,one-insn-per-tb=on",
-            "-kernel", str(image), "-nographic", "-semihosting-config", "enable=on,target=native",
-            "-monitor", "none", "-serial", "none", "-d", "exec,nochain", "-D", str(trace),
-        ]
-        completed = subprocess.run(command, capture_output=True, text=True, timeout=300)
-        output = completed.stdout + completed.stderr
-        if "RESULT: PASS" not in output or completed.returncode != 0:
-            sys.exit(f"{image} did not pass under QEMU:\n{output}")
+        passed_output(qemu, machine, image, "-accel", "tcg,one-insn-per-tb=on",
+                      "-d", "exec,nochain", "-D", str(trace))
         addresses = []
         with open(trace, encoding="utf-8", errors="replace") as lines:
             for line in lines:
@@ -129,7 +123,6 @@ def main() -> int:
     parser.add_argument("--image", required=True)
     parser.add_argument("--baseline", required=True)
     parser.add_argument("--expected", type=Path, help="the recorded cost of each case")
-    parser.add_argument("--tolerance", type=int, default=2, help="instructions")
     parser.add_argument("--json", type=Path, help="write the measured costs here")
     args = parser.parse_args()
 
@@ -160,13 +153,9 @@ def main() -> int:
         elif name not in expected:
             line += "  not recorded"
             failed = True
-        else:
-            difference = cost - expected[name]
-            if difference > args.tolerance:
-                line += f"  GREW by {difference} over the recorded {expected[name]}"
-                failed = True
-            elif difference < -args.tolerance:
-                line += f"  dropped by {-difference} under the recorded {expected[name]}: update the record"
+        elif cost != expected[name]:
+            line += f"  {cost - expected[name]:+} from the recorded {expected[name]}: update the record if meant"
+            failed = True
         print(line)
 
     for name, plain in SAME:

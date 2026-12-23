@@ -1,17 +1,18 @@
 //! The catalogue of event types, read from the target's ELF: each type id the
 //! linker assigned, the type it stands for, and that type's layout from the
-//! DWARF; and every trace ring, each static object of type `kymo::ring<N>`.
+//! DWARF; and every trace ring, each static object of type
+//! `kymo::ring<Slots, Clock>`.
 //! Nothing about an event is known to the host in advance.
 //!
-//! A type id is the offset of a symbol `kymo::anchor<Event>::name.kymo_id` in
-//! `.kymo.ids` (target/include/kymo/type_id.hpp). The DWARF has no trace of
-//! the anchor, so the type is found by name: the symbol is demangled, and the
+//! A type id is the offset of a symbol `kymo::detail::type_key<Event>::name.kymo_id`
+//! in `.kymo.ids` (target/include/kymo/type_id.hpp). The DWARF has no trace of
+//! the key, so the type is found by name: the symbol is demangled, and the
 //! structure of the same qualified name is looked up in the debug info.
 
 use crate::code::Code;
 use crate::interrupts::Interrupts;
 use crate::lines::Lines;
-use crate::symbols::Symbols;
+use crate::symbols::{Numeric, Symbols};
 use crate::target::Result;
 use crate::text::{self, Text};
 use crate::values::Reading;
@@ -22,8 +23,10 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::Path;
 
 const ID_SUFFIX: &str = ".kymo_id";
-const ANCHOR_PREFIX: &str = "kymo::anchor<";
-const ANCHOR_SUFFIX: &str = ">::name";
+const KEY_PREFIX: &str = "kymo::detail::type_key<";
+/// What it was up to Kymo 0.3.
+const OLD_KEY_PREFIX: &str = "kymo::anchor<";
+const KEY_SUFFIX: &str = ">::name";
 const RING_PREFIX: &str = "kymo::ring<";
 
 /// A type as the DWARF describes it: how it reads in C++, its size when it
@@ -117,7 +120,7 @@ impl Duration {
     }
 }
 
-/// A static object of type `kymo::ring<Slots>`.
+/// A static object of type `kymo::ring<Slots, Clock>`, its clock whatever it is.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Ring {
     /// The object's qualified name.
@@ -337,19 +340,30 @@ fn type_ids(file: &object::File) -> Result<BTreeMap<u16, String>> {
             .map_err(|error| format!("{mangled}: {error}"))?
             .demangle()
             .map_err(|error| format!("{mangled}: {error}"))?;
-        // The demangler closes a template within a template with "> >", as
-        // the DWARF does, leaving a space before the anchor's ">".
-        let name = demangled
-            .strip_prefix(ANCHOR_PREFIX)
-            .and_then(|rest| rest.strip_suffix(ANCHOR_SUFFIX))
-            .map(str::trim_end)
-            .ok_or_else(|| format!("{demangled}: not a kymo::anchor"))?;
+        let name = keyed_type(&demangled)?;
         let id = u16::try_from(symbol.address() - section.address())?;
         if let Some(other) = ids.insert(id, name.to_owned()) {
             return Err(format!("id {id} names both {other} and {name}").into());
         }
     }
     Ok(ids)
+}
+
+/// The type a demangled id symbol names.
+fn keyed_type(demangled: &str) -> Result<&str> {
+    // The demangler closes a template within a template with "> >", as the
+    // DWARF does, leaving a space before the key's ">".
+    let name = demangled
+        .strip_prefix(KEY_PREFIX)
+        .and_then(|rest| rest.strip_suffix(KEY_SUFFIX))
+        .map(str::trim_end);
+    match name {
+        Some(name) => Ok(name),
+        None if demangled.starts_with(OLD_KEY_PREFIX) => {
+            Err("the image was built with Kymo 0.3 or earlier: read it, or its capture, with kymo 0.3.0".into())
+        }
+        None => Err(format!("{demangled}: not a kymo::detail::type_key").into()),
+    }
 }
 
 type Slice<'a> = EndianSlice<'a, RunTimeEndian>;
@@ -364,8 +378,9 @@ struct DebugInfo {
     rings: Vec<Ring>,
     /// The base class subobjects of each static object, by address.
     bases: BTreeMap<u64, Vec<(u64, String)>>,
-    /// How each static variable of a numeric type reads, by address.
-    numbers: BTreeMap<u64, Reading>,
+    /// Each static variable of a numeric type, and each numeric data member
+    /// of a static object, by address.
+    numbers: BTreeMap<u64, Numeric>,
     /// The enumerators of each different `IRQn_Type`.
     irq_enumerations: Vec<Vec<(i64, String)>>,
     lines: Lines,
@@ -500,7 +515,7 @@ fn debug_info(file: &object::File, wanted: Vec<&str>) -> Result<DebugInfo> {
         let (unit, offset) = locate(&units, ty)?;
         if unit.entry(offset)?.tag() == gimli::DW_TAG_base_type {
             if let Some(reading) = Reading::of(&describe(&dwarf, unit, &names, offset, true)?) {
-                numbers.entry(address).or_insert(reading);
+                numbers.entry(address).or_insert(Numeric { reading, member: None });
             }
             continue;
         }
@@ -517,6 +532,12 @@ fn debug_info(file: &object::File, wanted: Vec<&str>) -> Result<DebugInfo> {
         base_classes(&units, &names, &definitions, name, 0, &mut found)?;
         if !found.is_empty() {
             bases.insert(address, found);
+        }
+        let mut fields = Vec::new();
+        numeric_members(&dwarf, &units, &names, &definitions, name, 0, &mut fields)?;
+        for (offset, member, reading) in fields {
+            let member = Some((address, member));
+            numbers.entry(address + offset).or_insert(Numeric { reading, member });
         }
     }
     rings.sort_by(|a, b| a.name.cmp(&b.name));
@@ -681,7 +702,72 @@ fn base_classes(
     Ok(())
 }
 
-/// The ring `name` at `address`, of the type `kymo::ring<Slots>` at `offset`.
+/// The numeric data members of the class `name`, by offset from `at`, name
+/// and reading, a base class's included, as one definition of the class gives
+/// them: what a comparator set on a member of a static object watches.
+fn numeric_members(
+    dwarf: &gimli::Dwarf<Slice>,
+    units: &[Unit],
+    names: &Names,
+    definitions: &BTreeMap<String, Vec<DebugInfoOffset>>,
+    name: &str,
+    at: u64,
+    found: &mut Vec<(u64, String, Reading)>,
+) -> Result<()> {
+    let Some(&definition) = definitions.get(name).and_then(|list| list.first()) else {
+        return Ok(());
+    };
+    let (unit, local) = locate(units, definition)?;
+    if !matches!(
+        unit.entry(local)?.tag(),
+        gimli::DW_TAG_structure_type | gimli::DW_TAG_class_type
+    ) {
+        return Ok(());
+    }
+    let mut tree = unit.entries_tree(Some(local))?;
+    let mut children = tree.root()?.children();
+    let mut bases = Vec::new();
+    while let Some(child) = children.next()? {
+        let entry = child.entry();
+        // A virtual base, or a member at no fixed offset, is left aside.
+        let offset = entry
+            .attr_value(gimli::DW_AT_data_member_location)
+            .map_or(Some(0), |value| value.udata_value());
+        let (Some(offset), Some(ty)) = (offset, entry.attr_value(gimli::DW_AT_type)) else {
+            continue;
+        };
+        let Some(ty) = reference(unit, ty)? else {
+            continue;
+        };
+        match entry.tag() {
+            gimli::DW_TAG_inheritance => bases.push((at + offset, ty)),
+            gimli::DW_TAG_member
+                if entry.attr(gimli::DW_AT_declaration).is_none() && entry.attr(gimli::DW_AT_bit_size).is_none() =>
+            {
+                let Some(member) = entry.attr_value(gimli::DW_AT_name) else {
+                    continue;
+                };
+                let member = dwarf.attr_string(unit, member)?.to_string_lossy().into_owned();
+                let (type_unit, type_offset) = locate(units, strip(units, ty)?)?;
+                if type_unit.entry(type_offset)?.tag() == gimli::DW_TAG_base_type
+                    && let Some(reading) = Reading::of(&describe(dwarf, type_unit, names, type_offset, true)?)
+                {
+                    found.push((at + offset, member, reading));
+                }
+            }
+            _ => {}
+        }
+    }
+    for (offset, base) in bases {
+        if let Some(base) = names.get(&strip(units, base)?) {
+            numeric_members(dwarf, units, names, definitions, base, offset, found)?;
+        }
+    }
+    Ok(())
+}
+
+/// The ring `name` at `address`, of the type `kymo::ring<Slots, Clock>` at
+/// `offset`: `Slots` read by its name, the clock left aside.
 fn ring_layout(
     dwarf: &gimli::Dwarf<Slice>,
     unit: &gimli::Unit<Slice>,
@@ -1131,6 +1217,26 @@ mod tests {
             size: Some(size),
             kind: Kind::Base(encoding),
         }
+    }
+
+    #[test]
+    fn an_image_of_kymo_0_3_is_named_as_such() {
+        let of = |symbol| keyed_type(symbol).map_err(|error| error.to_string());
+        assert_eq!(of("kymo::detail::type_key<batch>::name"), Ok("batch"));
+        assert_eq!(
+            of("kymo::detail::type_key<kymo::begin_of<batch> >::name"),
+            Ok("kymo::begin_of<batch>")
+        );
+        assert!(
+            of("kymo::anchor<batch>::name")
+                .unwrap_err()
+                .contains("Kymo 0.3 or earlier")
+        );
+        assert!(
+            of("other<batch>::name")
+                .unwrap_err()
+                .contains("not a kymo::detail::type_key")
+        );
     }
 
     #[test]

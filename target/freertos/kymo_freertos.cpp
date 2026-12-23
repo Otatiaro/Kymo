@@ -17,40 +17,29 @@
 #include <kymo/fault.hpp>
 #include <kymo/freertos/events.hpp>
 #include <kymo/freertos/trace.h>
+#include <kymo/kymo.hpp>
+#include <kymo/registers.hpp>
 
 #include <kymo_freertos_trace.hpp>
 
 #include <algorithm>
 #include <cstdint>
 
+// The kernel's ticks and its UBaseType_t are passed as 32-bit words:
+// refused at build time rather than traced wrong.
+static_assert(sizeof(TickType_t) == sizeof(std::uint32_t), "the Kymo FreeRTOS adapter needs 32-bit ticks: configTICK_TYPE_WIDTH_IN_BITS TICK_TYPE_WIDTH_32_BITS");
+static_assert(sizeof(UBaseType_t) == sizeof(std::uint32_t), "the Kymo FreeRTOS adapter needs a 32-bit UBaseType_t: a Cortex-M port");
+
 namespace kymo::freertos
 {
 namespace
 {
 
-// The kernel passes a handle as a pointer to its own control block, which
-// is the handle's target; the casts give it back its type.
-// NOLINTBEGIN(cppcoreguidelines-pro-type-const-cast)
-task_t task_of(void const* task)
+/// The adapter's one way out: each event it emits is checked for padding.
+template<typename Event>
+[[gnu::always_inline]] inline void emit(Event const& event)
 {
-	return static_cast<task_t>(const_cast<void*>(task));
-}
-
-queue_t queue_of(void const* queue)
-{
-	return static_cast<queue_t>(const_cast<void*>(queue));
-}
-// NOLINTEND(cppcoreguidelines-pro-type-const-cast)
-
-/// Address of VTOR, the vector table offset register (ARMv7-M and ARMv8-M).
-constexpr std::uintptr_t vtor = 0xE000ED08;
-
-/** @brief The exception the core is handling, IPSR as read: 0 is thread mode. */
-std::uint32_t exception()
-{
-	std::uint32_t ipsr{};
-	asm volatile("mrs %0, ipsr" : "=r"(ipsr));
-	return ipsr;
+	kymo::detail::emit_unpadded<trace>(event);
 }
 
 } // namespace
@@ -58,191 +47,155 @@ std::uint32_t exception()
 extern "C"
 {
 
-void kymo_freertos_starting(void const* idle)
+void kymo_freertos_starting(task_t idle)
 {
-	trace::emit(starting{configCPU_CLOCK_HZ, task_of(idle)});
+	emit(starting{configCPU_CLOCK_HZ, idle});
 }
 
-void kymo_freertos_task_create(void const* task, std::uint32_t priority, char const* name)
+// name: the kernel's pcTaskName, char: text, which the host reads as text.
+void kymo_freertos_task_create(task_t task, std::uint32_t priority, char const* name)
 {
-	task_create event{task_of(task), priority, {}};
-	std::copy_n(name, event.name.size(), event.name.begin());
-	trace::emit(event);
+	task_create event{task, priority, {}};
+	std::copy_n(name, configMAX_TASK_NAME_LEN, event.name.begin()); // the rest of the last word stays zero
+	emit(event);
 }
 
-void kymo_freertos_task_delete(void const* task)
+void kymo_freertos_task_delete(task_t task)
 {
-	trace::emit(task_delete{task_of(task)});
+	emit(task_delete{task});
 }
 
-void kymo_freertos_task_switched_in(void const* task)
+void kymo_freertos_task_switched_in(task_t task)
 {
-	trace::emit(task_switched_in{task_of(task)});
+	emit(task_switched_in{task});
 }
 
-void kymo_freertos_task_priority_set(void const* task, std::uint32_t priority)
+void kymo_freertos_task_priority_set(task_t task, std::uint32_t priority)
 {
-	trace::emit(task_priority_set{task_of(task), priority});
+	emit(task_priority_set{task, priority});
 }
 
-void kymo_freertos_task_priority_inherit(void const* task, std::uint32_t priority)
+void kymo_freertos_task_priority_inherit(task_t task, std::uint32_t priority)
 {
-	trace::emit(task_priority_inherit{task_of(task), priority});
+	emit(task_priority_inherit{task, priority});
 }
 
-void kymo_freertos_task_priority_disinherit(void const* task, std::uint32_t priority)
+void kymo_freertos_task_priority_disinherit(task_t task, std::uint32_t priority)
 {
-	trace::emit(task_priority_disinherit{task_of(task), priority});
+	emit(task_priority_disinherit{task, priority});
 }
 
-void kymo_freertos_moved_task_to_ready_state(void const* task)
+void kymo_freertos_moved_task_to_ready_state(task_t task)
 {
-	trace::emit(moved_task_to_ready_state{task_of(task)});
+	emit(moved_task_to_ready_state{task});
 }
 
 void kymo_freertos_task_delay(std::uint32_t ticks)
 {
-	trace::emit(task_delay{ticks});
+	emit(task_delay{ticks});
 }
 
 void kymo_freertos_task_delay_until(std::uint32_t time)
 {
-	trace::emit(task_delay_until{time});
+	emit(task_delay_until{time});
 }
 
-void kymo_freertos_task_suspend(void const* task)
+void kymo_freertos_task_suspend(task_t task)
 {
-	trace::emit(task_suspend{task_of(task)});
+	emit(task_suspend{task});
 }
 
-void kymo_freertos_task_resume(void const* task)
+void kymo_freertos_task_resume(task_t task)
 {
-	trace::emit(task_resume{task_of(task)});
+	emit(task_resume{task});
 }
 
-void kymo_freertos_blocking_on_queue_receive(void const* queue)
+void kymo_freertos_blocking_on_queue_receive(queue_t queue)
 {
-	trace::emit(blocking_on_queue_receive{queue_of(queue)});
+	emit(blocking_on_queue_receive{queue});
 }
 
-void kymo_freertos_blocking_on_queue_send(void const* queue)
+void kymo_freertos_blocking_on_queue_send(queue_t queue)
 {
-	trace::emit(blocking_on_queue_send{queue_of(queue)});
+	emit(blocking_on_queue_send{queue});
 }
 
-void kymo_freertos_blocking_on_queue_peek(void const* queue)
+void kymo_freertos_blocking_on_queue_peek(queue_t queue)
 {
-	trace::emit(blocking_on_queue_peek{queue_of(queue)});
+	emit(blocking_on_queue_peek{queue});
 }
 
 void kymo_freertos_task_notify_take_block(std::uint32_t index)
 {
-	trace::emit(task_notify_take_block{index});
+	emit(task_notify_take_block{index});
 }
 
 void kymo_freertos_task_notify_wait_block(std::uint32_t index)
 {
-	trace::emit(task_notify_wait_block{index});
+	emit(task_notify_wait_block{index});
 }
 
-// NOLINTBEGIN(cppcoreguidelines-pro-type-const-cast)
-void kymo_freertos_event_group_sync_block(void const* group)
+void kymo_freertos_event_group_sync_block(event_group_t group)
 {
-	trace::emit(event_group_sync_block{static_cast<event_group_t>(const_cast<void*>(group))});
+	emit(event_group_sync_block{group});
 }
 
-void kymo_freertos_event_group_wait_bits_block(void const* group)
+void kymo_freertos_event_group_wait_bits_block(event_group_t group)
 {
-	trace::emit(event_group_wait_bits_block{static_cast<event_group_t>(const_cast<void*>(group))});
+	emit(event_group_wait_bits_block{group});
 }
 
-void kymo_freertos_blocking_on_stream_buffer_send(void const* stream)
+void kymo_freertos_blocking_on_stream_buffer_send(stream_buffer_t stream)
 {
-	trace::emit(blocking_on_stream_buffer_send{static_cast<stream_buffer_t>(const_cast<void*>(stream))});
+	emit(blocking_on_stream_buffer_send{stream});
 }
 
-void kymo_freertos_blocking_on_stream_buffer_receive(void const* stream)
+void kymo_freertos_blocking_on_stream_buffer_receive(stream_buffer_t stream)
 {
-	trace::emit(blocking_on_stream_buffer_receive{static_cast<stream_buffer_t>(const_cast<void*>(stream))});
-}
-// NOLINTEND(cppcoreguidelines-pro-type-const-cast)
-
-void kymo_freertos_queue_send(void const* queue)
-{
-	trace::emit(queue_send{queue_of(queue)});
+	emit(blocking_on_stream_buffer_receive{stream});
 }
 
-void kymo_freertos_task_notify(void const* task)
+void kymo_freertos_queue_send(queue_t queue)
 {
-	trace::emit(task_notify{task_of(task)});
+	emit(queue_send{queue});
 }
 
-void kymo_freertos_mutex_taken(void const* mutex)
+void kymo_freertos_task_notify(task_t task)
 {
-	trace::emit(mutex_taken{queue_of(mutex)});
+	emit(task_notify{task});
 }
 
-void kymo_freertos_mutex_released(void const* mutex)
+void kymo_freertos_mutex_taken(queue_t mutex)
 {
-	trace::emit(mutex_released{queue_of(mutex)});
+	emit(mutex_taken{mutex});
 }
 
-void kymo_freertos_mutex_blocked(void const* mutex)
+void kymo_freertos_mutex_released(queue_t mutex)
 {
-	trace::emit(mutex_blocked{queue_of(mutex)});
+	emit(mutex_released{mutex});
+}
+
+void kymo_freertos_mutex_blocked(queue_t mutex)
+{
+	emit(mutex_blocked{mutex});
 }
 
 void kymo_freertos_isr_enter()
 {
-	std::uint32_t const number = exception();
-	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr): VTOR, a register at a fixed address
-	auto const* table = reinterpret_cast<handler_t const*>(*reinterpret_cast<std::uint32_t const volatile*>(vtor));
-	// NOLINTNEXTLINE(cppcoreguidelines-pro-bounds-pointer-arithmetic): the table's length is the part's
-	trace::emit(isr_enter{number, table[number]});
+	std::uint32_t const number = kymo::detail::ipsr();
+	emit(isr_enter{number, kymo::detail::handler_of(number)});
 }
 
 void kymo_freertos_isr_exit()
 {
-	trace::emit(isr_exit{exception()});
+	emit(isr_exit{kymo::detail::ipsr()});
 }
 
 void kymo_freertos_fault(std::uint32_t const* frame, std::uint32_t exc_return)
 {
-	constexpr std::uint32_t process_stack = 1U << 2; // EXC_RETURN.SPSEL
-	constexpr std::uintptr_t cfsr = 0xE000ED28;
-	constexpr std::uintptr_t hfsr = 0xE000ED2C;
-	constexpr std::uintptr_t mmfar = 0xE000ED34;
-	constexpr std::uintptr_t bfar = 0xE000ED38;
-	// NOLINTBEGIN(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr,cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers): the fault registers at their fixed addresses, the frame the core stacked in its order
-	auto const status = [](std::uintptr_t address) { return *reinterpret_cast<std::uint32_t const volatile*>(address); };
-	auto const frame_address = static_cast<std::uint32_t>(reinterpret_cast<std::uintptr_t>(frame));
-
-	// The main stack starts where the vector table says. A task's stack is
-	// FreeRTOS's own: its top is not known, and the 64 words past the frame
-	// are assumed readable.
-	std::uint32_t const top = (exc_return & process_stack) == 0 ? main_stack_top() : 0;
-	std::uint32_t const limit = top != 0 ? top : UINT32_MAX;
-
-	fault event{};
-	event.cfsr = status(cfsr);
-	event.hfsr = status(hfsr);
-	event.mmfar = status(mmfar);
-	event.bfar = status(bfar);
-	event.r0 = frame[0];
-	event.r1 = frame[1];
-	event.r2 = frame[2];
-	event.r3 = frame[3];
-	event.r12 = frame[4];
-	event.lr = frame[5];
-	event.pc = frame[6];
-	event.xpsr = frame[7];
-	// NOLINTEND(cppcoreguidelines-pro-type-reinterpret-cast,performance-no-int-to-ptr,cppcoreguidelines-pro-bounds-pointer-arithmetic,cppcoreguidelines-avoid-magic-numbers,readability-magic-numbers)
-	event.exc_return = exc_return;
-	event.sp = frame_address;
-	event.stack_top = top;
-	if (frame_address < limit)
-		event.returns = fault_returns(frame_address, exc_return, limit);
-	trace::emit(event);
+	// A task's stack is FreeRTOS's own, its bounds not known here: the words
+	// above a frame on it are read whatever they are (trace.h).
+	emit(kymo::detail::capture_fault(frame, exc_return));
 }
 
 } // extern "C"

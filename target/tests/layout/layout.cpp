@@ -89,7 +89,7 @@ template<typename Event>
 void event(char const* name)
 {
 	qemu::write("event ");
-	qemu::write_unsigned(kymo::type_id<Event>());
+	qemu::write_unsigned(kymo::detail::type_id<Event>());
 	qemu::write(" ");
 	qemu::write(name);
 	qemu::write(" ");
@@ -110,7 +110,7 @@ void field(char const* name, std::size_t offset, std::size_t size, char const* t
 	qemu::write("\n");
 }
 
-int origin;
+std::uint32_t origin;
 
 } // namespace
 
@@ -141,7 +141,7 @@ void test_main()
 	event<sensor::moved>("sensor::moved");
 	FIELD(sensor::moved, to, "point");
 	FIELD(sensor::moved, samples, "uint16_t[2][3]");
-	FIELD(sensor::moved, gains, "std::array<unsigned char, 2>");
+	FIELD(sensor::moved, gains, "std::array<unsigned char, 2>"); // external: the name GCC's DWARF gives std::array<std::uint8_t, 2>
 	FIELD(sensor::moved, valid, "bool const");
 
 	event<tick>("(anonymous namespace)::tick");

@@ -6,7 +6,7 @@
 BUILD is a build directory configured with CMAKE_EXPORT_COMPILE_COMMANDS=ON.
 Each source file is checked once per set of preprocessor definitions it is
 built with; the CPU and the optimisation level do not change what clang-tidy
-sees. Clang does not find the headers of a GCC cross toolchain by itself, so
+sees. A FILE the build does not compile is an error. Clang does not find the headers of a GCC cross toolchain by itself, so
 each compiler is asked for its include directories, which are passed to
 clang-tidy instead of the system ones. GCC's own headers (lib/gcc/...: the
 intrinsics of <arm_acle.h>, <stddef.h>) are left to clang's, which declare
@@ -25,7 +25,7 @@ import sys
 from pathlib import Path
 
 # Compiler options that change what clang-tidy sees, besides definitions.
-KEPT = ("-I", "-isystem", "-D", "-U", "-std=", "-mcpu=", "-mthumb", "-mfloat-abi=", "-mfpu=")
+KEPT = ("-I", "-isystem", "-D", "-U", "-std=", "-mcpu=", "-mthumb", "-mfloat-abi=", "-mfpu=", "-fno-access-control")
 
 
 def arguments(entry):
@@ -93,6 +93,9 @@ def main():
 
     entries = json.loads((options.build / "compile_commands.json").read_text())
     wanted = {f.resolve() for f in options.files}
+    absent = wanted - {Path(e["file"]).resolve() for e in entries}
+    if absent:
+        sys.exit(f"not compiled in {options.build}: {', '.join(sorted(map(str, absent)))}")
     seen = set()
     units = []
     directories = {}
@@ -102,7 +105,7 @@ def main():
             continue
         args = arguments(entry)
         flags = kept(args)
-        definitions = tuple(sorted(a for a in flags if a.startswith(("-D", "-U"))))
+        definitions = tuple(sorted(a for a in flags if a.startswith(("-D", "-U", "-fno-access-control"))))
         if (source, definitions) in seen:
             continue
         seen.add((source, definitions))
@@ -118,12 +121,16 @@ def main():
     if options.headers:
         first = arguments(next(e for e in entries if Path(e["file"]).suffix in (".cpp", ".cc", ".cxx")))
         flags = kept(first)
+        flags = [flag for flag in flags if flag != "-fno-access-control"]
         flags += float_abi(first[0], flags)
         key = (first[0], tuple(f for f in flags if f.startswith(("-std=", "-mcpu="))))
         if key not in directories:
             directories[key] = include_directories(first[0], flags)
         for directory in options.headers:
-            units += [(header.resolve(), flags, directories[key]) for header in sorted(directory.rglob("*.hpp"))]
+            headers = sorted(h for h in directory.rglob("*") if h.suffix in (".h", ".hpp"))
+            if not headers:
+                sys.exit(f"no header under {directory}")
+            units += [(header.resolve(), ["-xc++-header", *flags], directories[key]) for header in headers]
 
     if not units:
         sys.exit("no source to check")

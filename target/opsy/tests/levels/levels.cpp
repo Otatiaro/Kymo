@@ -23,6 +23,7 @@
 #include "thumb.hpp"
 
 #include <fault_ring.hpp>
+#include <kymo/registers.hpp>
 #include <opsy.hpp>
 #include <opsy_trace.hpp>
 
@@ -89,7 +90,7 @@ struct alignas(512) vector_table
 	std::array<handler_t, 15 + 64> handlers{};
 };
 
-constexpr std::uint32_t vtor = 0xE000ED08U;
+using kymo::detail::vtor;
 constexpr std::uint32_t fpccr = 0xE000EF34U;
 constexpr std::uint32_t fpccr_lspen = 1U << 30;
 constexpr std::uint32_t unmapped = 0xF0000000U;
@@ -97,7 +98,7 @@ constexpr std::uint32_t exc_return_psp = 1U << 2;
 
 opsy::task<1024> g_task;
 opsy::idle_task<256> g_idle;
-unsigned g_irq = qemu_test::no_irq;
+std::uint32_t g_irq = qemu_test::no_irq;
 volatile std::uint32_t g_faults = 0;
 
 /// Each level's return address, as it is entered: [0] in level_two, [1] in level_one, [2] in its caller.
@@ -316,7 +317,7 @@ void run_cases()
 
 } // namespace
 
-int opsy_test_main()
+int opsy_test_main() // external: OpSy's qemu_test entry point
 {
 	qemu::write("Kymo fault call levels\n\n");
 

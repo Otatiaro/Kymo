@@ -31,6 +31,7 @@
 #include <kymo/opsy/hooks.hpp>
 #include <kymo/ring.hpp>
 #include <kymo/type_id.hpp>
+#include <ring_inspector.hpp>
 
 #include <array>
 #include <atomic>
@@ -40,9 +41,8 @@
 #include <cstdint>
 #include <mutex>
 #include <span>
-#include <type_traits>
 
-static_assert(kymo::control_at_reset() == ((1U << kymo::families) - 1U) - kymo::bit(kymo::family::kernel), "kernel alone is off by default");
+static_assert(kymo::detail::control_at_reset() == ((1U << kymo::detail::families) - 1U) - kymo::detail::bit(kymo::family::kernel), "kernel alone is off by default");
 
 namespace
 {
@@ -51,8 +51,8 @@ opsy::task<1024> g_worker;
 opsy::isr_lock g_lock{opsy::scheduler::os_callable_priority};
 opsy::condition_variable g_wake{opsy::scheduler::os_callable_priority};
 bool g_raised = false;
-std::atomic<int> g_woken = 0;
-unsigned g_irq = qemu_test::no_irq;
+std::atomic<std::int32_t> g_woken = 0;
+std::uint32_t g_irq = qemu_test::no_irq;
 
 void wake_worker()
 {
@@ -80,21 +80,20 @@ using read_events = std::array<read_event, 16>;
  */
 std::size_t read_since(std::uint32_t from, std::span<read_event> out)
 {
-	auto& ring = trace_ring;
-	using ring_t = std::remove_reference_t<decltype(ring)>;
+	using ring_t = decltype(trace_ring);
 	constexpr std::uint32_t mask = ring_slots - 1;
-	constexpr std::uint32_t type_mask = kymo::head_bit - 1;
-	std::uint32_t const systick_in = kymo::type_id<kymo::opsy::enter_systick>();
-	std::uint32_t const systick_out = kymo::type_id<kymo::opsy::exit_systick>();
+	constexpr std::uint32_t type_mask = kymo::detail::head_bit - 1;
+	std::uint32_t const systick_in = kymo::detail::type_id<kymo::opsy::enter_systick>();
+	std::uint32_t const systick_out = kymo::detail::type_id<kymo::opsy::exit_systick>();
 
 	std::size_t count = 0;
-	std::uint32_t const end = ring.write_index.load(std::memory_order_acquire);
+	std::uint32_t const end = inspect::write_index(trace_ring);
 	for (std::uint32_t index = from; index != end && count < out.size(); ++index)
 	{
-		auto const& slot = ring.slots[index & mask];
+		auto const& slot = inspect::slots(trace_ring)[index & mask];
 		std::uint32_t const header = slot.header.load(std::memory_order_acquire);
 		std::uint32_t const type = header & type_mask;
-		if ((header & kymo::head_bit) == 0 || header != ring_t::header(type, index, true))
+		if ((header & kymo::detail::head_bit) == 0 || header != inspect::header<ring_t>(type, index, true))
 			continue;
 		if (type == systick_in || type == systick_out)
 			continue;
@@ -106,7 +105,7 @@ std::size_t read_since(std::uint32_t from, std::span<read_event> out)
 template<typename Event>
 std::uint32_t id()
 {
-	return kymo::type_id<Event>();
+	return kymo::detail::type_id<Event>();
 }
 
 /// The address the adapter records for @p pointer, an object's or a function's.
@@ -119,8 +118,8 @@ std::uint32_t address(Pointer pointer)
 /// Raises the interrupt once, and reads back what it caused.
 std::size_t wake_once(read_events& events)
 {
-	int const woken = g_woken;
-	std::uint32_t const from = trace_ring.write_index.load(std::memory_order_relaxed);
+	std::int32_t const woken = g_woken;
+	std::uint32_t const from = inspect::write_index(trace_ring);
 	qemu_test::raise(g_irq);
 	CHECK(g_woken == woken + 1);
 	return read_since(from, events);
@@ -178,9 +177,9 @@ OPSY_QEMU_TEST(the_adapter_records_an_interrupt_waking_a_task)
 	}
 
 	// Kernel enabled: PendSV switches to the worker.
-	kymo::enable(kymo::family::kernel);
+	kymo::enable<kymo::family::kernel>();
 	count = wake_once(events);
-	kymo::disable(kymo::family::kernel);
+	kymo::disable<kymo::family::kernel>();
 	read_event const pend_sv{.type = id<kymo::opsy::enter_pend_sv>(), .first_word = events[4].first_word};
 	std::array const with_kernel{isr_in, notified, ready, isr_out, pend_sv, started};
 	CHECK(count >= with_kernel.size());
@@ -193,7 +192,7 @@ OPSY_QEMU_TEST(the_adapter_records_an_interrupt_waking_a_task)
 
 	opsy::cortex_m::disable_interrupt(g_irq);
 	(void) g_worker.kill();
-	for (int guard = 0; guard < 50 && g_worker.is_started(); ++guard)
+	for (std::uint32_t guard = 0; guard < 50 && g_worker.is_started(); ++guard)
 		opsy::sleep_for(std::chrono::milliseconds{1});
 }
 

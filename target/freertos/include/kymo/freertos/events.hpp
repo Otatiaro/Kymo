@@ -31,6 +31,7 @@
 
 #include <array>
 #include <cstdint>
+#include <type_traits>
 
 // What the adapter holds to, refused at build time rather than traced wrong.
 // traceISR_ENTER, traceISR_EXIT_TO_SCHEDULER and traceSTARTING_SCHEDULER's
@@ -52,6 +53,12 @@ using event_group_t = EventGroupHandle_t;
 using stream_buffer_t = StreamBufferHandle_t;
 using handler_t = void (*)();
 
+// The handles trace.h declares ahead, as this kernel defines them.
+static_assert(std::is_same_v<task_t, tskTaskControlBlock*>, "FreeRTOS's TaskHandle_t, which trace.h declares ahead");
+static_assert(std::is_same_v<queue_t, QueueDefinition*>, "FreeRTOS's QueueHandle_t, which trace.h declares ahead");
+static_assert(std::is_same_v<event_group_t, EventGroupDef_t*>, "FreeRTOS's EventGroupHandle_t, which trace.h declares ahead");
+static_assert(std::is_same_v<stream_buffer_t, StreamBufferDef_t*>, "FreeRTOS's StreamBufferHandle_t, which trace.h declares ahead");
+
 // Scheduling
 
 /// The scheduler starts.
@@ -68,7 +75,9 @@ struct task_create
 	static constexpr family kymo_family = family::scheduling;
 	task_t task;
 	std::uint32_t priority; ///< higher is higher
-	std::array<char, configMAX_TASK_NAME_LEN> name;
+	/// The kernel's pcTaskName, in whole words. char: the kernel's text, which
+	/// the host reads as text, not an integer.
+	std::array<char, (configMAX_TASK_NAME_LEN + 3) / 4 * 4> name;
 };
 
 /// A task is deleted.

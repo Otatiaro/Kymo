@@ -16,10 +16,12 @@
  */
 #include "../qemu/qemu.hpp"
 
+#define KYMO_TEST_SETS_TIME   // test_trace.hpp: the ring on test_clock<>
 #include "../test_trace.hpp"
 
+#include <ring_inspector.hpp>
+
 #include <array>
-#include <atomic>
 #include <cstddef>
 #include <cstdint>
 #include <iterator>
@@ -44,7 +46,7 @@ struct sample
 	float gain;
 	double volts;
 	bool ok;
-	char unit;
+	char unit; // external: a C type an application's event holds, which the host writes as a character
 	static constexpr char kymo_text[] =   // NOLINT(cppcoreguidelines-avoid-c-arrays,modernize-avoid-c-arrays): the host reads it from the DWARF
 	    "delta={delta:+} raw={raw:#06x} gain={gain} volts={volts:.3f} ok={ok} unit={unit}";
 };
@@ -87,19 +89,19 @@ void text(char const* type)
 template<typename Event>
 void emitted(char const* type, Event const& event, char const* written)
 {
-	std::uint32_t const index = trace_ring.write_index.load(std::memory_order_relaxed);
-	trace::emit(event);
+	std::uint32_t const index = inspect::write_index(trace_ring);
 	// QEMU has no cycle counter: each event gets its own timestamp.
 	std::uint32_t const timestamp = 0x10000000U + (index * 7);
-	trace_ring.slots[index % ring_slots].words[0] = timestamp;
+	test_clock<>::time = timestamp;
+	trace::emit(event);
 	qemu::write("emitted ");
 	qemu::write_unsigned(index);
 	qemu::write(" event ");
 	qemu::write_unsigned(index);
-	if constexpr (kymo::slots_for<Event> > 1)
+	if constexpr (kymo::detail::slots_for<Event> > 1)
 	{
 		qemu::write("-");
-		qemu::write_unsigned(index + kymo::slots_for<Event> - 1);
+		qemu::write_unsigned(index + kymo::detail::slots_for<Event> - 1);
 	}
 	qemu::write(" ");
 	qemu::write_unsigned(timestamp);
@@ -114,12 +116,13 @@ void report(char const* label)
 {
 	constexpr std::array<char, 16> hex{'0', '1', '2', '3', '4', '5', '6', '7', '8', '9', 'a', 'b', 'c', 'd', 'e', 'f'};
 	// NOLINTNEXTLINE(cppcoreguidelines-pro-type-reinterpret-cast): the ring's bytes
-	auto const* const bytes = reinterpret_cast<unsigned char const volatile*>(&trace_ring);
+	auto const* const bytes = reinterpret_cast<std::byte const volatile*>(&trace_ring);
 	std::array<char, (2 * sizeof(trace_ring)) + 1> out{};   // the last one stays the terminator
 	for (std::size_t n = 0; n < sizeof(trace_ring); ++n)
 	{
-		out[2 * n] = hex[bytes[n] / 16U];         // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic): within the ring
-		out[(2 * n) + 1] = hex[bytes[n] % 16U];   // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic): within the ring
+		auto const byte = static_cast<std::uint8_t>(bytes[n]);   // NOLINT(cppcoreguidelines-pro-bounds-pointer-arithmetic): within the ring
+		out[2 * n] = hex[byte / 16U];
+		out[(2 * n) + 1] = hex[byte % 16U];
 	}
 	qemu::write(label);
 	qemu::write(" ");

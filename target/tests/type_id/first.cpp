@@ -11,9 +11,9 @@ std::uint16_t volatile ids_second[2];
 
 extern "C" [[noreturn]] void test_entry()
 {
-	ids_first[0] = kymo::type_id<event_a>();
-	ids_first[1] = kymo::type_id<event_b>();
-	ids_first[2] = kymo::type_id<event_a>();   // inlined twice in one unit
+	ids_first[0] = kymo::detail::type_id<event_a>();
+	ids_first[1] = kymo::detail::type_id<event_b>();
+	ids_first[2] = kymo::detail::type_id<event_a>();   // inlined twice in one unit
 	second();
 	for (;;)
 	{

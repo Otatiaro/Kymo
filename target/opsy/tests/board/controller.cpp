@@ -1,15 +1,15 @@
 /**
  * @file    controller.cpp
  * @brief   An OpSy program on a NUCLEO-H563ZI whose alarm comes now and then,
- *          for controller.py to record through the probe and check why.
+ *          for opsy_board_controller.py to record through the probe and check why.
  *
  * The core runs on the HSE, bypassed: the 8 MHz the ST-Link gives on MCO.
  * TIM2 interrupts once a millisecond: its handler wakes `controller`, which
  * runs a cycle, a duration `cycle`, and marks it done. When the next tick
  * finds the cycle not done, the handler emits an `alarm`.
  *
- * A cycle ends about five eighths of a period after its tick, the tick's
- * handler and the switch to the controller included. TIM3 interrupts every 50
+ * A cycle ends within its period, but not with a burst on top, whatever the
+ * kernel adds to its work, with NDEBUG or without. TIM3 interrupts every 50
  * periods and 368 cycles: its handler, the link's, copies a burst for about
  * 380 µs. Its phase in the period moves by 368 cycles each time: a run of
  * bursts lands in the cycle, preempts it past the next tick, and raises the
@@ -18,13 +18,11 @@
  *
  * `logger`, the lower task, works for about a quarter of a period, then
  * sleeps for 3 ms.
- *
- * Built without NDEBUG: the idle task spins on NOP, and the probe can read
- * the ring while nothing runs.
  */
 
 #include "qemu_test.hpp"
 
+#include <kymo/registers.hpp>
 #include <opsy.hpp>
 #include <opsy_trace.hpp>
 
@@ -54,7 +52,7 @@ constexpr std::uint32_t link_irq = 46;  ///< TIM3
 constexpr std::uint32_t core_clock = 8'000'000;
 constexpr std::uint32_t period_cycles = core_clock / 1000;
 
-constexpr std::uint32_t cycle_work = 3600;  ///< cycles of a cycle's own work
+constexpr std::uint32_t cycle_work = 4600;  ///< cycles of a cycle's own work
 constexpr std::uint32_t burst_work = 3000;  ///< cycles the link's handler takes
 constexpr std::uint32_t logger_work = 2000; ///< cycles of the logger's work
 /// TIM3 counts every 8 cycles: 50046 counts are 50 periods and 368 cycles.
@@ -96,8 +94,8 @@ struct cycle
 /// Runs for @p cycles of the core, on the cycle counter.
 void spin(std::uint32_t cycles)
 {
-	std::uint32_t const start = kymo::timestamp();
-	while (kymo::timestamp() - start < cycles)
+	std::uint32_t const start = kymo::cycle_clock::now();
+	while (kymo::cycle_clock::now() - start < cycles)
 	{
 	}
 }
@@ -259,8 +257,9 @@ constexpr auto g_table = vector_table(&_estack, Reset_Handler)
 	.with<timer_irq, timer_isr>()
 	.with<link_irq, link_isr>();
 
-constexpr std::uint32_t vtor = 0xE000ED08;
-constexpr std::uint32_t demcr = 0xE000EDFC, dwt_ctrl = 0xE0001000;
+using kymo::detail::vtor;
+using kymo::detail::demcr;
+using kymo::detail::dwt_ctrl;
 
 /** @brief The cycle counter that timestamps the events: on from power-up, whatever a probe set */
 void start_cycle_counter()
@@ -272,7 +271,7 @@ void start_cycle_counter()
 } // namespace
 } // namespace app
 
-int opsy_test_main()
+int opsy_test_main() // external: OpSy's qemu_test entry point
 {
 	app::board_clock();
 	app::start_cycle_counter();

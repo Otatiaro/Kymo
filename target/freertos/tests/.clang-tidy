@@ -1,7 +1,7 @@
 ---
 # The checks of target/freertos, with those target/opsy/tests leaves out for
 # a test program: magic numbers, globals shared with the kernel's tasks,
-# external linkage (trace/trace.py names the objects application::...), and
+# external linkage (freertos_trace.py names the objects application::...), and
 # the port's do-while macros.
 InheritParentConfig: true
 Checks: >

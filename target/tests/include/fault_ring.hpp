@@ -5,6 +5,8 @@
  */
 #pragma once
 
+#include <ring_inspector.hpp>
+
 #include <kymo/fault.hpp>
 #include <kymo/ring.hpp>
 #include <kymo/type_id.hpp>
@@ -20,23 +22,24 @@
  *        when the slots there do not hold one, head first, each with its
  *        index's lap.
  */
-template<std::size_t Slots>
-bool read_fault(kymo::ring<Slots> const& ring, std::uint32_t index, kymo::fault& out)
+template<std::size_t Slots, typename Clock>
+bool read_fault(kymo::ring<Slots, Clock> const& ring, std::uint32_t index, kymo::fault& out)
 {
-	using ring_t = kymo::ring<Slots>;
-	constexpr std::size_t count = kymo::slots_for<kymo::fault>;
-	std::uint32_t const type = kymo::type_id<kymo::fault>();
-	std::array<unsigned char, count * kymo::tail_payload> bytes{};
+	using kymo::detail::head_payload;
+	using kymo::detail::tail_payload;
+	constexpr std::size_t count = kymo::detail::slots_for<kymo::fault>;
+	std::uint32_t const type = kymo::detail::type_id_word<kymo::fault>();
+	std::array<std::byte, count * tail_payload> bytes{};
 	for (std::size_t i = 0; i < count; ++i)
 	{
 		std::uint32_t const slot_index = index + static_cast<std::uint32_t>(i);
-		auto const& slot = ring.slots[slot_index & (Slots - 1)];
-		if (slot.header.load(std::memory_order_acquire) != ring_t::header(type, slot_index, i == 0))
+		auto const& slot = inspect::slots(ring)[slot_index & (Slots - 1)];
+		if (slot.header.load(std::memory_order_acquire) != inspect::header<kymo::ring<Slots, Clock>>(type, slot_index, i == 0))
 			return false;
 		if (i == 0)
-			std::memcpy(bytes.data(), &slot.words[1], kymo::head_payload);
+			std::memcpy(bytes.data(), &slot.words[1], head_payload);
 		else
-			std::memcpy(&bytes[kymo::head_payload + ((i - 1) * kymo::tail_payload)], slot.words.data(), kymo::tail_payload);
+			std::memcpy(&bytes[head_payload + ((i - 1) * tail_payload)], slot.words.data(), tail_payload);
 	}
 	std::memcpy(&out, bytes.data(), sizeof(out));
 	return true;

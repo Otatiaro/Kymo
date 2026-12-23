@@ -1246,7 +1246,7 @@ fn dwt_ctrl_is_put_back_as_the_program_left_it() {
         ]
     );
 
-    // Before kymo::dwt::start(), or DWT_CTRL untouched: nothing written.
+    // Before the session's start(), or DWT_CTRL untouched: nothing written.
     for (published, ctrl) in [(0, 0x4000_01e1), (set, set)] {
         let mut target = Writable(
             Registers(BTreeMap::from([(0x2000_0040, published), (0xe000_1000, ctrl)])),
@@ -1255,6 +1255,23 @@ fn dwt_ctrl_is_put_back_as_the_program_left_it() {
         super::put_back_dwt_ctrl(&mut target, 0x2000_0040).unwrap();
         assert_eq!(target.1, []);
     }
+}
+
+#[test]
+fn an_image_of_an_earlier_kymo_is_warned_of() {
+    use crate::symbols::Symbols;
+    use crate::values::Reading;
+    let image = |name| Symbols::of_numbers(&[(0x2000_0040, 4, name, Reading::Unsigned(4))]);
+    let warning = super::earlier_kymo(&image("kymo::dwt::swo_baud")).unwrap();
+    assert!(
+        warning.contains("earlier Kymo") && warning.contains("rebuild it"),
+        "{warning}"
+    );
+    assert_eq!(
+        super::earlier_kymo(&image("kymo::dwt::detail::session_state::swo_baud")),
+        None
+    );
+    assert_eq!(super::earlier_kymo(&Symbols::default()), None);
 }
 
 #[test]
