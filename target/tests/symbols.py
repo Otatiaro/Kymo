@@ -15,7 +15,7 @@ import subprocess
 import sys
 
 from kymo_testlib import report, run
-from kymo_testlib.qemu import command, free_port, monitor, parser, wait_for
+from kymo_testlib.qemu import Target, parser
 
 RECORD_SECONDS = "2"
 
@@ -58,17 +58,9 @@ def check(output: str) -> list[str]:
 def main() -> int:
     args = parser().parse_args()
 
-    port = free_port()
-    target = subprocess.Popen(
-        command(args.qemu, args.machine, args.image, *monitor(port)),
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
-    try:
-        wait_for(port)
-        record = run(args.host, "record", "--probe", "qemu", "--probe-id", f"127.0.0.1:{port}",
+    with Target(args.qemu, args.machine, args.image) as target:
+        record = run(args.host, "record", "--probe", "qemu", "--probe-id", target.probe_id,
                      "--elf", args.image, "--duration", RECORD_SECONDS)
-    finally:
-        target.kill()
-        target.wait()
     print(record.stderr.strip())
     if record.returncode != 0:
         print(record.stdout[-2000:])

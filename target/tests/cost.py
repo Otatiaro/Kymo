@@ -72,8 +72,8 @@ def executed(qemu, machine, image):
     """The addresses of the instructions the image executes, in order."""
     with tempfile.TemporaryDirectory() as directory:
         trace = Path(directory) / "trace.log"
-        passed_output(qemu, machine, image, "-accel", "tcg,one-insn-per-tb=on",
-                      "-d", "exec,nochain", "-D", str(trace))
+        passed_output(qemu, machine, image, "-d", "exec,nochain", "-D", str(trace),
+                      accel="tcg,one-insn-per-tb=on")
         addresses = []
         with open(trace, encoding="utf-8", errors="replace") as lines:
             for line in lines:
