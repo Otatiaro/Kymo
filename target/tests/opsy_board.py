@@ -172,12 +172,13 @@ def check_board_swo(decoded: str, meaning: str, uncertain: int, timer_name: str)
         errors.append(f"{len(contradictions)} exception packets contradict the nesting")
     timers = sorted((since, to) for number, since, to, *_ in lines if number == TIMER_EXCEPTION)
     nested = sorted((since, to) for number, since, to, *_ in lines if number == NESTED_EXCEPTION)
-    # The nested spans whose entry falls within each timer span, found by entry.
+    # The nested spans within each timer span, found by entry. Bounds included:
+    # one timestamp may date both entries, or both exits.
     nested_entries = [since[0] for since, _ in nested]
 
     def nested_in(since, to):
-        first, last = bisect.bisect_right(nested_entries, since[0]), bisect.bisect_left(nested_entries, to[0])
-        return sum(1 for _, high in nested[first:last] if high[0] < to[0])
+        first, last = bisect.bisect_left(nested_entries, since[0]), bisect.bisect_right(nested_entries, to[0])
+        return sum(1 for _, high in nested[first:last] if high[0] <= to[0])
 
     unnested = sum(1 for since, to in timers if not since[1] and not to[1] and nested_in(since, to) != 1)
     if unnested:
