@@ -673,7 +673,10 @@ long as the project is in 0.x: no release until that script is edited to allow
 
 ### Breaking in the next release
 
-From 0.3.0:
+- `kymo`: a watched member of a member is a curve named `object.inner.member`,
+  no longer `object+0x4`.
+
+### Breaking in 0.4.0
 
 - `kymo` no longer reads an image built with Kymo 0.3 or earlier, nor its captures: it
   says so. Keep kymo 0.3.0 for them.
@@ -712,8 +715,7 @@ From 0.3.0:
   library's interface: the adapters capture a fault in `kymo::detail`.
 - `kymo`: a watched member of a static object is a curve named
   `object.member`, read as its type. The member at offset 0 was named
-  `object`: a `kymo check` rule on `object` no longer finds it. A member of a
-  member is `object.inner.member`, no longer `object+0x4`.
+  `object`: a `kymo check` rule on `object` no longer finds it.
 
 ## Targets and probes
 
