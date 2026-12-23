@@ -1,11 +1,11 @@
 {
-  "switch_ping_pong": 252,
-  "semaphore_from_isr": 146,
-  "condition_variable_from_isr": 146,
-  "queue_from_isr": 155,
+  "switch_ping_pong": 254,
+  "semaphore_from_isr": 147,
+  "condition_variable_from_isr": 147,
+  "queue_from_isr": 156,
   "mutex_free": 74,
-  "mutex_contended": 337,
-  "sleep_one_tick": 103,
+  "mutex_contended": 339,
+  "sleep_one_tick": 105,
   "isr_lock_round_trip": 0,
   "release_no_switch": 75,
   "release_past_eight": 75
