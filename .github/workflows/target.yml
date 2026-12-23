@@ -6,23 +6,13 @@ name: Target
 
 on:
   # Each success on main is released (release.yml): only what a release is
-  # made of starts it there. A pull request also starts it for the rest that
-  # can change its result: the README, whose code the tests compile, the
-  # examples, the Zephyr module, the checks themselves.
+  # made of starts it there. Every pull request starts it: main requires its
+  # checks, and one that never starts would block the merge for good.
   push:
     branches: [main]
     paths: ['target/**', 'host/**', '.github/workflows/target.yml']
   pull_request:
     branches: [main]
-    paths:
-      - 'target/**'
-      - 'host/**'
-      - 'examples/**'
-      - 'zephyr/**'
-      - 'README.md'
-      - 'check.py'
-      - 'rust-toolchain.toml'
-      - '.github/**'
 
 permissions:
   contents: read
