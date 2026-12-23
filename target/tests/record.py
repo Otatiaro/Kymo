@@ -53,7 +53,6 @@ check does not predict them: it checks that the output accounts for each.
 import json
 import os
 import re
-import socket
 import subprocess
 import sys
 import tempfile
@@ -63,27 +62,13 @@ import time
 import members
 from kymo_testlib import TIMEOUT_SECONDS, report, run
 from kymo_testlib.elf import read, ring_slots, symbols
-from kymo_testlib.qemu import SETTLE_SECONDS, command, free_port, monitor, parser, wait_for
+from kymo_testlib.qemu import SETTLE_SECONDS, Target, parser
 
 RECORD_SECONDS = "2"
 LAP_RECORD_SECONDS = "4"
 CLOCK_HZ = "64000000"  # given, so that the capture carries it to kymo decode
 TYPES = {"one": 1, "two": 2, "four": 4}  # slots each type takes
 LAP_TYPES = {**TYPES, "held": 1}
-
-
-def resume(port: int, command: str = "cont") -> None:
-    """Runs the stopped QEMU, or with "stop" stops it, through its second monitor."""
-    with socket.create_connection(("127.0.0.1", port), timeout=TIMEOUT_SECONDS) as monitor:
-        replies = monitor.makefile("r")
-        replies.readline()  # the greeting
-        for command in ("qmp_capabilities", command):
-            monitor.sendall(json.dumps({"execute": command}).encode() + b"\n")
-            reply = json.loads(replies.readline())
-            while "return" not in reply and "error" not in reply:
-                reply = json.loads(replies.readline())  # an event
-            if "error" in reply:
-                raise RuntimeError(f"QEMU refused {command}: {reply['error']}")
 
 
 def expected_fields(name: str, index: int) -> dict[str, str]:
@@ -180,11 +165,11 @@ def check(output: str, slots: int, lap: str | None, board: bool = False) -> list
     return errors
 
 
-def killed(args, port: int, control: int, capture: str) -> int:
+def killed(args, target: Target, capture: str) -> int:
     """Kills the host while it records, then reads the capture it left."""
     # stdin open and silent: the host stops only when killed.
     record = subprocess.Popen(
-        [args.host, "record", "--probe", "qemu", "--probe-id", f"127.0.0.1:{port}",
+        [args.host, "record", "--probe", "qemu", "--probe-id", target.probe_id,
          "--elf", args.image, "--out", capture, "--clock", CLOCK_HZ],
         stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True)
     lines = []
@@ -196,10 +181,10 @@ def killed(args, port: int, control: int, capture: str) -> int:
         return 1
     lines.append(first)
     reader.start()
-    resume(control)
+    target.execute("cont")
     time.sleep(float(RECORD_SECONDS))
     if args.killed == "paused":
-        resume(control, "stop")
+        target.execute("stop")
         time.sleep(SETTLE_SECONDS)
     record.kill()
     record.wait()
@@ -264,30 +249,22 @@ def watched_nested(host: str, image: str) -> list[str]:
 
 def recorded(args, channel: str | None) -> int:
     """Records the image, from the ring `channel` when it has several, and checks what was recorded."""
-    port, control = free_port(), free_port()
-    target = subprocess.Popen(
-        command(args.qemu, args.machine, args.image, "-S", *monitor(port), *monitor(control),
-                *(["-icount", f"shift={args.icount_shift},sleep=off"] if args.icount_shift is not None else [])),
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    icount = ["-icount", f"shift={args.icount_shift},sleep=off"] if args.icount_shift is not None else []
     with tempfile.TemporaryDirectory() as directory:
         capture = os.path.join(directory, "record.kcap")
-        try:
-            wait_for(port)
+        with Target(args.qemu, args.machine, args.image, "-S", *icount) as target:
             if args.killed:
-                return killed(args, port, control, capture)
+                return killed(args, target, capture)
             record = subprocess.Popen(
-                [args.host, "record", "--probe", "qemu", "--probe-id", f"127.0.0.1:{port}",
+                [args.host, "record", "--probe", "qemu", "--probe-id", target.probe_id,
                  "--elf", args.image, "--duration", LAP_RECORD_SECONDS if args.lap else RECORD_SECONDS,
                  "--out", capture, "--clock", CLOCK_HZ] + (["--channel", channel] if channel else []),
                 stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True)
             first = record.stdout.readline()  # printed once the host has read the ring
             if first.startswith("record "):
-                resume(control)
+                target.execute("cont")
             rest, stderr = record.communicate(timeout=TIMEOUT_SECONDS)
             output = first + rest
-        finally:
-            target.kill()
-            target.wait()
         print(stderr.strip())
         if record.returncode != 0:
             print(output[-2000:])

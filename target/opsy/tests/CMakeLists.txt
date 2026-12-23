@@ -67,6 +67,9 @@ kymo_opsy_image(kymo_opsy_levels levels
 	${KYMO_OPSY_DIR}/tests/qemu/qemu_irq.cpp
 	levels/levels.cpp)
 
+# A ring that holds the whole suite, some 3,000 events: none is lost, however
+# long the machine leaves the host waiting.
+target_compile_definitions(opsy_qemu_tests PRIVATE KYMO_TEST_RING_SLOTS=8192)
 # The adapter's events read back from the ring, as a case of OpSy's suite.
 target_sources(opsy_qemu_tests PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/ring_check.cpp)
 # The fault and levels hooks include the inspector. Other images build the

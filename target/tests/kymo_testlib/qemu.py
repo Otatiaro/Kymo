@@ -1,6 +1,7 @@
 """An image run under QEMU to its own verdict, or recorded there by the host."""
 
 import argparse
+import json
 import re
 import socket
 import subprocess
@@ -25,26 +26,24 @@ def parser() -> argparse.ArgumentParser:
     return options
 
 
-def command(qemu: str, machine: str, image: str, *options: str) -> list[str]:
-    """QEMU on an image, which talks through semihosting alone."""
-    return [qemu, "-machine", machine, "-kernel", image, "-nographic",
+def command(qemu: str, machine: str, image: str, *options: str, accel: str = "tcg") -> list[str]:
+    """QEMU on an image, which talks through semihosting alone. Its buffer of
+    translated code takes 64 MiB, not the 1 GiB it reserves by default: tests
+    in parallel would exhaust Windows's memory. `accel` takes the accelerator's
+    other properties: QEMU heeds one -accel alone."""
+    return [qemu, "-accel", f"{accel},tb-size=64", "-machine", machine, "-kernel", image, "-nographic",
             "-semihosting-config", "enable=on,target=native", "-monitor", "none", "-serial", "none", *options]
 
 
-def monitor(port: int) -> list[str]:
-    """QEMU's options for a monitor on a TCP port, `kymo record --probe qemu`'s."""
-    return ["-qmp", f"tcp:127.0.0.1:{port},server=on,wait=off"]
-
-
-def passed_output(qemu: str, machine: str, image: str, *options: str) -> str:
+def passed_output(qemu: str, machine: str, image: str, *options: str, accel: str = "tcg") -> str:
     """Runs the image, with QEMU's further options, and gives what it printed;
     if it did not pass, prints that and ends the script with status 1.
 
     It passes when QEMU exits with status 0 and the output holds one RESULT
     line, "RESULT: PASS"."""
     try:
-        run = subprocess.run(command(qemu, machine, image, *options), stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                             text=True, timeout=RUN_SECONDS)
+        run = subprocess.run(command(qemu, machine, image, *options, accel=accel), stdout=subprocess.PIPE,
+                             stderr=subprocess.STDOUT, text=True, timeout=RUN_SECONDS)
     except subprocess.TimeoutExpired as expired:
         print(expired.output or "")
         sys.exit(f"{image} timed out after {RUN_SECONDS} s")
@@ -55,22 +54,55 @@ def passed_output(qemu: str, machine: str, image: str, *options: str) -> str:
     return run.stdout
 
 
-def free_port() -> int:
-    with socket.socket() as probe:
-        probe.bind(("127.0.0.1", 0))
-        return probe.getsockname()[1]
+class Target:
+    """QEMU on an image, with a monitor for `kymo record --probe qemu` at
+    `probe_id`, and with `gdb` its GDB stub at `gdb_port`; killed at the end
+    of the `with`.
 
+    QEMU chooses the ports and tells them on a control monitor, by which it
+    connects here: a port chosen here, then released for QEMU to open, may
+    have gone to another test's QEMU meanwhile."""
 
-def wait_for(port: int) -> None:
-    deadline = time.monotonic() + TIMEOUT_SECONDS
-    while True:
-        try:
-            socket.create_connection(("127.0.0.1", port), timeout=1).close()
-            return
-        except OSError:
-            if time.monotonic() > deadline:
+    def __init__(self, qemu: str, machine: str, image: str, *options: str, gdb: bool = False):
+        any_port = "tcp:127.0.0.1:0"
+        with socket.create_server(("127.0.0.1", 0)) as server:
+            server.settimeout(TIMEOUT_SECONDS)
+            self.process = subprocess.Popen(
+                command(qemu, machine, image, *options,
+                        "-qmp", f"tcp:127.0.0.1:{server.getsockname()[1]}",
+                        "-qmp", f"{any_port},server=on,wait=off", *(["-gdb", any_port] if gdb else [])),
+                stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+            try:
+                self.control, _ = server.accept()
+                self.control.settimeout(TIMEOUT_SECONDS)
+                self.replies = self.control.makefile("r", encoding="utf-8")
+                self.replies.readline()  # the greeting
+                self.execute("qmp_capabilities")
+                # "disconnected:tcp:127.0.0.1:50123,server=on"; the second -qmp is compat_monitor1.
+                ports = {device["label"]: re.search(r"tcp:127\.0\.0\.1:(\d+),server", device["filename"])
+                         for device in self.execute("query-chardev")}
+                self.probe_id = f"127.0.0.1:{ports['compat_monitor1'][1]}"
+                self.gdb_port = int(ports["gdb"][1]) if gdb else None
+            except BaseException:
+                self.__exit__()
                 raise
-            time.sleep(0.05)
+
+    def execute(self, name: str):
+        """What QEMU returns to a command of its monitor: "cont", "stop"."""
+        self.control.sendall(json.dumps({"execute": name}).encode() + b"\n")
+        reply = json.loads(self.replies.readline())
+        while "return" not in reply and "error" not in reply:
+            reply = json.loads(self.replies.readline())  # an event
+        if "error" in reply:
+            raise RuntimeError(f"QEMU refused {name}: {reply['error']}")
+        return reply["return"]
+
+    def __enter__(self) -> "Target":
+        return self
+
+    def __exit__(self, *_) -> None:
+        self.process.kill()
+        self.process.wait()
 
 
 def function_address(image: str, name: str) -> int:
@@ -117,6 +149,27 @@ class Gdb:
         self.stream.settimeout(TIMEOUT_SECONDS)
         return int.from_bytes(bytes.fromhex(self.send(f"p{number:x}")), "little")
 
+    def word(self, address: int) -> int:
+        """A word of the stopped target's memory."""
+        self.stream.settimeout(TIMEOUT_SECONDS)
+        return int.from_bytes(bytes.fromhex(self.send(f"m{address:x},4")), "little")
+
+
+def ring_address(image: str) -> int:
+    """The address of the image's one ring, a variable named *_ring; its write
+    index comes first."""
+    found = {value for name, value, _, info in elf.symbols(elf.read(image))
+             if info & 0xF == 1 and re.search(r"_ring(E|$)", name)}  # STT_OBJECT
+    if len(found) != 1:
+        raise LookupError(f"{image} has {len(found)} variables *_ring, not one")
+    return found.pop()
+
+
+def next_index(lines: list[str]) -> int:
+    """The index after the last event kymo record printed."""
+    event = next((line for line in reversed(lines) if line.startswith("event ")), None)
+    return int(event.split(" ", 2)[1].split("-")[-1]) + 1 if event else 0
+
 
 class Recording:
     """What record_to_exit gives: kymo record's output and status, and the
@@ -133,17 +186,10 @@ def record_to_exit(qemu: str, machine: str, image: str, host: str, capture: str,
     holds the image from its first event; the guest runs at the pace of the
     host's clock, so that the passes keep up with it. The guest halts on a
     breakpoint at the function `end`, qemu::exit by default (QEMU would leave
-    there), set through QEMU's GDB stub: kymo record reads it all, then it is
-    stopped. The status is r0 there, end's first argument.
+    there), set through QEMU's GDB stub: kymo record is stopped once it has
+    printed the last event of the ring, whose write index the stub gives. The status is r0 there, end's first argument.
     """
-    end_address = function_address(image, end)
-    record_port, gdb_port = free_port(), free_port()
-    # -S: paused until kymo record runs. align=on: the guest's clock does not
-    # run ahead of the host's.
-    target = subprocess.Popen(
-        command(qemu, machine, image, "-S", "-icount", "shift=5,align=on,sleep=on", *monitor(record_port),
-                "-gdb", f"tcp:127.0.0.1:{gdb_port}"),
-        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+    end_address, write_index = function_address(image, end), ring_address(image)
     lines = []
     started = threading.Event()
 
@@ -155,12 +201,12 @@ def record_to_exit(qemu: str, machine: str, image: str, host: str, capture: str,
         started.set()
 
     exit_status = None
-    try:
-        wait_for(record_port)
-        wait_for(gdb_port)
-        gdb = Gdb(gdb_port)
+    # -S: paused until kymo record runs. align=on: the guest's clock does not
+    # run ahead of the host's.
+    with Target(qemu, machine, image, "-S", "-icount", "shift=5,align=on,sleep=on", gdb=True) as target:
+        gdb = Gdb(target.gdb_port)
         record = subprocess.Popen(
-            [host, "record", "--probe", "qemu", "--probe-id", f"127.0.0.1:{record_port}",
+            [host, "record", "--probe", "qemu", "--probe-id", target.probe_id,
              "--elf", image, "--out", capture],
             stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, encoding="utf-8")
         reader = threading.Thread(target=read, args=(record.stdout,))
@@ -169,14 +215,15 @@ def record_to_exit(qemu: str, machine: str, image: str, host: str, capture: str,
             try:
                 gdb.run_to(end_address, TIMEOUT_SECONDS)
                 exit_status = gdb.register(0)
-                # kymo record stops on what it last read: passes over the
-                # halted guest until one prints nothing new.
-                printed = -1
-                while printed != len(lines):
-                    printed = len(lines)
-                    time.sleep(SETTLE_SECONDS)
+                # kymo record stops on what it last read, which may be nothing
+                # yet on a loaded machine.
+                written, deadline = gdb.word(write_index), time.monotonic() + TIMEOUT_SECONDS
+                while next_index(lines) != written:
+                    if time.monotonic() > deadline:
+                        raise TimeoutError(f"kymo record printed up to index {next_index(lines)} of {written}")
+                    time.sleep(0.01)
             except (OSError, TimeoutError) as error:
-                print(f"the image did not reach {end}: {error}")
+                print(f"{end} not reached, or not all recorded: {error}")
         try:
             record.stdin.write("\n")
             record.stdin.close()
@@ -185,7 +232,4 @@ def record_to_exit(qemu: str, machine: str, image: str, host: str, capture: str,
         record.wait(TIMEOUT_SECONDS)
         reader.join(TIMEOUT_SECONDS)
         stderr = record.stderr.read()
-    finally:
-        target.kill()
-        target.wait()
     return Recording("".join(lines), stderr, record.returncode, exit_status)

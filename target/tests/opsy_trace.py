@@ -5,8 +5,8 @@
 
 Runs OpSy's suite traced by the adapter (opsy_qemu_tests) under QEMU, paused
 until `kymo record --probe qemu` has started, so that the recording holds the
-suite from its first event; the guest runs at the pace of the host's clock,
-so that the passes keep up with it. The guest halts on a breakpoint at the
+suite from its first event; the image's ring holds the whole suite, so that
+no event is lost however slow the host. The guest halts on a breakpoint at the
 suite's exit (QEMU would leave there), set through QEMU's GDB stub, so that
 the recording holds the whole suite; then the recording stops. Then checks
 that:
@@ -40,7 +40,7 @@ that:
 - `kymo check` passes at the oracle's bounds of every group, durations
   included, and fails one cycle past them.
 
-After a loss, the running task, the waiting ones, the open interrupts and the
+After a loss, which only a recording on the board may have, the running task, the waiting ones, the open interrupts and the
 priorities are unknown until seen again: a check that needs them is skipped
 meanwhile.
 """
@@ -307,7 +307,8 @@ def spans(output: str, names: dict[int, str]) -> list[str]:
             seen = set(ready)
             lost, nesting_known, running, isrs, held, waits, ready = edge, False, None, [], {}, {}, {}
             continue
-        at = line.split(" ")[1]
+        # Its first index, as kymo prints an edge, where the event takes several: "2560-2561".
+        at = line.split(" ")[1].split("-")[0]
         last = (n, at)
         name = name[len(PREFIX):] if name.startswith(PREFIX) else name
         values = dict(fields)
@@ -582,6 +583,8 @@ def main() -> int:
         print("kymo record failed" if recording.returncode != 0 else f"stopped short of {EXIT}")
         return 1
     errors = check(stdout)
+    if any(name is None for _, name, _ in parse(stdout)):
+        errors.append("events lost: the image's ring no longer holds the whole suite (KYMO_TEST_RING_SLOTS)")
     decoded = run(args.host, "decode", capture, "--meaning")
     if decoded.returncode != 0:
         errors.append(f"kymo decode --meaning failed: {decoded.stderr.strip()}")
