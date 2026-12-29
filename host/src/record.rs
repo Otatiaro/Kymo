@@ -29,17 +29,18 @@
 //! slept and woke on within a read's last slot, between two passes; zeros in
 //! slots never written since reset; a ring read as zeros by `start`.
 
+mod limit;
+
+use self::limit::Limit;
 use crate::capture::{self, Record, Writer};
 use crate::decode::{self, Decoded, Header};
 use crate::events::{Catalogue, Ring};
 use crate::model::{Element, Trace};
+use crate::power::raise_priority;
 use crate::symbols::Symbols;
 use crate::target::{self, Result, Target};
 use crate::time::Timeline;
-use std::io::BufRead;
 use std::path::PathBuf;
-use std::sync::Arc;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use crate::wire::{self, SLOT_BYTES, WRITE_INDEX_OFFSET};
@@ -878,7 +879,8 @@ fn now_ns() -> u64 {
 }
 
 /// `kymo record --swo-only`: reads SWO alone, not the ring, until Enter is
-/// pressed on the standard input or `duration` has passed, and keeps each
+/// pressed on the standard input or `duration` has passed since the
+/// preparation ended (SWO set up, `out` created), and keeps each
 /// read with its host time in the capture file `out`: the DWT's tick dates
 /// the stream (ADR-104). The cycle counter runs at `clock` hertz, when given.
 pub fn run_swo(
@@ -888,9 +890,19 @@ pub fn run_swo(
     out: Option<(PathBuf, capture::Elf)>,
     clock: Option<u64>,
 ) -> Result<()> {
-    let stop = stop_on_enter();
+    let limit = Limit::on_enter_or(duration);
     raise_priority();
-    let started = Instant::now();
+    record_swo(target, catalogue, limit, out, clock)
+}
+
+/// `run_swo`, until `limit`.
+fn record_swo(
+    target: &mut dyn Target,
+    catalogue: &Catalogue,
+    limit: Limit<impl FnMut() -> Instant>,
+    out: Option<(PathBuf, capture::Elf)>,
+    clock: Option<u64>,
+) -> Result<()> {
     let dwt = begin_swo(target, catalogue)?;
     let mut capture = out
         .map(|(out, elf)| {
@@ -907,8 +919,9 @@ pub fn run_swo(
         .transpose()?;
     println!("record SWO at {} baud", dwt.baud);
     let (mut reads, mut received) = (0u64, 0u64);
+    let mut over = limit.start();
     loop {
-        let done = stop.load(Ordering::Relaxed) || duration.is_some_and(|duration| started.elapsed() >= duration);
+        let done = over();
         let bytes = target.read_swo()?;
         let host_ns = now_ns();
         if bytes.is_empty() {
@@ -933,23 +946,11 @@ pub fn run_swo(
     Ok(())
 }
 
-/// A flag set once Enter is pressed on the standard input.
-fn stop_on_enter() -> Arc<AtomicBool> {
-    let stop = Arc::new(AtomicBool::new(false));
-    let set = stop.clone();
-    std::thread::spawn(move || {
-        let mut line = String::new();
-        if std::io::stdin().lock().read_line(&mut line).is_ok_and(|read| read > 0) {
-            set.store(true, Ordering::Relaxed);
-        }
-    });
-    stop
-}
-
 /// `kymo record` of `ring`: prints the events as they come, until Enter is
-/// pressed on the standard input or `duration` has passed, and keeps them in the
-/// capture file `out`. Their seconds are at `clock` hertz, or else at the
-/// frequency measured so far (time.rs).
+/// pressed on the standard input or `duration` has passed since the
+/// preparation ended (SWO set up, the ring read a first time, `out` created),
+/// and keeps them in the capture file `out`. Their seconds are at `clock`
+/// hertz, or else at the frequency measured so far (time.rs).
 ///
 /// The calling thread only drains the ring; a second thread dates, prints and
 /// writes what it drained. The ring holds a few tens of milliseconds of
@@ -966,9 +967,21 @@ pub fn run(
     clock: Option<u64>,
     quiet: bool,
 ) -> Result<bool> {
-    let stop = stop_on_enter();
+    let limit = Limit::on_enter_or(duration);
     raise_priority();
-    let started = Instant::now();
+    record_ring(target, catalogue, ring, limit, out, clock, quiet)
+}
+
+/// `run`, until `limit`.
+fn record_ring(
+    target: &mut dyn Target,
+    catalogue: &Catalogue,
+    ring: &Ring,
+    limit: Limit<impl FnMut() -> Instant>,
+    out: Option<(PathBuf, capture::Elf)>,
+    clock: Option<u64>,
+    quiet: bool,
+) -> Result<bool> {
     let dwt = start_swo(target, catalogue);
     let mut swo = dwt.is_some();
     let mut recorder = Recorder::start(target, catalogue, ring)?;
@@ -994,8 +1007,9 @@ pub fn run(
         let writer =
             scope.spawn(move || write(catalogue, received, capture, clock, quiet).map_err(|error| error.to_string()));
         let mut count = 0u64;
+        let mut over = limit.start();
         let drained = loop {
-            let done = stop.load(Ordering::Relaxed) || duration.is_some_and(|duration| started.elapsed() >= duration);
+            let done = over();
             let host_ns = now_ns();
             let zeros = recorder.zeros();
             let mut items = Vec::new();
@@ -1069,43 +1083,6 @@ pub fn run(
         Ok(recorder.reset().is_some())
     })
 }
-
-/// Keeps the drain's pace on Windows, for the calling thread, the drain: the
-/// process out of power throttling (power.rs), which stalls the probe's reads
-/// by tens of milliseconds even on an idle machine; the process above the
-/// programs of normal priority, and the drain above the process's other
-/// threads, so that a loaded machine delays the reads less. The drain waits on
-/// the probe most of the time. What fails is warned of: the recording goes on,
-/// and may lose events.
-#[cfg(windows)]
-fn raise_priority() {
-    use windows_sys::Win32::System::Threading::{
-        ABOVE_NORMAL_PRIORITY_CLASS, GetCurrentProcess, GetCurrentThread, SetPriorityClass, SetThreadPriority,
-        THREAD_PRIORITY_HIGHEST,
-    };
-    if let Err(error) = crate::power::unthrottle() {
-        eprintln!("warning: could not leave power throttling: {error}");
-    }
-    // SAFETY: the pseudo handles of the current process and thread are always
-    // valid.
-    let (class, thread) = unsafe {
-        (
-            SetPriorityClass(GetCurrentProcess(), ABOVE_NORMAL_PRIORITY_CLASS),
-            SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_HIGHEST),
-        )
-    };
-    for (done, what) in [
-        (class, "raise the process's priority"),
-        (thread, "raise the probe thread's priority"),
-    ] {
-        if done == 0 {
-            eprintln!("warning: could not {what}: {}", std::io::Error::last_os_error());
-        }
-    }
-}
-
-#[cfg(not(windows))]
-fn raise_priority() {}
 
 /// What the writer thread leaves: the capture, to be ended, the timeline, and
 /// the counts of a recording's summary.

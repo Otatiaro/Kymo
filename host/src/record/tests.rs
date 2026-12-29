@@ -2,6 +2,9 @@
 //! words the probe reads: every interleaving a probe can meet, torn slots
 //! included, in a few milliseconds.
 
+mod targets;
+
+use self::targets::{Registers, Scripted, Slow, Writable, swo_reads};
 use super::{Item, Recorder};
 use crate::capture::{Elf, Header, Record, Writer};
 use crate::events::{Catalogue, Event, Ring};
@@ -688,31 +691,6 @@ fn judges_a_zero_header_but_where_the_lap_field_wraps() {
     assert_eq!(recorder.zeroed(wraps + SLOTS - 1, &zeros), Some(1));
 }
 
-/// A ring whose memory a script changes when the host reads the write index
-/// for the `at`-th time since recording started, before its next read.
-struct Scripted {
-    memory: Vec<u32>,
-    counter_reads: u32,
-    at: u32,
-    change: Vec<(usize, u32)>,
-}
-
-impl Target for Scripted {
-    fn read_words(&mut self, address: u32, words: &mut [u32]) -> Result<()> {
-        let at = ((address - BASE) / 4) as usize;
-        if at != (WRITE_INDEX_OFFSET / 4) as usize && self.counter_reads == self.at {
-            for (word, value) in std::mem::take(&mut self.change) {
-                self.memory[word] = value;
-            }
-        }
-        if at == (WRITE_INDEX_OFFSET / 4) as usize {
-            self.counter_reads += 1;
-        }
-        words.copy_from_slice(&self.memory[at..at + words.len()]);
-        Ok(())
-    }
-}
-
 /// A writer the host read unpublished, lapped while a pass read its slot,
 /// which it published before counting itself lapped: that pass reads it
 /// published, raises no danger, and the writer counted after is not suspect.
@@ -1192,34 +1170,6 @@ fn records_with(preempt: bool, bursts: bool, seeds: u64) {
     assert_eq!(preempt, all_suspects > 0, "suspect writers");
 }
 
-/// Registers read one word at a time; reading any other address fails.
-struct Registers(BTreeMap<u32, u32>);
-
-impl Target for Registers {
-    fn read_words(&mut self, address: u32, words: &mut [u32]) -> Result<()> {
-        for (n, word) in words.iter_mut().enumerate() {
-            let at = address + 4 * n as u32;
-            *word = *self.0.get(&at).ok_or_else(|| format!("read at {at:#x}"))?;
-        }
-        Ok(())
-    }
-}
-
-/// Registers that keep what is written to them, in order.
-struct Writable(Registers, Vec<(u32, u32)>);
-
-impl Target for Writable {
-    fn read_words(&mut self, address: u32, words: &mut [u32]) -> Result<()> {
-        self.0.read_words(address, words)
-    }
-
-    fn write_word(&mut self, address: u32, value: u32) -> Result<()> {
-        self.1.push((address, value));
-        self.0.0.insert(address, value);
-        Ok(())
-    }
-}
-
 #[test]
 fn dwt_ctrl_is_put_back_as_the_program_left_it() {
     // A tick and the exceptions' trace: the tick's fields first, CYCEVTENA last.
@@ -1351,4 +1301,47 @@ fn decode_prints_the_swo_span_and_gaps_then_its_exception_packets() {
         ..watched
     };
     assert!(super::swo_lines(&watched).is_empty());
+}
+
+/// `--duration` counts once SWO is set up, the ring read a first time and the
+/// capture file created: what the target writes for that long is in it.
+#[test]
+fn duration_counts_recording_ring() {
+    let mut target = Slow::new("ring");
+    let catalogue = Slow::catalogue();
+    let bytes = target.record(|target, limit, out| {
+        let reset = super::record_ring(target, &catalogue, &catalogue.rings[0], limit, Some(out), None, true);
+        assert!(!reset.unwrap());
+    });
+    let capture = crate::capture::read(&bytes).unwrap();
+    let (mut passes, mut events) = (Vec::new(), Vec::new());
+    for record in &capture.records {
+        match record {
+            Record::Pass { write_index, .. } => passes.push(*write_index),
+            Record::Event { index, .. } => events.push(*index),
+            _ => {}
+        }
+    }
+    // The last pass settles what the one before it read.
+    let [.., read, _] = passes[..] else {
+        panic!("{} passes", passes.len())
+    };
+    assert!(read > capture.header.first, "no event after the start");
+    assert_eq!(events, (capture.header.first..read).collect::<Vec<_>>());
+    assert_eq!(swo_reads(&capture).concat(), target.swo);
+}
+
+/// `--duration` counts once SWO is set up and the capture file created: what
+/// the target sends for that long is in it.
+#[test]
+fn duration_counts_recording_swo() {
+    let mut target = Slow::new("swo");
+    let catalogue = Slow::catalogue();
+    let bytes = target.record(|target, limit, out| {
+        super::record_swo(target, &catalogue, limit, Some(out), None).unwrap();
+    });
+    let capture = crate::capture::read(&bytes).unwrap();
+    let reads = swo_reads(&capture);
+    assert!(reads.len() > 1, "{} SWO reads", reads.len());
+    assert_eq!(reads.concat(), target.swo);
 }
