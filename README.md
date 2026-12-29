@@ -334,6 +334,8 @@ http(s) URL is fetched, and `kymo-ui` opens a capture from its URL too.
 `record` stops on Enter, after `--duration`, or once the target is reset:
 what was written before and not read yet is reported lost, and it exits
 with 5, so that a CI does not take a recording cut short for a whole one.
+The duration counts from the start of the recording, once the preparation
+is over: SWO set up, the target read a first time, the capture file created.
 A writer preempted for more than half a second in the middle of an emit,
 while others publish after it, is taken for stopped and its event lost. A snapshot is
 a capture of the ring's last lap, which every command reads; it has no

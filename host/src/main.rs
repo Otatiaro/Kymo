@@ -77,10 +77,9 @@ from its trace ring through the probe, and the indexes lost when the ring
 overtook the probe; stops on Enter, after --duration, or once the target is
 reset, what it had written and was not read yet reported lost, with the exit
 status 5. Exits with 0 otherwise, 1 on an error, 2 on a command line it cannot
-parse. A line
-\"suspect <from> <to> <n>\" reports n writes overrun: interrupted for a full
-ring lap while its write index went from <from> to <to>, they may have
-written into events the probe read: events recorded near it may be wrong.
+parse. A line \"suspect <from> <to> <n>\" reports n writes overrun: interrupted
+for a full ring lap while its write index went from <from> to <to>, they may
+have written into events the probe read: events recorded near it may be wrong.
 
 record options:
   --channel <ring>   the kymo::ring object to drain, as for decode
@@ -93,7 +92,8 @@ record options:
   --chip <name>      target name for probe-rs and J-Link (e.g. STM32H563ZITx)
   --speed <kHz>      debug clock, or the closest the probe supports
                      below it (default 24000)
-  --duration <seconds>  stop after this long
+  --duration <seconds>  stop after this long, counted once the preparation is
+                     over: SWO set up, target first read, capture file created
   --out <file>       also keep the recording in this capture file, with the
                      ELF --elf gives in it
   --elf-ref <file or URL>
